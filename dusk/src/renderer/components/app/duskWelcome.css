@@ -160,6 +160,12 @@
   font-size: 12px;
 }
 
+/* 左下角一键更新：跟在「本地工作区」右侧，有新版本时用主题强调色点亮 */
+.dusk-footer-update { display: flex; margin-left: auto; align-items: center; }
+.dusk-footer-update .dusk-history-tool { color: var(--dusk-quiet); }
+.dusk-footer-update .dusk-history-tool[data-highlighted='true'] { color: var(--dusk-primary); }
+.dusk-footer-update .dusk-history-tool:disabled { cursor: default; opacity: 1; }
+
 .dusk-start-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; }
 .dusk-start-header {
   display: flex;

@@ -102,15 +102,16 @@ export function UpdateButton({ className }: { className?: string }) {
       title={title}
       data-enso="update-button"
       data-state={view.action}
+      data-highlighted={view.highlighted ? 'true' : 'false'}
     >
       {icon}
       {view.highlighted && (
-        <span className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
+        <span className="absolute right-1 top-1 size-1.5 rounded-full bg-current" />
       )}
       {view.action === 'wait' && (
         <span className="absolute inset-x-1 bottom-0.5 h-0.5 rounded-full bg-foreground/10">
           <span
-            className="block h-full rounded-full bg-primary transition-[width] duration-300"
+            className="block h-full rounded-full bg-current transition-[width] duration-300"
             style={{ width: `${view.percent}%` }}
           />
         </span>

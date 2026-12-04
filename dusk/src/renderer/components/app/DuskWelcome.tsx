@@ -43,6 +43,7 @@ import { DuskActivityToggle } from './DuskConversationActivity';
 import { type DuskConfigTab, DuskModels } from './DuskModels';
 import { DuskRosterPage } from './DuskRosterPage';
 import { DuskSessionActions } from './DuskSessionActions';
+import { UpdateButton } from './UpdateButton';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskWelcome.css';
 import './duskLightTheme.css';
@@ -465,6 +466,9 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
         <div className="dusk-start-footer">
           <span aria-hidden="true">暮</span>
           <div>本地工作区</div>
+          <div className="dusk-footer-update">
+            <UpdateButton className="dusk-history-tool" />
+          </div>
         </div>
       </aside>
       <main className="dusk-start-main">
