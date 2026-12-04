@@ -1,6 +1,6 @@
 # 暮色仓库开发约定
 
-正式应用在 `dusk/`，用户的交互设计随它维护。`ensocode/` 是原版源码快照，除非明确要求更新基线，不在其中开发。以下 EnsoCode 工程约定继续适用于暮色。
+正式应用在 `dusk/`，用户的交互设计随它维护。上游 EnsoCode 源码见 [J3n5en/EnsoCode](https://github.com/J3n5en/EnsoCode)，本仓库不再保留副本。以下 EnsoCode 工程约定继续适用于暮色。
 
 本文件是项目对人类和 AI 贡献者都适用的长期约定。
 
