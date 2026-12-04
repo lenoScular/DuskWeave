@@ -1,4 +1,5 @@
 import {
+  DUSK_BUZHI_ID,
   DUSK_DEVELOPMENT_ID,
   DUSK_DEVELOPMENT_SECOND_ID,
   DUSK_YUNSHEN_ID,
@@ -87,6 +88,66 @@ describe('暮色手工派发 Main 校验', () => {
     data.row = {};
     expect(duskRootPrompt('parent')).toEqual({ ok: true });
     data.row = { duskTeam: { invitedIds: [], leaderId: null } };
+    expect(duskRootPrompt('parent')).toEqual({ ok: true, prompt: null });
+  });
+
+  it('同一会话的主控、另一位传奇和集群分别使用自己的模型和思考档', () => {
+    const party = resolveDuskRoster({}).parties.find(({ id }) => id === DUSK_DEVELOPMENT_ID)!;
+    const member = party.members.find(({ id }) => id !== party.representativeId)!;
+    const leadModel = { providerId: 'anthropic', modelId: 'claude' };
+    const otherModel = { providerId: 'openai', modelId: 'o3' };
+    const clusterModel = { providerId: 'google', modelId: 'gemini' };
+    data.settings = { duskRoster: { entries: [{ ...party, model: otherModel }] } };
+    data.row = {
+      duskTeam: {
+        ...team,
+        invitedIds: [...team.invitedIds, DUSK_BUZHI_ID],
+        modelExplicit: true,
+        partnerModels: {
+          [DUSK_YUNSHEN_ID]: { model: leadModel, thinkingLevel: 'high' },
+          [DUSK_BUZHI_ID]: { model: otherModel, thinkingLevel: 'medium' },
+          [party.id]: { model: clusterModel, thinkingLevel: 'low' },
+        },
+      },
+    };
+    expect(duskRootPrompt('parent')).toMatchObject({
+      partnerModel: { model: leadModel, thinkingLevel: 'high' },
+    });
+    expect(duskManualDefinition(`dusk:${DUSK_BUZHI_ID}`, 'parent')?.definition).toMatchObject({
+      ...otherModel,
+      modelMode: 'fixed',
+      reasoning: 'on',
+      thinkingLevel: 'medium',
+      tools: 'readonly',
+    });
+    expect(duskDispatchTarget(data.settings, data.row, dev)?.partnerModel).toEqual({
+      model: clusterModel,
+      thinkingLevel: 'low',
+    });
+    expect(duskClusterMemberDefinition(party.id, member.id, 'parent')?.definition).toMatchObject({
+      ...clusterModel,
+      modelMode: 'fixed',
+      reasoning: 'on',
+      thinkingLevel: 'low',
+      tools: 'all',
+    });
+  });
+
+  it('只设思考档仍继承原模型；移除邀请后配置不能继续派活', () => {
+    data.settings = {};
+    const configured = {
+      ...team,
+      partnerModels: { [DUSK_YUNSHEN_ID]: { thinkingLevel: 'low' } },
+    };
+    data.row = { duskTeam: configured };
+    const key = `dusk:${DUSK_YUNSHEN_ID}` as const;
+    expect(duskManualDefinition(key, 'parent')?.definition).toMatchObject({
+      modelMode: 'follow',
+      reasoning: 'on',
+      thinkingLevel: 'low',
+    });
+    data.row = { duskTeam: { ...configured, invitedIds: [DUSK_DEVELOPMENT_ID] } };
+    expect(duskManualDefinition(key, 'parent')).toBeUndefined();
     expect(duskRootPrompt('parent')).toEqual({ ok: true, prompt: null });
   });
 });

@@ -8,6 +8,37 @@ import { type DuskMemberReport, parseDuskClusterReview } from './duskClusterRevi
 export class DuskClusterError extends Error {}
 export type DuskClusterStage = 'request' | 'plan' | 'review' | 'error';
 
+/** 以实际父会话代际和集群 ID 去重；允许不同集群并行，不与主控轮次争单。 */
+export class DuskClusterSlots {
+  private readonly active = new Map<
+    string,
+    { parent: SessionIdentity; controller: AbortController }
+  >();
+
+  claim(parent: SessionIdentity, clusterId: string) {
+    const key = JSON.stringify([parent.sessionId, parent.generation, clusterId]);
+    if (this.active.has(key)) return;
+    const slot = { parent, controller: new AbortController() };
+    this.active.set(key, slot);
+    return {
+      signal: slot.controller.signal,
+      release: () => {
+        if (this.active.get(key) === slot) this.active.delete(key);
+      },
+    };
+  }
+
+  cancel(parent?: SessionIdentity) {
+    for (const slot of this.active.values()) {
+      if (
+        !parent ||
+        (slot.parent.sessionId === parent.sessionId && slot.parent.generation === parent.generation)
+      )
+        slot.controller.abort();
+    }
+  }
+}
+
 export interface DuskClusterPorts {
   complete(
     system: string,
@@ -161,3 +192,5 @@ export async function runDuskCluster(
     requiresLeadReview: true,
   };
 }
+
+import type { SessionIdentity } from '@shared/builtinAgents';

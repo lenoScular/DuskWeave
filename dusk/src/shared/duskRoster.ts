@@ -1,5 +1,5 @@
 import { isReservedAgentTypeName, isUuid, normalizeAgentTypeName } from './builtinAgents';
-import type { DefaultModelRef } from './defaultModel';
+import { type DefaultModelRef, resolveChatModel } from './defaultModel';
 import {
   DUSK_BUZHI_ID,
   DUSK_DEVELOPMENT_ID,
@@ -9,6 +9,8 @@ import {
   hasRenewedDuskPortrait,
   LEGACY_DEVELOPMENT_NAME,
 } from './duskRosterCatalog';
+import { isModelThinkingLevelOverride } from './modelCatalog';
+import type { ThinkingLevel } from './types/agent';
 
 export {
   DUSK_BUZHI_ID,
@@ -61,7 +63,13 @@ export interface DuskRoster {
 export interface DuskTeam {
   invitedIds: string[];
   leaderId: string | null;
+  partnerModels?: Record<string, DuskPartnerModel>;
   modelExplicit?: boolean;
+}
+
+export interface DuskPartnerModel {
+  model?: DefaultModelRef;
+  thinkingLevel?: ThinkingLevel;
 }
 
 export const DEFAULT_DUSK_ROSTER: DuskRosterConfig = {
@@ -81,6 +89,13 @@ function asObject(value: unknown): Record<string, unknown> | undefined {
 
 function text(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function readModel(input: unknown): DefaultModelRef | undefined {
+  const row = asObject(input);
+  const providerId = text(row?.providerId, 160);
+  const modelId = text(row?.modelId, 200);
+  return providerId && modelId ? { providerId, modelId } : undefined;
 }
 
 export function validDuskName(name: string): boolean {
@@ -104,16 +119,14 @@ function readCard(input: unknown): DuskCard | undefined {
     const value = text(details?.[key], 240);
     if (value) profile[key] = value;
   }
-  const selected = asObject(card.model);
-  const providerId = text(selected?.providerId, 160);
-  const modelId = text(selected?.modelId, 200);
+  const model = readModel(card.model);
   return {
     id: card.id,
     name: card.name,
     role,
     note: text(card.note, 240),
     ...(isUuid(card.promptId) ? { promptId: card.promptId } : {}),
-    ...(providerId && modelId ? { model: { providerId, modelId } } : {}),
+    ...(model ? { model } : {}),
     ...(Object.keys(profile).length ? { profile } : {}),
   };
 }
@@ -294,6 +307,25 @@ export function duskActor(party: DuskParty): DuskCard | undefined {
     : party.members.find((member) => member.id === party.representativeId);
 }
 
+/** 显式会话伙伴用模不能静默退回另一家供应商（含凭据失效的情况）。 */
+export function resolveDuskChatModel(
+  input: Parameters<typeof resolveChatModel>[0],
+  model?: DefaultModelRef
+) {
+  return resolveChatModel(
+    model
+      ? {
+          ...input,
+          defaultModel: null,
+          projectDefaultModel: null,
+          groupDefaultModel: null,
+          lastProviderId: model.providerId,
+          lastModelId: model.modelId,
+        }
+      : input
+  );
+}
+
 export function resolveDuskTeam(
   input: unknown,
   parties: readonly DuskParty[],
@@ -316,7 +348,24 @@ export function resolveDuskTeam(
     parties.find(
       (party) => party.kind === 'legend' && party.id === wanted && invitedIds.includes(party.id)
     )?.id ?? null;
-  return { invitedIds, leaderId, ...(row?.modelExplicit === true ? { modelExplicit: true } : {}) };
+  const rawModels = asObject(row?.partnerModels);
+  const partnerModels: Record<string, DuskPartnerModel> = {};
+  for (const id of invitedIds) {
+    const value = asObject(rawModels?.[id]);
+    const model = readModel(value?.model);
+    const thinkingLevel = value?.thinkingLevel;
+    if (!model && !isModelThinkingLevelOverride(thinkingLevel)) continue;
+    partnerModels[id] = {
+      ...(model ? { model } : {}),
+      ...(isModelThinkingLevelOverride(thinkingLevel) ? { thinkingLevel } : {}),
+    };
+  }
+  return {
+    invitedIds,
+    leaderId,
+    ...(row?.modelExplicit === true ? { modelExplicit: true } : {}),
+    ...(Object.keys(partnerModels).length ? { partnerModels } : {}),
+  };
 }
 
 export function defaultDuskTeam(roster: DuskRoster): DuskTeam {

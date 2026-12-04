@@ -19,6 +19,7 @@ import {
   MonitorSmartphone,
   PanelsTopLeft,
   Pencil,
+  SlidersHorizontal,
   UserPlus,
   UsersRound,
   X,
@@ -33,6 +34,7 @@ import { DuskCanvas } from './DuskCanvas';
 import { DuskActivityToggle, useDuskCanvasDocument } from './DuskConversationActivity';
 import { DuskFilesPanel } from './DuskFilesPanel';
 import { DuskInvitation } from './DuskInvitation';
+import { DUSK_THINKING_LABELS, DuskPartnerModelDialog } from './DuskPartnerModelDialog';
 import { DuskStamp } from './DuskRosterArt';
 import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVettaDesign';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
@@ -62,6 +64,7 @@ export function DuskConversation({
   onRename,
   onTeam,
   canvasModel,
+  conversationModel,
   openDesignRequest,
 }: {
   sessionId: string;
@@ -81,12 +84,14 @@ export function DuskConversation({
   onRename: (name: string) => void;
   onTeam: (next: DuskTeam) => Promise<string | null>;
   canvasModel?: DefaultModelRef;
+  conversationModel?: DefaultModelRef;
   openDesignRequest?: { target: string; sequence: number };
 }) {
   const rename = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(title);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
+  const [configuring, setConfiguring] = useState<string>();
   const [browserTab, setBrowserTab] = useState<string>();
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
   const [view, setView] = useState<
@@ -185,6 +190,7 @@ export function DuskConversation({
   const ScopeIcon = scope ? FolderOpen : MessageSquareDashed;
   const present = parties.filter((party) => team.invitedIds.includes(party.id));
   const leaders = parties.filter((item) => item.kind === 'legend');
+  const partner = present.find((party) => party.id === configuring);
 
   useEffect(() => () => rename.current?.close(), []);
 
@@ -408,46 +414,77 @@ export function DuskConversation({
                 </p>
               )}
               <div className="dusk-companions-list">
-                {present.map((party) => (
-                  <div key={party.id} className="dusk-companion-entry" data-dusk-present={party.id}>
-                    <div className="dusk-companion-row">
-                      <DuskStamp card={party} />
-                      <div>
-                        {party.name}
-                        <small>
-                          {party.kind === 'cluster'
-                            ? `集群 · 代表 ${duskActor(party)?.name ?? '未指定'}`
-                            : party.id === team.leaderId
-                              ? '传奇 · 会话主控'
-                              : '传奇 · 独立发言'}
-                        </small>
+                {present.map((party) => {
+                  const settings = team.partnerModels?.[party.id];
+                  const configLabel = [
+                    settings?.model?.modelId,
+                    settings?.thinkingLevel &&
+                      `思考：${DUSK_THINKING_LABELS[settings.thinkingLevel]}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div
+                      key={party.id}
+                      className="dusk-companion-entry"
+                      data-dusk-present={party.id}
+                    >
+                      <div className="dusk-companion-row">
+                        <DuskStamp card={party} />
+                        <div>
+                          {party.name}
+                          <small>
+                            {party.kind === 'cluster'
+                              ? `集群 · 代表 ${duskActor(party)?.name ?? '未指定'}`
+                              : party.id === team.leaderId
+                                ? '传奇 · 会话主控'
+                                : '传奇 · 独立发言'}
+                          </small>
+                          {configLabel && (
+                            <small className="dusk-partner-model-summary" title={configLabel}>
+                              {configLabel}
+                            </small>
+                          )}
+                        </div>
+                      </div>
+                      <div className="dusk-partner-actions">
+                        <button
+                          type="button"
+                          className="dusk-history-tool"
+                          title={`配置${party.name}的模型和思考程度`}
+                          aria-label={`配置${party.name}的模型和思考程度`}
+                          disabled={changing || (locked && team.leaderId === party.id)}
+                          onClick={() => setConfiguring(party.id)}
+                        >
+                          <SlidersHorizontal size={15} aria-hidden="true" />
+                        </button>
+                        <Menu>
+                          <MenuTrigger
+                            className="dusk-history-tool"
+                            aria-label={`管理${party.name}`}
+                            disabled={changing || (locked && team.leaderId === party.id)}
+                          >
+                            <Ellipsis size={15} aria-hidden="true" />
+                          </MenuTrigger>
+                          <MenuPopup align="end">
+                            <MenuItem
+                              variant="destructive"
+                              onClick={() =>
+                                void changeTeam({
+                                  ...team,
+                                  invitedIds: team.invitedIds.filter((id) => id !== party.id),
+                                  leaderId: team.leaderId === party.id ? null : team.leaderId,
+                                })
+                              }
+                            >
+                              移出当前会话
+                            </MenuItem>
+                          </MenuPopup>
+                        </Menu>
                       </div>
                     </div>
-                    <Menu>
-                      <MenuTrigger
-                        className="dusk-history-tool"
-                        aria-label={`管理${party.name}`}
-                        disabled={changing || (locked && team.leaderId === party.id)}
-                      >
-                        <Ellipsis size={15} aria-hidden="true" />
-                      </MenuTrigger>
-                      <MenuPopup align="end">
-                        <MenuItem
-                          variant="destructive"
-                          onClick={() =>
-                            void changeTeam({
-                              ...team,
-                              invitedIds: team.invitedIds.filter((id) => id !== party.id),
-                              leaderId: team.leaderId === party.id ? null : team.leaderId,
-                            })
-                          }
-                        >
-                          移出当前会话
-                        </MenuItem>
-                      </MenuPopup>
-                    </Menu>
-                  </div>
-                ))}
+                  );
+                })}
                 {!present.length && <p>还没有邀请任何伙伴。</p>}
               </div>
               <button
@@ -509,6 +546,30 @@ export function DuskConversation({
           </TabsPanel>
         </Tabs>
       </aside>
+      {partner && (
+        <DuskPartnerModelDialog
+          key={partner.id}
+          party={partner}
+          value={team.partnerModels?.[partner.id]}
+          inheritedModel={
+            partner.id === team.leaderId || (team.modelExplicit && partner.kind === 'legend')
+              ? conversationModel
+              : (duskActor(partner)?.model ?? partner.model ?? conversationModel)
+          }
+          onClose={() => setConfiguring(undefined)}
+          onSave={(value) =>
+            onTeam(
+              resolveDuskTeam(
+                {
+                  ...team,
+                  partnerModels: { ...team.partnerModels, [partner.id]: value },
+                },
+                parties
+              )
+            )
+          }
+        />
+      )}
       {inviting && (
         <DuskInvitation
           title={title}

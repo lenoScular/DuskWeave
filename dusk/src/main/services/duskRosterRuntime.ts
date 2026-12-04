@@ -1,5 +1,6 @@
 import type { AgentTypeCandidate, AgentTypeKey } from '@shared/builtinAgents';
 import {
+  type DuskPartnerModel,
   duskActor,
   legacyDuskLeader,
   resolveDuskRoster,
@@ -16,7 +17,8 @@ export function duskDispatchTarget(
   row: Record<string, unknown> | null,
   typeKey: AgentTypeKey
 ) {
-  if (!row || row.parentId || row.btwParentId || !typeKey.startsWith('dusk:')) return;
+  if (!row || row.parentId || row.btwParentId || row.archived || !typeKey.startsWith('dusk:'))
+    return;
   const roster = resolveDuskRoster(settings.duskRoster);
   const team = resolveDuskTeam(
     row.duskTeam,
@@ -28,7 +30,13 @@ export function duskDispatchTarget(
   const party = roster.parties.find((item) => item.id === id);
   if (!party) return;
   const actor = duskActor(party);
-  if (actor) return { party, actor, modelExplicit: team.modelExplicit === true };
+  if (actor)
+    return {
+      party,
+      actor,
+      modelExplicit: team.modelExplicit === true,
+      partnerModel: team.partnerModels?.[id],
+    };
 }
 
 export function duskRoleNotes(card: { id: string; promptId?: string }): string | undefined {
@@ -37,13 +45,13 @@ export function duskRoleNotes(card: { id: string; promptId?: string }): string |
   return prompt.ok ? prompt.content : undefined;
 }
 
-function availableTarget(typeKey: AgentTypeKey, parentId: string) {
+export function readDuskDispatchTarget(typeKey: AgentTypeKey, parentId: string) {
   return duskDispatchTarget(readSettingsState(), readPersistedConversation(parentId), typeKey);
 }
 
 function candidateFor(
   typeKey: AgentTypeKey,
-  target: NonNullable<ReturnType<typeof availableTarget>>
+  target: NonNullable<ReturnType<typeof readDuskDispatchTarget>>
 ): AgentTypeCandidate {
   const { party, actor } = target;
   return {
@@ -61,7 +69,7 @@ export function duskManualCandidate(
   typeKey: AgentTypeKey,
   parentId: string
 ): AgentTypeCandidate | undefined {
-  const target = availableTarget(typeKey, parentId);
+  const target = readDuskDispatchTarget(typeKey, parentId);
   return target?.party.kind === 'legend' ? candidateFor(typeKey, target) : undefined;
 }
 
@@ -69,14 +77,16 @@ export function duskManualDefinition(
   typeKey: AgentTypeKey,
   parentId: string
 ): { candidate: AgentTypeCandidate; definition: Omit<AgentTypeEntry, 'id'> } | undefined {
-  const target = availableTarget(typeKey, parentId);
+  const target = readDuskDispatchTarget(typeKey, parentId);
   if (!target) return;
   const { party, actor } = target;
   const partyNotes = duskRoleNotes(party);
   const actorNotes = actor.id === party.id ? '' : duskRoleNotes(actor);
   if (partyNotes === undefined || actorNotes === undefined) return;
   const candidate = candidateFor(typeKey, target);
-  const model = target.modelExplicit ? undefined : (actor.model ?? party.model);
+  const model =
+    target.partnerModel?.model ?? (target.modelExplicit ? undefined : (actor.model ?? party.model));
+  const thinkingLevel = target.partnerModel?.thinkingLevel;
   return {
     candidate,
     definition: {
@@ -93,6 +103,7 @@ export function duskManualDefinition(
       tools: 'readonly',
       modelMode: model ? 'fixed' : 'follow',
       ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
+      ...(thinkingLevel ? { reasoning: 'on', thinkingLevel } : {}),
     },
   };
 }
@@ -118,8 +129,13 @@ export function duskInvitedClusters(id: string) {
   );
 }
 
-export function duskClusterMemberDefinition(clusterId: string, memberId: string, parentId: string) {
-  const target = availableTarget(`dusk:${clusterId}`, parentId);
+export function duskClusterMemberDefinition(
+  clusterId: string,
+  memberId: string,
+  parentId: string,
+  configured?: DuskPartnerModel
+) {
+  const target = readDuskDispatchTarget(`dusk:${clusterId}`, parentId);
   if (target?.party.kind !== 'cluster') return;
   const { party } = target;
   const actor = party.members.find((member) => member.id === memberId);
@@ -127,7 +143,10 @@ export function duskClusterMemberDefinition(clusterId: string, memberId: string,
   const instruction = duskRoleNotes(actor);
   if (instruction === undefined) return;
   const candidate = candidateFor(`dusk:${actor.id}`, { ...target, actor });
-  const model = target.modelExplicit ? undefined : (actor.model ?? party.model);
+  const override = configured ?? target.partnerModel;
+  const model =
+    override?.model ?? (target.modelExplicit ? undefined : (actor.model ?? party.model));
+  const thinkingLevel = override?.thinkingLevel;
   const definition: Omit<AgentTypeEntry, 'id'> = {
     name: actor.name,
     description: candidate.description,
@@ -135,6 +154,7 @@ export function duskClusterMemberDefinition(clusterId: string, memberId: string,
     tools: 'all',
     modelMode: model ? 'fixed' : 'follow',
     ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
+    ...(thinkingLevel ? { reasoning: 'on', thinkingLevel } : {}),
   };
   return { candidate, definition };
 }
@@ -142,7 +162,9 @@ export function duskClusterMemberDefinition(clusterId: string, memberId: string,
 /** undefined 表示旧会话沿用现有预设；null 表示新名册会话明确没有主控。 */
 export function duskRootPrompt(
   conversationId: string
-): { ok: true; prompt?: string | null; speaker?: DuskSpeaker } | { ok: false } {
+):
+  | { ok: true; prompt?: string | null; speaker?: DuskSpeaker; partnerModel?: DuskPartnerModel }
+  | { ok: false } {
   const row = readPersistedConversation(conversationId);
   if (!row) return { ok: true };
   const { duskRoster, presets } = readSettingsState() ?? {};
@@ -157,9 +179,11 @@ export function duskRootPrompt(
   if (!legend) return { ok: true, prompt: null };
   const instruction = duskRoleNotes(legend);
   if (instruction === undefined) return { ok: false };
+  const partnerModel = team.partnerModels?.[legend.id];
   return {
     ok: true,
     speaker: { id: legend.id, name: legend.name },
+    ...(partnerModel ? { partnerModel } : {}),
     prompt: `你是暮色工作台的会话主控「${legend.name}」。职责：${legend.role}。\n${instruction}\n角色设定不改变已有工具权限和审批规则。集群代表向你呈交逐项验收结论；你负责复核并给出最终答复。代表上报不清楚的需求时，先解决或一次性向用户问清，不能把待验收的回执当成已交付成果。`,
   };
 }

@@ -17,8 +17,14 @@ export function UpdateButton({ className }: { className?: string }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    // 远端/网页宿主与测试环境没有 updater 通道，此时按钮不出现，也不报错。
+    const updater = window.electronAPI?.updater;
+    if (!updater) {
+      setSupported(false);
+      return;
+    }
     let alive = true;
-    window.electronAPI.updater
+    updater
       .getState()
       .then((state) => {
         if (!alive) return;
@@ -26,7 +32,7 @@ export function UpdateButton({ className }: { className?: string }) {
         if (state.status) setStatus(state.status);
       })
       .catch(() => alive && setSupported(false));
-    const off = window.electronAPI.updater.onStatus((next) => setStatus(next));
+    const off = updater.onStatus((next) => setStatus(next));
     return () => {
       alive = false;
       off();

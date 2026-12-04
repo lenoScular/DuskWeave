@@ -4,6 +4,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DuskConversation } from './DuskConversation';
 
+vi.mock('@/components/chat/ModelPicker', () => ({
+  resolvePickerCapabilities: () => ({ reasoning: true }),
+}));
+vi.mock('@/stores/modelDirectory/useProviders', () => ({ useUsableProviders: () => [] }));
+vi.mock('@/stores/modelMeta', () => ({ useModelMeta: () => ({}) }));
+
 vi.mock('./WindowChrome', () => ({
   WindowControls: () => <div data-window-controls />,
 }));

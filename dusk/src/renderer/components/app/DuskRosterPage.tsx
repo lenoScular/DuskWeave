@@ -7,7 +7,7 @@ import {
   validDuskName,
 } from '@shared/duskRoster';
 import { ChevronRight, LockKeyhole, Plus, Search, Trash2 } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -28,7 +28,8 @@ import {
 import { useUsableProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { flushElectronPersist } from '@/stores/settings/storage';
-import { duskProfileFields as fields, RoleDetails, useRoleNotes } from './DuskProfileDetails';
+import { DuskMemberProfile } from './DuskMemberProfile';
+import { duskProfileFields as fields, useRoleNotes } from './DuskProfileDetails';
 import { DuskProfileDialog } from './DuskProfileDialog';
 import { DuskStamp, duskArtwork, useDuskArtLibrary } from './DuskRosterArt';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
@@ -247,6 +248,79 @@ function DuskCardEditor({
   );
 }
 
+function DuskLegendDetails({
+  party,
+  library,
+  isDefault,
+  onToggleDefault,
+}: {
+  party: DuskParty;
+  library: ReturnType<typeof useDuskArtLibrary>;
+  isDefault: boolean;
+  onToggleDefault: () => void;
+}) {
+  const notes = useRoleNotes(party);
+  const portrait = duskArtwork(party, library)?.portrait;
+  const workspaceModel = useSettingsStore((state) => state.defaultModel);
+  const model = party.model ?? workspaceModel;
+  const entry = useUsableProviders()
+    .find((provider) => provider.id === model?.providerId)
+    ?.models.find((row) => row.id === model?.modelId);
+  const modelName = entry?.label || model?.modelId;
+  const modelLabel = modelName
+    ? party.model
+      ? modelName
+      : `工作区默认 · ${modelName}`
+    : '工作区默认（待配置）';
+  const extraFields = fields.filter(([id]) => id !== 'description' && party.profile?.[id]);
+
+  return (
+    <section
+      className="dusk-roster-role-details dusk-roster-legend-settings"
+      data-portrait={Boolean(portrait) || undefined}
+      aria-label="角色设定"
+    >
+      <div>
+        <h3>角色设定</h3>
+        <p>{party.profile?.description || '以自己的身份参与会话。'}</p>
+        {notes.loading ? (
+          <p>正在读取行为说明…</p>
+        ) : notes.error ? (
+          <p role="alert">行为说明无法读取。</p>
+        ) : (
+          notes.text && <p className="dusk-roster-notes">{notes.text}</p>
+        )}
+        <p className="dusk-roster-muted">角色用模：{modelLabel}</p>
+        {extraFields.length > 0 && (
+          <dl className="dusk-roster-fields">
+            {extraFields.map(([id, label]) => (
+              <div key={id}>
+                <dt>{label}</dt>
+                <dd>{party.profile?.[id]}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+        <div className="dusk-roster-default">
+          <div>
+            <strong>{isDefault ? '已设为新会话默认主控' : '新会话默认主控'}</strong>
+            <p>新会话会自动邀请默认传奇。已有会话不变。</p>
+          </div>
+          <button type="button" className="dusk-roster-secondary" onClick={onToggleDefault}>
+            {isDefault ? '取消默认' : '设为默认主控'}
+          </button>
+        </div>
+      </div>
+      {portrait && (
+        <figure>
+          <img alt={`${party.name}的简介照`} src={portrait} loading="lazy" />
+          <figcaption>{party.name}的暮色森林档案照</figcaption>
+        </figure>
+      )}
+    </section>
+  );
+}
+
 export function DuskRosterPage({
   chromeKind,
   onBack,
@@ -264,6 +338,7 @@ export function DuskRosterPage({
   const [track, setTrack] = useState('');
   const [memberId, setMemberId] = useState('');
   const memberTrigger = useRef<HTMLButtonElement | null>(null);
+  const returnFocus = useRef(false);
   const [gallery, setGallery] = useState(false);
   const [edit, setEdit] = useState<Edit>();
   const [deleting, setDeleting] = useState<DuskParty>();
@@ -275,6 +350,11 @@ export function DuskRosterPage({
   const party = matches.find((item) => item.id === selected) ?? matches[0];
   const intro = parties.find((entry) => entry.id === introId && entry.kind === 'cluster');
   const member = party?.members.find((item) => item.id === memberId);
+  useEffect(() => {
+    if (member || !returnFocus.current) return;
+    returnFocus.current = false;
+    memberTrigger.current?.focus({ preventScroll: true });
+  }, [member]);
   const representative = party?.kind === 'cluster' ? duskActor(party) : undefined;
   const tracks = new Map<string, number>();
   for (const item of party?.members ?? []) {
@@ -293,6 +373,7 @@ export function DuskRosterPage({
 
   function openMember(id: string, trigger: HTMLButtonElement) {
     memberTrigger.current = trigger;
+    returnFocus.current = true;
     setMemberId(id);
   }
 
@@ -371,11 +452,26 @@ export function DuskRosterPage({
 
   return (
     <section className="dusk-roster" data-dusk="roster" aria-label="智能体名册">
-      <header className="dusk-start-header drag-region" data-enso="title-bar">
+      {party && member && (
+        <DuskMemberProfile
+          key={`member-profile:${member.id}`}
+          member={member}
+          party={party}
+          library={library}
+          chromeKind={chromeKind}
+          onBack={() => setMemberId('')}
+          onEdit={() => setEdit({ card: member, kind: 'member', parentId: party.id })}
+        />
+      )}
+      <header
+        className="dusk-start-header drag-region"
+        data-enso="title-bar"
+        hidden={Boolean(member)}
+      >
         <span>智能体名册</span>
         <WindowControls kind={chromeKind} />
       </header>
-      <div className="dusk-roster-content">
+      <div className="dusk-roster-content" hidden={Boolean(member)}>
         <div className="dusk-roster-top">
           <div>
             <h1>智能体名册</h1>
@@ -520,7 +616,6 @@ export function DuskRosterPage({
                     <button
                       type="button"
                       className="dusk-roster-text"
-                      aria-haspopup="dialog"
                       onClick={(event) => openMember(representative.id, event.currentTarget)}
                     >
                       {representative.name}
@@ -530,31 +625,18 @@ export function DuskRosterPage({
                 )}
               </div>
               {party.kind === 'legend' ? (
-                <>
-                  <RoleDetails key={party.id} card={party} library={library} />
-                  <div className="dusk-roster-default">
-                    <div>
-                      <strong>
-                        {party.id === roster.defaultLegendId
-                          ? '已设为新会话默认主控'
-                          : '新会话默认主控'}
-                      </strong>
-                      <p>新会话会自动邀请默认传奇。已有会话不变。</p>
-                    </div>
-                    <button
-                      type="button"
-                      className="dusk-roster-secondary"
-                      onClick={() =>
-                        void persist({
-                          ...roster,
-                          defaultLegendId: party.id === roster.defaultLegendId ? null : party.id,
-                        }).catch(() => setNotice('无法保存默认主控，请重试。'))
-                      }
-                    >
-                      {party.id === roster.defaultLegendId ? '取消默认' : '设为默认主控'}
-                    </button>
-                  </div>
-                </>
+                <DuskLegendDetails
+                  key={party.id}
+                  party={party}
+                  library={library}
+                  isDefault={party.id === roster.defaultLegendId}
+                  onToggleDefault={() =>
+                    void persist({
+                      ...roster,
+                      defaultLegendId: party.id === roster.defaultLegendId ? null : party.id,
+                    }).catch(() => setNotice('无法保存默认主控，请重试。'))
+                  }
+                />
               ) : (
                 <section className="dusk-roster-crew" aria-label="普通角色编制">
                   <div className="dusk-roster-crew-top">
@@ -633,7 +715,6 @@ export function DuskRosterPage({
                         <button
                           type="button"
                           key={item.id}
-                          aria-haspopup="dialog"
                           onClick={(event) => openMember(item.id, event.currentTarget)}
                         >
                           {duskArtwork(item, library) && (
@@ -675,7 +756,6 @@ export function DuskRosterPage({
                                   <button
                                     type="button"
                                     className="dusk-roster-member-name"
-                                    aria-haspopup="dialog"
                                     onClick={(event) => openMember(item.id, event.currentTarget)}
                                   >
                                     <DuskStamp card={item} library={library} />
@@ -700,7 +780,6 @@ export function DuskRosterPage({
                                       type="button"
                                       className="dusk-roster-text"
                                       aria-label={`查看${item.name}角色卡`}
-                                      aria-haspopup="dialog"
                                       onClick={(event) => openMember(item.id, event.currentTarget)}
                                     >
                                       角色卡
@@ -765,20 +844,6 @@ export function DuskRosterPage({
           edit={edit}
           onClose={() => setEdit(undefined)}
           onSave={(card, instruction, initial) => saveCard(edit, card, instruction, initial)}
-        />
-      )}
-      {party && member && (
-        <DuskProfileDialog
-          key={member.id}
-          card={member}
-          memberOf={party}
-          library={library}
-          finalFocus={memberTrigger}
-          onClose={() => setMemberId('')}
-          onEdit={() => {
-            setMemberId('');
-            setEdit({ card: member, kind: 'member', parentId: party.id });
-          }}
         />
       )}
       {intro && (

@@ -79,6 +79,11 @@ interface SetupOptions {
   /** worker 拒绝子会话时的原因 */
   rejectChild?: string;
   duskInvite?: boolean;
+  startDuskCluster?: (
+    parent: { sessionId: string },
+    clusterId: string,
+    task: { text: string }
+  ) => { ok: true } | { ok: false; error: string };
 }
 
 async function setup(
@@ -199,6 +204,9 @@ async function setup(
     emitRendererEvent: () => {},
     emitDispatchEvent: (_owner, event) => mainEvents.push(event),
     host: {
+      isDuskClusterInvited: (typeKey) =>
+        Boolean(options.startDuskCluster && typeKey === `dusk:${DUSK_DEVELOPMENT_ID}`),
+      startDuskCluster: options.startDuskCluster,
       duskManualCandidate: (key, parentId) =>
         options.duskInvite && key === config.typeKey && parentId === persistedConversationId
           ? {
@@ -341,6 +349,29 @@ async function setup(
   };
 }
 
+it('直接点名受邀集群走独立任务，不把任务送给主控或虚构 child', async () => {
+  const start = vi.fn(() => ({ ok: true as const }));
+  const fixture = await setup(undefined, { startDuskCluster: start });
+  const task = { text: '给集群的工单', images: [], fileMentions: [] };
+  const result = await fixture.service.dispatch(
+    {
+      requestId: crypto.randomUUID(),
+      selectionBindingId: fixture.selectionBindingId,
+      typeKey: `dusk:${DUSK_DEVELOPMENT_ID}`,
+      task,
+    },
+    1
+  );
+  expect(result).toMatchObject({ accepted: true, delivery: 'dusk-cluster' });
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({ sessionId: fixture.conversationId }),
+    DUSK_DEVELOPMENT_ID,
+    task
+  );
+  expect(fixture.promptedTasks).toEqual([]);
+  expect(fixture.spawnChildCalls).toEqual([]);
+});
+
 describe('暮色受邀对象手工执行', () => {
   it('十位集群成员均持有授权名额，全部收到任务才开始回报', async () => {
     const fixture = await setup(undefined, { duskInvite: true });
@@ -436,7 +467,7 @@ describe('暮色受邀对象手工执行', () => {
         return;
       }
       expect(result.accepted).toBe(true);
-      if (!result.accepted) return;
+      if (!result.accepted || !result.child) throw new Error('expected a child dispatch');
       expect(fixture.promptedTasks).toEqual(['核对目录']);
       expect(fixture.spawnChildCalls[0].config.displayName).toBe('衡木（开发第一集群）');
       fixture.service.observe({
@@ -597,7 +628,7 @@ describe('AgentDispatchService delta coordination', () => {
       1
     );
     expect(result.accepted).toBe(true);
-    if (!result.accepted) return;
+    if (!result.accepted || !result.child) throw new Error('expected a child dispatch');
     const child = result.child;
     service.observe({ type: 'turn-completed', identity: child, seq: 2, turnId: 'turn-1' });
     service.observe({ type: 'turn-completed', identity: child, seq: 3, turnId: 'turn-1' });
@@ -659,7 +690,7 @@ describe('派发收口通知父会话模型', () => {
       },
       1
     );
-    if (!result.accepted) throw new Error('dispatch rejected');
+    if (!result.accepted || !result.child) throw new Error('expected a child dispatch');
     return { ...fixture, child: result.child };
   }
 

@@ -1,10 +1,12 @@
 import { agentTypeDisplayName } from '@shared/builtinAgents';
 import { conversationDotTone } from '@shared/conversationDotTone';
-import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
+import { scopedDefaultModels } from '@shared/defaultModel';
 import {
+  type DuskPartnerModel,
   duskActor,
   legacyDuskLeader,
   parseDuskAddress,
+  resolveDuskChatModel,
   resolveDuskRoster,
   resolveDuskTeam,
 } from '@shared/duskRoster';
@@ -139,6 +141,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     [parentTeam, parties, parentPreset, presets]
   );
   const leader = parties.find((party) => party.id === team.leaderId);
+  const leaderModel = dusk && leader ? team.partnerModels?.[leader.id] : undefined;
   const roleModel = dusk && !team.modelExplicit ? leader?.model : undefined;
   const present = useMemo(
     () => parties.filter((party) => team.invitedIds.includes(party.id)),
@@ -200,20 +203,24 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   );
   const modelResolution = useMemo(
     () =>
-      resolveChatModel({
-        defaultModel,
-        ...conversationDefaults,
-        ...(roleModel && !chrome?.displayedParentId ? { projectDefaultModel: roleModel } : {}),
-        lastProviderId: chrome?.lastProviderId,
-        lastModelId: chrome?.lastModelId,
-        providers,
-        credentials: oauthCredentialContext(oauthSnapshot),
-        virtualModels,
-      }),
+      resolveDuskChatModel(
+        {
+          defaultModel,
+          ...conversationDefaults,
+          ...(roleModel && !chrome?.displayedParentId ? { projectDefaultModel: roleModel } : {}),
+          lastProviderId: chrome?.lastProviderId,
+          lastModelId: chrome?.lastModelId,
+          providers,
+          credentials: oauthCredentialContext(oauthSnapshot),
+          virtualModels,
+        },
+        chrome?.displayedParentId ? undefined : leaderModel?.model
+      ),
     [
       chrome?.lastModelId,
       chrome?.lastProviderId,
       conversationDefaults,
+      leaderModel?.model,
       roleModel,
       chrome?.displayedParentId,
       defaultModel,
@@ -224,22 +231,26 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   );
   const parentModelResolution = useMemo(
     () =>
-      resolveChatModel({
-        defaultModel,
-        ...parentDefaults,
-        ...(roleModel ? { projectDefaultModel: roleModel } : {}),
-        lastProviderId: chrome?.parentLastProviderId,
-        lastModelId: chrome?.parentLastModelId,
-        providers,
-        credentials: oauthCredentialContext(oauthSnapshot),
-        virtualModels,
-      }),
+      resolveDuskChatModel(
+        {
+          defaultModel,
+          ...parentDefaults,
+          ...(roleModel ? { projectDefaultModel: roleModel } : {}),
+          lastProviderId: chrome?.parentLastProviderId,
+          lastModelId: chrome?.parentLastModelId,
+          providers,
+          credentials: oauthCredentialContext(oauthSnapshot),
+          virtualModels,
+        },
+        leaderModel?.model
+      ),
     [
       defaultModel,
       oauthSnapshot,
       chrome?.parentLastModelId,
       chrome?.parentLastProviderId,
       parentDefaults,
+      leaderModel?.model,
       roleModel,
       providers,
       virtualModels,
@@ -421,6 +432,21 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     leader?.name ??
     (!parentTeam ? presets.find((entry) => entry.id === parentPreset)?.name : undefined);
   const duskTask = Boolean(dusk && chrome.displayedParentId);
+  function updateLeaderModel(change: DuskPartnerModel) {
+    if (!parentId || !leader) return;
+    void useSessionsStore
+      .getState()
+      .setDuskTeam(parentId, {
+        ...team,
+        partnerModels: {
+          ...team.partnerModels,
+          [leader.id]: { ...leaderModel, ...change },
+        },
+      })
+      .then((error) => {
+        if (error) addToast({ type: 'error', title: '未能保存伙伴配置', description: error });
+      });
+  }
   function submitDuskRequest(payload: ComposerPayload): Promise<boolean> | undefined {
     if (parentId && !duskTask && !payload.recipient && !payload.images.length) {
       const target = parseVettaOpenIntent(payload.text);
@@ -450,22 +476,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       return Promise.resolve(false);
     }
     if (useSessionsStore.getState().activeId !== parentId) return Promise.resolve(false);
-    if (party.kind === 'cluster') {
-      if (!project || !selectedProviderId || !effectiveModelId || !parentId) {
-        addToast({ type: 'error', title: '未发送', description: '请先选择可用的对话模型。' });
-        return Promise.resolve(false);
-      }
-      timelineRef.current?.scrollToBottom();
-      return useSessionsStore
-        .getState()
-        .send(
-          `@${party.name}：${text.trim() || '请查看附件。'}`,
-          { providerId: selectedProviderId, modelId: effectiveModelId, cwd: project.path },
-          payload.images,
-          parentId
-        )
-        .then((error) => !error);
-    }
+    timelineRef.current?.scrollToBottom();
     return useSessionsStore
       .getState()
       .dispatchAgent(
@@ -511,14 +522,21 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
         modelId={effectiveModelId}
         requireThinkingLevel={Boolean(dusk)}
         reasoningEnabled={chrome.reasoningEnabled ?? false}
-        thinkingLevel={chrome.thinkingLevel ?? 'medium'}
+        thinkingLevel={leaderModel?.thinkingLevel ?? chrome.thinkingLevel ?? 'medium'}
         onSelect={(pid, mid) =>
-          useSessionsStore.getState().setModel(chrome.id, pid, mid, Boolean(dusk))
+          leaderModel?.model
+            ? updateLeaderModel({ model: { providerId: pid, modelId: mid } })
+            : useSessionsStore.getState().setModel(chrome.id, pid, mid, Boolean(dusk))
         }
         onReasoningChange={(enabled) =>
           useSessionsStore.getState().setReasoning(chrome.id, enabled)
         }
-        onThinkingChange={(level) => useSessionsStore.getState().setThinking(chrome.id, level)}
+        onThinkingChange={(level) =>
+          leaderModel?.thinkingLevel
+            ? updateLeaderModel({ thinkingLevel: level })
+            : useSessionsStore.getState().setThinking(chrome.id, level)
+        }
+        onThinkingNormalize={leaderModel?.thinkingLevel ? () => {} : undefined}
       />
     );
 
@@ -901,6 +919,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
             ? { providerId: selectedProviderId, modelId: effectiveModelId }
             : undefined
         }
+        conversationModel={parentSelectedModel ?? undefined}
         onRename={(name) => useSessionsStore.getState().renameConversation(id, name)}
         onTeam={(next) => useSessionsStore.getState().setDuskTeam(id, next)}
       >

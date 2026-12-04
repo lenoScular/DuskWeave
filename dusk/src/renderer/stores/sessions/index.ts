@@ -8,13 +8,13 @@ import {
   type DefaultModelRef,
   defaultApprovalMode,
   isUsableModel,
-  resolveChatModel,
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
 import {
   type DuskTeam,
   legacyDuskLeader,
+  resolveDuskChatModel,
   resolveDuskRoster,
   resolveDuskTeam,
 } from '@shared/duskRoster';
@@ -547,7 +547,13 @@ interface SessionsState {
   /** 设置注入预设；下次 spawn 生效 */
   setPreset(id: string, presetId: string): void;
   /** 记忆会话选用的模型（选择器读写;send/resume 沿用） */
-  setModel(id: string, providerId: string, modelId: string, duskExplicit?: boolean): void;
+  setModel(
+    id: string,
+    providerId: string,
+    modelId: string,
+    duskExplicit?: boolean,
+    rememberDefault?: boolean
+  ): void;
   /** 设置审批档位；已 spawn 的会话即时下发 */
   setApprovalMode(id: string, mode: ApprovalMode): void;
   /** 无人值守开关：已 spawn 的会话即时下发，未 spawn 的随下次 spawn 生效 */
@@ -2876,19 +2882,43 @@ export const useSessionsStore = create<SessionsState>()(
             parties
           );
           const replacing = previous.leaderId !== team.leaderId;
+          const before = previous.leaderId
+            ? previous.partnerModels?.[previous.leaderId]
+            : undefined;
+          const after = team.leaderId ? team.partnerModels?.[team.leaderId] : undefined;
+          const leaderModelChanged =
+            before?.model?.providerId !== after?.model?.providerId ||
+            before?.model?.modelId !== after?.model?.modelId;
+          const restartLeader =
+            replacing || leaderModelChanged || before?.thinkingLevel !== after?.thinkingLevel;
           if (
-            replacing &&
+            restartLeader &&
             (current.spawning ||
               current.status === 'running' ||
+              current.compaction ||
               current.queuedMessages?.length ||
               conversationHasRunningChild(current, get().conversations))
           ) {
-            return '请等当前消息和任务结束后再更换主控。';
+            return '请等当前消息和任务结束后再修改主控。';
           }
-          if (replacing && current.started)
-            set((state) => patch(state, id, { workspaceMigrating: true }));
+          const clearModel =
+            (replacing && !team.modelExplicit) ||
+            (leaderModelChanged &&
+              before?.model?.providerId === current.lastProviderId &&
+              before?.model?.modelId === current.lastModelId);
+          const release = restartLeader && current.started;
+          if (release) set((state) => patch(state, id, { workspaceMigrating: true }));
+          const rollback = () =>
+            set((state) =>
+              patch(state, id, {
+                duskTeam: current.duskTeam,
+                ...(clearModel
+                  ? { lastProviderId: current.lastProviderId, lastModelId: current.lastModelId }
+                  : {}),
+              })
+            );
           try {
-            if (replacing && current.started) {
+            if (release) {
               const released = await window.electronAPI.agent.release(id);
               if (!released.ok) return '会话暂不能切换主控，请重试。';
             }
@@ -2896,28 +2926,23 @@ export const useSessionsStore = create<SessionsState>()(
             set((state) =>
               patch(state, id, {
                 duskTeam: team,
-                ...(replacing && current.started
-                  ? { started: false, spawning: false, status: 'idle' }
-                  : {}),
-                ...(replacing && !team.modelExplicit
-                  ? { lastProviderId: undefined, lastModelId: undefined }
-                  : {}),
+                ...(release ? { started: false, spawning: false, status: 'idle' } : {}),
+                ...(clearModel ? { lastProviderId: undefined, lastModelId: undefined } : {}),
               })
             );
             await flushElectronPersist();
             const latest = await window.electronAPI.settings.readConversations();
             const persisted = readStoredConversationRow(latest.value, id);
             if (JSON.stringify(persisted?.duskTeam) !== JSON.stringify(team)) {
-              set((state) => patch(state, id, { duskTeam: current.duskTeam }));
+              rollback();
               return '保存会话参与者失败，请重试。';
             }
             return null;
           } catch {
-            if (get().conversations[id])
-              set((state) => patch(state, id, { duskTeam: current.duskTeam }));
+            if (get().conversations[id]) rollback();
             return '保存会话参与者失败，请重试。';
           } finally {
-            if (replacing && current.started && get().conversations[id]) {
+            if (release && get().conversations[id]) {
               set((state) => patch(state, id, { workspaceMigrating: undefined }));
             }
           }
@@ -3338,7 +3363,13 @@ export const useSessionsStore = create<SessionsState>()(
           try {
             // 新草稿尚未 setModel 时先把 UI 模型写入 authority，避免 Main 只认全局默认。
             if (!parent.started) {
-              get().setModel(parentId, selectedModel.providerId, selectedModel.modelId);
+              get().setModel(
+                parentId,
+                selectedModel.providerId,
+                selectedModel.modelId,
+                false,
+                !typeKey.startsWith('dusk:')
+              );
             }
             await pendingSelectionUpdates.get(parentId);
             const authority = await activateConversationAuthority(parentId, epoch);
@@ -3751,15 +3782,20 @@ export const useSessionsStore = create<SessionsState>()(
           const project = settings.projects.find((p) => p.id === conversation.projectId);
           if (!project) return;
           const snapshot = useOauthCredentialStore.getState().snapshot;
-          const resolution = resolveChatModel({
-            defaultModel: settings.defaultModel,
-            ...scopedDefaultModels(project, settings.projectGroups),
-            lastProviderId: conversation.lastProviderId,
-            lastModelId: conversation.lastModelId,
-            providers: readMaterializedProviders(),
-            credentials: oauthCredentialContext(snapshot),
-            virtualModels: settings.virtualModels,
-          });
+          const leaderId = conversation.duskTeam?.leaderId;
+          const partner = leaderId ? conversation.duskTeam?.partnerModels?.[leaderId] : undefined;
+          const resolution = resolveDuskChatModel(
+            {
+              defaultModel: settings.defaultModel,
+              ...scopedDefaultModels(project, settings.projectGroups),
+              lastProviderId: conversation.lastProviderId,
+              lastModelId: conversation.lastModelId,
+              providers: readMaterializedProviders(),
+              credentials: oauthCredentialContext(snapshot),
+              virtualModels: settings.virtualModels,
+            },
+            partner?.model
+          );
           // 有明确历史模型的旧会话只允许按原组合恢复；真实 logout/失效时不静默改模 spawn。
           const hasRememberedModel = Boolean(
             conversation.lastProviderId && conversation.lastModelId
@@ -3989,7 +4025,7 @@ export const useSessionsStore = create<SessionsState>()(
           if (!get().conversations[id]) return;
           set((state) => patch(state, id, { presetId }));
         },
-        setModel(id, providerId, modelId, duskExplicit) {
+        setModel(id, providerId, modelId, duskExplicit, rememberDefault = true) {
           const conversation = get().conversations[id];
           if (!conversation) return;
           const parentId = conversation.parentId ?? id;
@@ -4002,7 +4038,8 @@ export const useSessionsStore = create<SessionsState>()(
                 : {}),
             })
           );
-          useSettingsStore.getState().rememberDefaultModelFromSelection({ providerId, modelId });
+          if (rememberDefault)
+            useSettingsStore.getState().rememberDefaultModelFromSelection({ providerId, modelId });
           // 已启动的会话必须真正换掉 worker 里的模型：只改记忆会让选择器显示新模型
           // 而请求仍走旧 provider，且后续 @Agent 派发因 selection 对不上而被拒（issue #30）。
           if (get().conversations[parentId]?.started) {

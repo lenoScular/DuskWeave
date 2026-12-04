@@ -147,9 +147,13 @@ import { coldResumeReady, failColdResume, wakeColdRestartSession } from '../serv
 import { reloadConversation } from '../services/conversationReload';
 import { spawnCwdFromAuthority } from '../services/conversationSpawnCwd';
 import { notifyDesktop, sessionDesktop } from '../services/desktopHooks';
-import { loadDuskClusterReviewImage } from '../services/duskClusterImages';
+import {
+  fitDuskClusterInputImage,
+  loadDuskClusterReviewImage,
+} from '../services/duskClusterImages';
 import {
   DuskClusterError,
+  DuskClusterSlots,
   type DuskClusterStage,
   runDuskCluster,
 } from '../services/duskClusterWorkflow';
@@ -159,6 +163,7 @@ import {
   duskRoleNotes,
   duskRootPrompt,
   isDuskRosterSession,
+  readDuskDispatchTarget,
 } from '../services/duskRosterRuntime';
 import { takeInterruptedTurns } from '../services/exitInterruptHost';
 import { exitInterruptionOf } from '../services/exitWindow';
@@ -657,9 +662,15 @@ function spawnBoundSessionOnce(
   const askRelay = request.askRelay ?? secretaryAskRelay(request.sessionId);
   const duskLeader = duskRootPrompt(request.sessionId);
   if (!duskLeader.ok) return { ok: false, error: '当前主控的角色说明无法读取，请在名册重新保存。' };
+  const partner = duskLeader.partnerModel;
   return spawnSession(
     identity,
-    askRelay ? { ...request, askRelay } : request,
+    {
+      ...request,
+      ...partner?.model,
+      ...(partner?.thinkingLevel ? { thinkingLevel: partner.thinkingLevel } : {}),
+      ...(askRelay ? { askRelay } : {}),
+    },
     credentialKeys,
     remote,
     projectIdFor(request.sessionId),
@@ -669,6 +680,7 @@ function spawnBoundSessionOnce(
             duskLeaderPrompt: duskLeader.prompt,
             duskSpeaker: duskLeader.speaker,
             duskClusterTools: true,
+            duskPartnerModel: partner,
             omitDispatchTools: true,
             extraDisabledTools: ['subagent', 'workflow'],
           },
@@ -1707,12 +1719,67 @@ function agentControlContext(
   };
 }
 
-const duskClusterInFlight = new Set<string>();
+const duskClusterSlots = new DuskClusterSlots();
 
 async function runDuskClusterControl(
   identity: SessionIdentity,
   clusterId: string,
   task: string,
+  signal: AbortSignal
+): Promise<AgentControlToolResponse> {
+  const start = startDuskClusterControl(identity, clusterId, { text: task, images: [] }, signal);
+  return start.ok ? start.outcome : { ...start, code: 'runtime-unavailable' };
+}
+
+function startDuskClusterControl(
+  identity: SessionIdentity,
+  clusterId: string,
+  input: { text: string; images: AttachedImage[] },
+  callerSignal?: AbortSignal
+): { ok: true; outcome: Promise<AgentControlToolResponse> } | { ok: false; error: string } {
+  const id = identity.sessionId;
+  const active = () => agentSessionIndex.isReady(identity) && !sessionWorktreeBusy(id);
+  const target = readDuskDispatchTarget(`dusk:${clusterId}`, id);
+  if (
+    !active() ||
+    target?.party.kind !== 'cluster' ||
+    callerSignal?.aborted ||
+    !dispatchService ||
+    !sourceBindings
+  ) {
+    return { ok: false, error: '请在当前会话邀请这个集群后再委托，不能用普通子代理代替。' };
+  }
+  const source = sourceBindings.resolveParentSource(id);
+  if (!source || remoteConfigFor(id))
+    return { ok: false, error: '当前工作区不能运行暮色集群协作。' };
+  // 同一集群避免重入，不同集群与传奇任务互不等待。
+  if (input.images.length > DUSK_REVIEW_IMAGE_LIMIT)
+    return { ok: false, error: `集群任务最多附带 ${DUSK_REVIEW_IMAGE_LIMIT} 张图片。` };
+  const images = input.images.map(fitDuskClusterInputImage);
+  if (images.some((image) => image === null))
+    return { ok: false, error: '集群无法读取附图，请使用较小的 PNG、JPEG 或 WebP 图像。' };
+  const slot = duskClusterSlots.claim(identity, clusterId);
+  if (!slot) return { ok: false, error: '这个集群正在处理本会话的任务，请等它完成。' };
+  const signal = callerSignal ? AbortSignal.any([callerSignal, slot.signal]) : slot.signal;
+  return {
+    ok: true,
+    outcome: executeDuskCluster(
+      identity,
+      target,
+      source,
+      { ...input, images: images.filter((image) => image !== null) },
+      active,
+      signal
+    ).finally(slot.release),
+  };
+}
+
+async function executeDuskCluster(
+  identity: SessionIdentity,
+  target: NonNullable<ReturnType<typeof readDuskDispatchTarget>>,
+  source: NonNullable<ReturnType<ActiveConversationRegistry['resolveParentSource']>>,
+  { text: task, images }: { text: string; images: AttachedImage[] },
+  active: () => boolean,
   signal: AbortSignal
 ): Promise<AgentControlToolResponse> {
   const fail = (error: string): AgentControlToolResponse => ({
@@ -1721,17 +1788,8 @@ async function runDuskClusterControl(
     error,
   });
   const id = identity.sessionId;
-  const active = () => agentSessionIndex.isReady(identity) && !sessionWorktreeBusy(id);
-  const cluster = duskInvitedClusters(id).find((item) => item.id === clusterId);
-  const representative = cluster && duskActor(cluster);
-  if (!active() || !cluster || !representative || !dispatchService || !sourceBindings) {
-    return fail('请在当前会话邀请这个集群后再委托，不能用普通子代理代替。');
-  }
-  const source = sourceBindings.resolveParentSource(id);
-  if (!source || remoteConfigFor(id)) return fail('当前工作区不能运行暮色集群协作。');
-  const key = `${id}:${identity.generation}`;
-  if (duskClusterInFlight.has(key)) return fail('当前会话已有集群任务，等它完成后再委托。');
-  duskClusterInFlight.add(key);
+  const { party: cluster, actor: representative, partnerModel } = target;
+  const clusterId = cluster.id;
   const record = (stage: DuskClusterStage, speaker: string, text: string) => {
     if (
       !appendSessionCustomEntry(identity, {
@@ -1741,7 +1799,7 @@ async function runDuskClusterControl(
         speaker,
         speakerId: representative.id,
         stage,
-        text,
+        text: text.slice(0, 12_000),
         at: Date.now(),
       }).ok
     ) {
@@ -1755,24 +1813,26 @@ async function runDuskClusterControl(
     );
   try {
     const credentials = await readStoredOauthCredentialKeys();
-    if (signal.aborted || !current()) return fail('集群协作已停止。');
+    if (signal.aborted || !current()) throw new DuskClusterError('集群协作已停止。');
     const parent = resolveModelSelection(
       source.selectedModel.providerId,
       source.selectedModel.modelId,
       credentials,
       { allowVirtual: true }
     );
-    if (!parent.ok) return fail('当前会话的对话模型不可用。');
-    const representativeModel = representative.model ?? cluster.model ?? source.selectedModel;
+    if (!parent.ok) throw new DuskClusterError('当前会话的对话模型不可用。');
+    const representativeModel =
+      partnerModel?.model ?? representative.model ?? cluster.model ?? source.selectedModel;
     const selected = resolveModelSelection(
       representativeModel.providerId,
       representativeModel.modelId,
       credentials
     );
-    if (!selected.ok) return fail('集群代表的模型不可用。');
+    if (!selected.ok) throw new DuskClusterError('集群代表的模型不可用，请检查在场伙伴的配置。');
     const persona = duskRoleNotes(representative);
     const rules = duskRoleNotes(cluster);
-    if (persona === undefined || rules === undefined) return fail('集群档案无法读取。');
+    if (persona === undefined || rules === undefined)
+      throw new DuskClusterError('集群档案无法读取。');
     const result = await runDuskCluster(
       cluster,
       task,
@@ -1785,8 +1845,16 @@ async function runDuskClusterControl(
             maxTokens,
             signal: abort,
             candidates: [selected.selection.config],
+            ...(partnerModel?.thinkingLevel ? { reasoning: partnerModel.thinkingLevel } : {}),
             timeoutMs: 90_000,
-            ...(reviewImages?.length ? { reviewImages } : {}),
+            ...(images.length || reviewImages?.length
+              ? {
+                  reviewImages: [...(reviewImages ?? []), ...images].slice(
+                    0,
+                    DUSK_REVIEW_IMAGE_LIMIT
+                  ),
+                }
+              : {}),
           }),
         loadReviewImage: loadDuskClusterReviewImage,
         current,
@@ -1802,6 +1870,7 @@ async function runDuskClusterControl(
               projectId: source.parentProjectId,
               duskManual: true,
               duskClusterId: clusterId,
+              duskPartnerModel: partnerModel ?? {},
             }
           );
           if (!resolved.ok || !resolved.config || !resolved.expectedModel)
@@ -1813,6 +1882,7 @@ async function runDuskClusterControl(
             model: resolved.expectedModel,
             tools: resolved.expectedToolIds ?? [],
             task: memberTask,
+            images,
             current,
             signal: abort,
             readReply: async (file, cwd) => {
@@ -1860,8 +1930,6 @@ async function runDuskClusterControl(
       }
     }
     return fail(message);
-  } finally {
-    duskClusterInFlight.delete(key);
   }
 }
 
@@ -2092,6 +2160,9 @@ export function registerAgentHandlers(): void {
     host: {
       registrySnapshot: agentTypeRegistrySnapshot,
       duskManualCandidate,
+      isDuskClusterInvited: (key, id) => readDuskDispatchTarget(key, id)?.party.kind === 'cluster',
+      startDuskCluster: (identity, clusterId, task) =>
+        startDuskClusterControl(identity, clusterId, task),
       // 派发继承父会话模型：父会话是虚拟模型时子会话同样按虚拟模型路由
       resolveModel: (providerId, modelId, credentialKeys) =>
         resolveModelSelection(providerId, modelId, credentialKeys, { allowVirtual: true }),
@@ -2267,6 +2338,9 @@ export function registerAgentHandlers(): void {
       workerEvent.type === 'background-tasks-detached'
     )
       return;
+    if (workerEvent.type === 'worker-exited') duskClusterSlots.cancel();
+    if (workerEvent.type === 'parent-ended' || workerEvent.type === 'parent-rejected')
+      duskClusterSlots.cancel(workerEvent.identity);
     dispatchService?.observe(workerEvent);
     agentService?.observe(workerEvent);
     botWorkerObserver?.(workerEvent);
@@ -3128,6 +3202,7 @@ export function registerAgentHandlers(): void {
 
   ipcMain.handle(IPC_CHANNELS.AGENT_ABORT, (_event, sessionId: unknown): AgentActionResult => {
     const identity = exactIdentity(sessionId);
+    if (identity) duskClusterSlots.cancel(identity);
     return identity
       ? abortSession(identity)
       : { ok: false, error: 'invalid abort or stale session generation' };
@@ -3586,3 +3661,5 @@ export function registerAgentHandlers(): void {
     }
   );
 }
+
+import { DUSK_REVIEW_IMAGE_LIMIT } from '@shared/duskReviewImages';

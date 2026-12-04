@@ -178,6 +178,38 @@ describe('暮色正式名册', () => {
     ).toBeNull();
   });
 
+  it('保留每位受邀伙伴的独立用模和档位，不接收未受邀对象、凭据或非法档位', () => {
+    const base = {
+      leaderId: DUSK_YUNSHEN_ID,
+      invitedIds: [DUSK_YUNSHEN_ID, DUSK_DEVELOPMENT_ID, DUSK_DESIGN_ID],
+      modelExplicit: true,
+    };
+    const model = { providerId: 'anthropic', modelId: 'claude' };
+    expect(
+      resolveDuskTeam(
+        {
+          ...base,
+          partnerModels: {
+            [DUSK_YUNSHEN_ID]: { model: { ...model, apiKey: 'never keep' }, thinkingLevel: 'high' },
+            [DUSK_DEVELOPMENT_ID]: { thinkingLevel: 'low' },
+            [DUSK_DESIGN_ID]: {
+              model: { providerId: false, modelId: 'invalid' },
+              thinkingLevel: 'ultra',
+            },
+            unknown: { model, thinkingLevel: 'max' },
+          },
+        },
+        roster.parties
+      )
+    ).toEqual({
+      ...base,
+      partnerModels: {
+        [DUSK_YUNSHEN_ID]: { model, thinkingLevel: 'high' },
+        [DUSK_DEVELOPMENT_ID]: { thinkingLevel: 'low' },
+      },
+    });
+  });
+
   it('点名只匹配在场的人或集群，不把未知对象交给默认主控', () => {
     const invited = roster.parties.filter((party) =>
       [DUSK_YUNSHEN_ID, DUSK_DEVELOPMENT_ID].includes(party.id)

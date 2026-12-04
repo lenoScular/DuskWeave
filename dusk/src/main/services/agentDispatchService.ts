@@ -80,6 +80,12 @@ interface DispatchHost {
     typeKey: AgentTypeKey,
     conversationId: string
   ): AgentTypeCandidate | undefined;
+  isDuskClusterInvited?(typeKey: AgentTypeKey, conversationId: string): boolean;
+  startDuskCluster?(
+    parent: SessionIdentity,
+    clusterId: string,
+    task: AgentDispatchTask
+  ): { ok: true } | { ok: false; error: string };
   resolveModel(
     providerId: string,
     modelId: string,
@@ -237,6 +243,7 @@ export class AgentDispatchService {
     model: ModelRef;
     tools: readonly string[];
     task: string;
+    images?: AgentDispatchTask['images'];
     signal: AbortSignal;
     current(): boolean;
     readReply(
@@ -299,7 +306,7 @@ export class AgentDispatchService {
       readyForTask = true;
       const posted = this.options.host.promptChild(child, turnId, {
         text: task,
-        images: [],
+        images: input.images ?? [],
         fileMentions: [],
       });
       if (!posted.ok) throw new Error('未能发送给集群成员。');
@@ -837,12 +844,15 @@ export class AgentDispatchService {
       );
     }
     const duskManual = request.typeKey.startsWith('dusk:');
+    const duskCluster =
+      duskManual &&
+      this.options.host.isDuskClusterInvited?.(request.typeKey, binding.parentConversationId);
     const candidate = duskManual
       ? this.options.host.duskManualCandidate?.(request.typeKey, binding.parentConversationId)
       : this.options.host
           .registrySnapshot()
           .candidates.find((entry) => entry.typeKey === request.typeKey);
-    if (!candidate) {
+    if (!candidate && !duskCluster) {
       return this.rejected(
         request,
         'unknown-agent-type',
@@ -875,6 +885,44 @@ export class AgentDispatchService {
         'select-model'
       );
     }
+    if (duskCluster) {
+      try {
+        // 校验工作区和附件后才启动；主会话只作为记录与能力的父代，不接收用户轮次。
+        const cwd = await this.resolveSpawnCwd(binding);
+        const task = this.snapshotFileMentions(cwd, request.task);
+        const parent = this.currentOrNewParent(binding);
+        await this.ensureParentReady(binding, parent, parentModel.selection, credentialKeys);
+        const started = this.options.host.startDuskCluster?.(
+          parent,
+          request.typeKey.slice('dusk:'.length),
+          task
+        );
+        if (!started?.ok)
+          return this.rejected(
+            request,
+            'dispatch-failed',
+            started?.error ?? '当前无法启动集群任务。'
+          );
+        return {
+          accepted: true,
+          delivery: 'dusk-cluster',
+          requestId: request.requestId,
+          dispatchId: this.randomUuid(),
+        };
+      } catch (error) {
+        return this.rejected(
+          request,
+          'dispatch-failed',
+          error instanceof Error ? error.message : String(error)
+        );
+      }
+    }
+    if (!candidate)
+      return this.rejected(
+        request,
+        'unknown-agent-type',
+        'The selected Agent type is no longer available.'
+      );
     const agentType = this.options.host.resolveAgentType(
       request.typeKey,
       parentModel.selection,

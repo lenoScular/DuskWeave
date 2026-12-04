@@ -72,6 +72,14 @@ export type AgentDispatchResult =
       dispatchId: string;
       requestId: string;
       child: ChildSessionIdentity;
+      delivery?: never;
+    }
+  | {
+      accepted: true;
+      dispatchId: string;
+      requestId: string;
+      delivery: 'dusk-cluster';
+      child?: never;
     }
   | {
       accepted: false;

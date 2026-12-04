@@ -1379,6 +1379,7 @@ export interface AgentTypeProfileContext {
   remote?: boolean;
   duskManual?: boolean;
   duskClusterId?: string;
+  duskPartnerModel?: import('@shared/duskRoster').DuskPartnerModel;
 }
 
 /** 记下父会话 spawn 时下发给 worker 的工具档。事后改设置不能拿来做 proof。 */
@@ -1424,7 +1425,8 @@ export function resolveAgentTypeSpawnConfig(
         ? duskClusterMemberDefinition(
             context.duskClusterId,
             typeKey.slice('dusk:'.length),
-            context.parentSessionId
+            context.parentSessionId,
+            context.duskPartnerModel
           )
         : duskManualDefinition(typeKey, context.parentSessionId)
       : undefined;
@@ -1542,6 +1544,7 @@ export function spawnSession(
     duskLeaderPrompt?: string | null;
     duskSpeaker?: import('@shared/types/agent').DuskSpeaker;
     duskClusterTools?: boolean;
+    duskPartnerModel?: import('@shared/duskRoster').DuskPartnerModel;
     extraDisabledTools?: readonly string[];
     omitDispatchTools?: boolean;
     /** Bot 会话：人设、指令与技能/MCP 选择全由 Main 按成员档案组装，替代预设与插件资源 */
@@ -1719,6 +1722,8 @@ export function spawnSession(
     approvalMode: request.approvalMode,
     disabledTools,
     preset: pluginPreset ? readPluginPresetOverrides(pluginPreset) : undefined,
+    keepModel: Boolean(options?.duskPartnerModel?.model),
+    keepThinkingLevel: Boolean(options?.duskPartnerModel?.thinkingLevel),
     resolveModel: (model) => {
       const next = resolveModelSelection(
         model.providerId,
@@ -1911,6 +1916,8 @@ export function applyPluginPresetOverrides<T>(input: {
   approvalMode?: ApprovalMode;
   disabledTools: readonly string[];
   preset?: PluginPresetSpawnOverrides;
+  keepModel?: boolean;
+  keepThinkingLevel?: boolean;
   resolveModel: (model: {
     providerId: string;
     modelId: string;
@@ -1925,7 +1932,7 @@ export function applyPluginPresetOverrides<T>(input: {
     }
   | { ok: false; error: string } {
   let model = input.model;
-  if (input.preset?.model) {
+  if (input.preset?.model && !input.keepModel) {
     const resolved = input.resolveModel(input.preset.model);
     if (!resolved.ok) return resolved;
     model = resolved.model;
@@ -1935,7 +1942,8 @@ export function applyPluginPresetOverrides<T>(input: {
   for (const id of input.preset?.disabledTools ?? []) {
     if (!disabledTools.includes(id)) disabledTools.push(id);
   }
-  const thinkingLevel = input.preset?.thinkingLevel ?? input.thinkingLevel;
+  const thinkingLevel =
+    (input.keepThinkingLevel ? undefined : input.preset?.thinkingLevel) ?? input.thinkingLevel;
   return {
     ok: true,
     model,

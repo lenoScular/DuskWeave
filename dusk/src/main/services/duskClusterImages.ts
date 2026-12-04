@@ -1,9 +1,21 @@
 import { constants } from 'node:fs';
 import { open, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { DUSK_REVIEW_IMAGE_MAX_CHARS } from '@shared/duskReviewImages';
+import { DUSK_REVIEW_IMAGE_MAX_CHARS, parseDuskReviewImages } from '@shared/duskReviewImages';
 import type { AttachedImage } from '@shared/types/agent';
 import { fitDataUrl } from './bots/mediaImage';
+
+export function fitDuskClusterInputImage(image: AttachedImage): AttachedImage | null {
+  if (parseDuskReviewImages([image])) return image;
+  if (image.data.length > 28_000_000) return null;
+  return makeReviewPreview(Buffer.from(image.data, 'base64'), image.mimeType);
+}
+
+function makeReviewPreview(bytes: Buffer, mime: string): AttachedImage | null {
+  const preview = fitDataUrl(bytes, mime, DUSK_REVIEW_IMAGE_MAX_CHARS, 1200);
+  const match = preview?.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
+  return match ? { mimeType: match[1], data: match[2] } : null;
+}
 
 /** filename 来自该成员当轮的 ImageGen 投影，不接收模型自己填写的路径。 */
 export async function loadDuskClusterReviewImage(filename: string): Promise<AttachedImage | null> {
@@ -27,9 +39,7 @@ export async function loadDuskClusterReviewImage(filename: string): Promise<Atta
         return null;
       const ext = path.extname(filename).toLowerCase();
       const mime = ext === '.png' ? 'image/png' : ext === '.jpg' ? 'image/jpeg' : 'image/webp';
-      const preview = fitDataUrl(bytes, mime, DUSK_REVIEW_IMAGE_MAX_CHARS, 1200);
-      const match = preview?.match(/^data:(image\/(?:png|jpeg|webp));base64,(.+)$/);
-      return match ? { mimeType: match[1], data: match[2] } : null;
+      return makeReviewPreview(bytes, mime);
     } finally {
       await file.close();
     }

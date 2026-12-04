@@ -87,6 +87,9 @@
 .dusk-companion-row { display: flex; align-items: center; gap: 12px; color: var(--dusk-ink); font-weight: 500; }
 .dusk-companion-row img, .dusk-companion-row > span { display: grid; width: 36px; height: 36px; flex: none; place-items: center; border-radius: 50%; background: var(--dusk-raised); object-fit: cover; }
 .dusk-companion-row small { display: block; margin-top: 4px; color: var(--dusk-quiet); font-size: 12px; line-height: 16px; font-weight: 400; }
+.dusk-companion-row, .dusk-companion-row > div { min-width: 0; }
+.dusk-partner-actions { display: flex; flex: none; gap: 2px; }
+.dusk-companion-row .dusk-partner-model-summary { overflow: hidden; color: var(--dusk-primary); text-overflow: ellipsis; white-space: nowrap; }
 
 .dusk-composer-area { flex: none; padding: 12px 32px 20px; }
 .dusk-model-link { display: inline-flex; height: 32px; align-items: center; padding: 0 8px; border-radius: var(--dusk-radius); color: var(--dusk-primary); font-size: 12px; }

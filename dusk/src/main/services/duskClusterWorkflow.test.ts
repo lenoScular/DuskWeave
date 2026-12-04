@@ -1,7 +1,7 @@
 import { DUSK_DESIGN_ID, DUSK_DEVELOPMENT_ID, resolveDuskRoster } from '@shared/duskRoster';
 import { describe, expect, it, vi } from 'vitest';
 import type { DuskMemberReport } from './duskClusterReview';
-import { runDuskCluster } from './duskClusterWorkflow';
+import { DuskClusterSlots, runDuskCluster } from './duskClusterWorkflow';
 
 const parties = resolveDuskRoster({}).parties;
 const design = parties.find((party) => party.id === DUSK_DESIGN_ID)!;
@@ -13,6 +13,23 @@ const expandedDevelopment = {
 };
 const [one, two] = design.members.filter((member) => member.id !== design.representativeId);
 const signal = new AbortController().signal;
+
+it('同代的两个不同集群可同时占位，同一集群不重入，停止只影响目标会话', () => {
+  const slots = new DuskClusterSlots();
+  const parent = { sessionId: 'a', generation: 'current' };
+  const other = { ...parent, generation: 'previous' };
+  const first = slots.claim(parent, DUSK_DESIGN_ID);
+  const second = slots.claim(parent, DUSK_DEVELOPMENT_ID);
+  const previous = slots.claim(other, DUSK_DESIGN_ID);
+  expect(first && second && previous).toBeTruthy();
+  expect(slots.claim(parent, DUSK_DESIGN_ID)).toBeUndefined();
+  slots.cancel(parent);
+  expect(first?.signal.aborted).toBe(true);
+  expect(second?.signal.aborted).toBe(true);
+  expect(previous?.signal.aborted).toBe(false);
+  first?.release();
+  expect(slots.claim(parent, DUSK_DESIGN_ID)?.signal.aborted).toBe(false);
+});
 
 function harness(
   assignments: unknown,
