@@ -1,0 +1,165 @@
+import type { AgentTypeCandidate, AgentTypeKey } from '@shared/builtinAgents';
+import {
+  duskActor,
+  legacyDuskLeader,
+  resolveDuskRoster,
+  resolveDuskTeam,
+} from '@shared/duskRoster';
+import { duskOriginalInstruction } from '@shared/duskRosterCatalog';
+import type { AgentTypeEntry } from '@shared/types';
+import type { DuskSpeaker } from '@shared/types/agent';
+import { readPersistedConversation, readSettingsState } from '../ipc/settings';
+import { readStoredSystemPrompt } from './systemPromptStore';
+
+export function duskDispatchTarget(
+  settings: Record<string, unknown>,
+  row: Record<string, unknown> | null,
+  typeKey: AgentTypeKey
+) {
+  if (!row || row.parentId || row.btwParentId || !typeKey.startsWith('dusk:')) return;
+  const roster = resolveDuskRoster(settings.duskRoster);
+  const team = resolveDuskTeam(
+    row.duskTeam,
+    roster.parties,
+    legacyDuskLeader(row.presetId, settings.presets)
+  );
+  const id = typeKey.slice('dusk:'.length);
+  if (!team.invitedIds.includes(id)) return;
+  const party = roster.parties.find((item) => item.id === id);
+  if (!party) return;
+  const actor = duskActor(party);
+  if (actor) return { party, actor, modelExplicit: team.modelExplicit === true };
+}
+
+export function duskRoleNotes(card: { id: string; promptId?: string }): string | undefined {
+  if (!card.promptId) return duskOriginalInstruction(card.id);
+  const prompt = readStoredSystemPrompt(card.promptId);
+  return prompt.ok ? prompt.content : undefined;
+}
+
+function availableTarget(typeKey: AgentTypeKey, parentId: string) {
+  return duskDispatchTarget(readSettingsState(), readPersistedConversation(parentId), typeKey);
+}
+
+function candidateFor(
+  typeKey: AgentTypeKey,
+  target: NonNullable<ReturnType<typeof availableTarget>>
+): AgentTypeCandidate {
+  const { party, actor } = target;
+  return {
+    typeKey,
+    displayName: party.kind === 'cluster' ? `${actor.name}（${party.name}）` : actor.name,
+    description: party.kind === 'cluster' ? `${party.name} / ${actor.role}` : actor.role,
+    source: 'custom',
+    locked: true,
+    canDisable: false,
+    canEdit: false,
+  };
+}
+
+export function duskManualCandidate(
+  typeKey: AgentTypeKey,
+  parentId: string
+): AgentTypeCandidate | undefined {
+  const target = availableTarget(typeKey, parentId);
+  return target?.party.kind === 'legend' ? candidateFor(typeKey, target) : undefined;
+}
+
+export function duskManualDefinition(
+  typeKey: AgentTypeKey,
+  parentId: string
+): { candidate: AgentTypeCandidate; definition: Omit<AgentTypeEntry, 'id'> } | undefined {
+  const target = availableTarget(typeKey, parentId);
+  if (!target) return;
+  const { party, actor } = target;
+  const partyNotes = duskRoleNotes(party);
+  const actorNotes = actor.id === party.id ? '' : duskRoleNotes(actor);
+  if (partyNotes === undefined || actorNotes === undefined) return;
+  const candidate = candidateFor(typeKey, target);
+  const model = target.modelExplicit ? undefined : (actor.model ?? party.model);
+  return {
+    candidate,
+    definition: {
+      name: actor.name,
+      description: candidate.description,
+      systemPrompt: [
+        `你是暮色工作台的${actor.name}，职责：${actor.role}。${party.kind === 'cluster' ? `你代表「${party.name}」回应。` : '你以传奇身份独立回应。'}`,
+        partyNotes,
+        actorNotes,
+        '这是用户在会话中明确点名的任务。仅可使用分配的只读能力，不得声称执行了写入或调动其他成员。按任务要求答复，注明未经验证的内容。',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+      tools: 'readonly',
+      modelMode: model ? 'fixed' : 'follow',
+      ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
+    },
+  };
+}
+
+export function isDuskRosterSession(id: string): boolean {
+  const row = readPersistedConversation(id);
+  return Boolean(
+    row &&
+      !row.parentId &&
+      !row.btwParentId &&
+      (row.duskTeam !== undefined || legacyDuskLeader(row.presetId, readSettingsState()?.presets))
+  );
+}
+
+export function duskInvitedClusters(id: string) {
+  const row = readPersistedConversation(id);
+  if (!row || row.parentId || row.btwParentId || row.archived) return [];
+  const settings = readSettingsState() ?? {};
+  const roster = resolveDuskRoster(settings.duskRoster);
+  const team = resolveDuskTeam(row.duskTeam, roster.parties);
+  return roster.parties.filter(
+    (party) => party.kind === 'cluster' && team.invitedIds.includes(party.id) && duskActor(party)
+  );
+}
+
+export function duskClusterMemberDefinition(clusterId: string, memberId: string, parentId: string) {
+  const target = availableTarget(`dusk:${clusterId}`, parentId);
+  if (target?.party.kind !== 'cluster') return;
+  const { party } = target;
+  const actor = party.members.find((member) => member.id === memberId);
+  if (!actor || actor.id === party.representativeId) return;
+  const instruction = duskRoleNotes(actor);
+  if (instruction === undefined) return;
+  const candidate = candidateFor(`dusk:${actor.id}`, { ...target, actor });
+  const model = target.modelExplicit ? undefined : (actor.model ?? party.model);
+  const definition: Omit<AgentTypeEntry, 'id'> = {
+    name: actor.name,
+    description: candidate.description,
+    systemPrompt: `你是暮色工作台「${party.name}」的成员${actor.name}，职责：${actor.role}。\n${instruction}\n这是集群代表交给你的分工。使用已授权工具完成任务，但不要越出分工范围，不覆盖其他成员的改动，不再派发代理。做完连同真实产物与验证结果向集群代表提交验收；不懂就向集群代表提出具体问题，不要猜测或越级联系传奇。最终答复仅输出 JSON：{"status":"ready_for_review|needs_clarification|blocked","text":"交付说明、验证结果、具体问题或阻塞原因"}。你的回执会署名显示，但不等于通过验收。`,
+    tools: 'all',
+    modelMode: model ? 'fixed' : 'follow',
+    ...(model ? { providerId: model.providerId, modelId: model.modelId } : {}),
+  };
+  return { candidate, definition };
+}
+
+/** undefined 表示旧会话沿用现有预设；null 表示新名册会话明确没有主控。 */
+export function duskRootPrompt(
+  conversationId: string
+): { ok: true; prompt?: string | null; speaker?: DuskSpeaker } | { ok: false } {
+  const row = readPersistedConversation(conversationId);
+  if (!row) return { ok: true };
+  const { duskRoster, presets } = readSettingsState() ?? {};
+  const roster = resolveDuskRoster(duskRoster);
+  const legacy = legacyDuskLeader(row.presetId, presets);
+  if (row.duskTeam === undefined) {
+    const legend = roster.parties.find((item) => item.id === legacy);
+    return legend ? { ok: true, speaker: { id: legend.id, name: legend.name } } : { ok: true };
+  }
+  const team = resolveDuskTeam(row.duskTeam, roster.parties);
+  const legend = roster.parties.find((item) => item.id === team.leaderId);
+  if (!legend) return { ok: true, prompt: null };
+  const instruction = duskRoleNotes(legend);
+  if (instruction === undefined) return { ok: false };
+  return {
+    ok: true,
+    speaker: { id: legend.id, name: legend.name },
+    prompt: `你是暮色工作台的会话主控「${legend.name}」。职责：${legend.role}。\n${instruction}\n角色设定不改变已有工具权限和审批规则。集群代表向你呈交逐项验收结论；你负责复核并给出最终答复。代表上报不清楚的需求时，先解决或一次性向用户问清，不能把待验收的回执当成已交付成果。`,
+  };
+}

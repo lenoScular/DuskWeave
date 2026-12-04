@@ -1,0 +1,172 @@
+.dusk-roster-popup {
+  --dusk-panel: #1e2926;
+  --dusk-rail: #141b1a;
+  --dusk-surface: #171f1e;
+  --dusk-raised: #293632;
+  --dusk-line: #455650;
+  --dusk-ink: #eff1e9;
+  --dusk-muted: #b8c5bc;
+  --dusk-quiet: #a0b0a6;
+  --dusk-primary: #c2de94;
+  --dusk-primary-ink: #192414;
+  --dusk-stamp: #34442c;
+  --dusk-display: 'EB Garamond', 'Songti SC', SimSun, serif;
+  --dusk-radius: 8px;
+  background: var(--dusk-panel);
+  border: 1px solid var(--dusk-line);
+  border-radius: var(--dusk-radius);
+  color: var(--dusk-ink);
+  font-size: 14px;
+}
+
+.dusk-roster { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; }
+.dusk-roster-content { display: flex; flex: 1; min-height: 0; flex-direction: column; padding: 28px 32px 32px; overflow: auto; }
+.dusk-roster-top, .dusk-roster-tabs { flex: none; }
+.dusk-roster-top { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; flex-wrap: wrap; }
+.dusk-roster-top h1 { font: 600 44px/1.14 var(--dusk-display); }
+.dusk-roster-top p { margin-top: 12px; color: var(--dusk-muted); }
+.dusk-roster-top > div:last-child, .dusk-roster-inline, .dusk-roster-crew-top > div { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.dusk-roster-heading { font: 600 29px/1.2 var(--dusk-display); }
+.dusk-roster-search { display: flex; max-width: 100%; width: 224px; min-height: 36px; align-items: center; gap: 10px; border: 1px solid var(--dusk-line); border-radius: var(--dusk-radius); padding: 0 12px; background: var(--dusk-surface); color: var(--dusk-muted); }
+.dusk-roster-search input { min-width: 0; width: 100%; border: none; outline: none; background: none; color: var(--dusk-ink); }
+.dusk-roster-search input::placeholder { color: var(--dusk-quiet); }
+.dusk-roster-search:focus-within { border-color: var(--dusk-primary); }
+.dusk-roster-popup .dusk-roster-search { width: 100%; }
+.dusk-roster-tabs { display: flex; gap: 26px; margin-top: 24px; border-bottom: 1px solid var(--dusk-line); color: var(--dusk-muted); }
+.dusk-roster-tabs button { min-height: 40px; padding: 0 4px; border-bottom: 2px solid transparent; }
+.dusk-roster-tabs button[aria-pressed='true'] { border-color: var(--dusk-primary); color: var(--dusk-primary); }
+.dusk-roster-tabs small { margin-left: 5px; color: var(--dusk-quiet); }
+.dusk-roster-grid { display: grid; grid-template-columns: clamp(180px, 27%, 308px) minmax(0, 1fr); gap: 32px; flex: 1; min-height: 0; margin-top: 24px; align-items: start; }
+.dusk-roster-grid > section { max-height: 100%; overflow: auto; }
+.dusk-roster-count, .dusk-roster-empty { color: var(--dusk-quiet); padding: 4px 12px 12px; }
+.dusk-roster-count { font-size: 12px; }
+.dusk-roster-choice { display: flex; min-width: 0; width: 100%; min-height: 64px; align-items: center; gap: 12px; padding: 8px 12px; border-radius: var(--dusk-radius); color: var(--dusk-ink); text-align: left; }
+.dusk-roster-choice:hover:not(:disabled), .dusk-roster-choice[aria-pressed='true'] { background: var(--dusk-raised); }
+.dusk-roster-choice > span:nth-child(2) { min-width: 0; flex: 1; }
+.dusk-roster-choice strong, .dusk-roster-choice small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dusk-roster-choice small { margin-top: 3px; color: var(--dusk-quiet); font-size: 12px; }
+.dusk-roster-choice em { margin-left: 6px; color: var(--dusk-primary); font: normal 12px/1.2 sans-serif; }
+.dusk-roster-stamp { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border-radius: 100%; overflow: hidden; background: var(--dusk-stamp); color: var(--dusk-primary); }
+.dusk-roster-stamp[data-large] { width: 48px; height: 48px; font-size: 18px; }
+.dusk-roster-stamp[data-cluster] { border-radius: var(--dusk-radius); }
+.dusk-roster-stamp[data-tone='design'] { background: #47323f; color: #f1aebd; }
+.dusk-roster-stamp[data-tone='legend'] { background: #2a4143; color: #a4dbd9; }
+.dusk-roster-stamp img { width: 100%; height: 100%; object-fit: cover; }
+.dusk-roster-detail { min-width: 0; border-radius: var(--dusk-radius); background: var(--dusk-panel); }
+.dusk-roster-detail-head, .dusk-roster-role-details, .dusk-roster-crew { padding: 22px 24px; overflow-wrap: anywhere; }
+.dusk-roster-detail-head { padding-block: 24px; }
+.dusk-roster-detail-head > p:not(.dusk-roster-muted) { max-width: 42rem; margin-top: 16px; }
+.dusk-roster-detail-head > .dusk-roster-muted { margin-top: 8px; }
+.dusk-roster-detail-head .dusk-roster-title { gap: 16px; }
+.dusk-roster-crew { padding-block: 20px; }
+.dusk-roster-detail-head > p, .dusk-roster-role-details p { margin-top: 12px; color: var(--dusk-muted); }
+.dusk-roster-title { display: flex; align-items: center; gap: 14px; }
+.dusk-roster-title h2 { font: 600 27px/1.2 var(--dusk-display); }
+.dusk-roster-title small, .dusk-roster-inline small, .dusk-roster-muted { color: var(--dusk-quiet); font-size: 12px; }
+.dusk-roster-inline { margin-top: 8px; }
+.dusk-roster-inline small, .dusk-roster-text, .dusk-roster-remove { display: inline-flex; align-items: center; gap: 6px; }
+.dusk-roster-text { color: var(--dusk-primary); font-size: 12px; flex-shrink: 0; }
+.dusk-roster-text:hover, .dusk-roster-remove:hover { text-decoration: underline; }
+.dusk-roster-grid > section > .dusk-roster-text { margin: 14px 12px; }
+.dusk-roster-primary, .dusk-roster-secondary, .dusk-roster-danger { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 36px; padding: 0 13px; border-radius: var(--dusk-radius); white-space: nowrap; }
+.dusk-roster-primary { background: var(--dusk-primary); color: var(--dusk-primary-ink); font-weight: 600; }
+.dusk-roster-primary:hover:not(:disabled) { opacity: .9; }
+.dusk-roster-secondary { border: 1px solid var(--dusk-line); color: var(--dusk-muted); }
+.dusk-roster-secondary:hover:not(:disabled) { color: var(--dusk-primary); border-color: var(--dusk-primary); }
+.dusk-roster-danger { background: #f1aebd; color: #281720; }
+.dusk-roster-remove { margin: 8px 24px 16px; color: #f1aebd; }
+.dusk-roster-primary:disabled, .dusk-roster-secondary:disabled { opacity: .55; }
+.dusk-roster-role-details, .dusk-roster-crew { border-top: 1px solid var(--dusk-line); }
+.dusk-roster-role-details[data-has-portrait='true'] { display: grid; grid-template-columns: minmax(0,1fr) minmax(92px,30%); align-items: start; gap: 20px; }
+.dusk-roster-role-details img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: var(--dusk-radius); }
+.dusk-roster-role-details figcaption { margin-top: 6px; color: var(--dusk-quiet); font-size: 12px; }
+.dusk-roster-notes { white-space: pre-wrap; }
+.dusk-roster-fields { display: grid; gap: 6px; margin-top: 14px; font-size: 12px; line-height: 1.6; }
+.dusk-roster-fields dt { display: inline; margin-right: 7px; color: var(--dusk-ink); }
+.dusk-roster-fields dd { display: inline; color: var(--dusk-muted); }
+.dusk-roster-default { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin: 0 24px 16px; padding: 12px; background: var(--dusk-surface); border-radius: var(--dusk-radius); }
+.dusk-roster-default p { margin-top: 4px; color: var(--dusk-quiet); font-size: 12px; }
+.dusk-roster-crew-top, .dusk-roster-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
+.dusk-roster-crew-top h3, .dusk-roster-role-details h3, .dusk-invite-list h3 { font-weight: 600; }
+.dusk-roster-crew-top small, .dusk-invite-list h3 small { color: var(--dusk-quiet); font-size: 12px; font-weight: 400; }
+.dusk-roster-crew-top > .dusk-roster-crew-caption { display: block; }
+.dusk-roster-crew-caption p { margin-top: 4px; font-size: 12px; color: var(--dusk-muted); }
+.dusk-roster-crew-caption small { margin-inline-start: 8px; }
+.dusk-roster-filters { margin: 16px 0 12px; }
+.dusk-roster-filters .dusk-roster-search { margin-inline-start: auto; }
+.dusk-roster-tracks { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.dusk-roster-tracks button { padding: 6px 10px; border-radius: var(--dusk-radius); color: var(--dusk-muted); font-size: 12px; white-space: nowrap; }
+.dusk-roster-tracks button:is(:hover, [aria-pressed='true']) { background: var(--dusk-raised); color: var(--dusk-ink); }
+.dusk-roster-tracks small { color: var(--dusk-quiet); font-variant-numeric: tabular-nums; }
+.dusk-roster-table-scroll { overflow-x: auto; }
+.dusk-roster-members { width: 100%; min-width: 488px; table-layout: fixed; border-collapse: collapse; text-align: left; }
+.dusk-roster-members col:nth-child(1) { width: 32%; }
+.dusk-roster-members col:nth-child(2) { width: 23%; }
+.dusk-roster-members col:nth-child(4) { width: 128px; }
+.dusk-roster-members thead { border-bottom: 1px solid color-mix(in srgb, var(--dusk-line) 70%, transparent); }
+.dusk-roster-members thead th { padding: 0 8px 12px 0; color: var(--dusk-quiet); font-size: 12px; font-weight: 400; }
+.dusk-roster-members thead th:last-child { padding-right: 0; text-align: right; }
+.dusk-roster-members tbody tr:not(:last-child) { border-bottom: 1px solid color-mix(in srgb, var(--dusk-line) 50%, transparent); }
+.dusk-roster-members tbody :is(th, td) { padding: 12px 8px 12px 0; vertical-align: middle; }
+.dusk-roster-members tbody td { color: var(--dusk-muted); font-size: 12px; }
+.dusk-roster-members tbody td:last-child { padding-right: 0; }
+.dusk-roster-members small { display: block; margin-top: 3px; color: var(--dusk-quiet); font-size: 12px; font-weight: 400; }
+.dusk-roster-members small[data-representative] { color: var(--dusk-primary); }
+.dusk-roster-member-name { display: flex; max-width: 100%; min-width: 0; align-items: center; gap: 8px; text-align: left; }
+.dusk-roster-member-name > span:last-child { min-width: 0; }
+.dusk-roster-member-name:hover strong, .dusk-roster-member-name:focus-visible strong { color: var(--dusk-primary); }
+.dusk-roster-member-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 10px; }
+.dusk-roster-member-actions .dusk-roster-text { color: var(--dusk-muted); white-space: nowrap; }
+.dusk-roster-member-actions .dusk-roster-text:hover { color: var(--dusk-primary); }
+.dusk-editor-fields :is(input, select, textarea) { background: var(--dusk-surface); border: 1px solid var(--dusk-line); border-radius: var(--dusk-radius); color: var(--dusk-ink); padding: 8px 10px; }
+.dusk-roster-gallery { display: grid; grid-template-columns: repeat(auto-fill,minmax(105px,1fr)); gap: 12px; }
+.dusk-roster-gallery img { width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: var(--dusk-radius); }
+.dusk-roster-gallery span { margin-top: 5px; display: block; }
+.dusk-roster-notice { padding: 8px 24px 16px; color: var(--dusk-primary); }
+.dusk-invite-list { margin-top: 12px; max-height: min(44vh,420px); overflow: auto; }
+.dusk-invite-list section + section { margin-top: 12px; }
+.dusk-invite-list .dusk-roster-choice { min-height: 49px; }
+.dusk-invite-list .dusk-roster-choice[aria-pressed='true'] { background: var(--dusk-stamp); }
+.dusk-invite-check { display: grid; place-items: center; width: 16px; height: 16px; border: 1px solid var(--dusk-quiet); border-radius: 3px; }
+.dusk-roster-choice[aria-pressed='true'] .dusk-invite-check { background: var(--dusk-primary); color: var(--dusk-primary-ink); border-color: var(--dusk-primary); }
+.dusk-invite-footer { align-items: center; }
+.dusk-invite-footer > span { margin-right: auto; color: var(--dusk-quiet); font-size: 12px; }
+.dusk-editor-panel { overflow: auto; min-height: 0; }
+.dusk-editor-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.dusk-editor-fields label { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
+.dusk-editor-fields textarea { resize: vertical; }
+.dusk-editor-wide { grid-column: 1/-1; }
+.dusk-editor-fields summary { margin: 6px 0; color: var(--dusk-primary); }
+.dusk-roster-popup :is(button, select, textarea, input):focus-visible { outline: 2px solid var(--dusk-primary); outline-offset: 3px; }
+.dusk-roster-popup .dusk-roster-search input:focus-visible { outline: none; }
+.dusk-companion-entry { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.dusk-companion-entry + .dusk-companion-entry { margin-top: 12px; }
+.dusk-companion-entry .dusk-companion-row { min-width: 0; }
+.dusk-companion-entry .dusk-companion-row > div { overflow-wrap: anywhere; }
+.dusk-companion-entry .dusk-companion-row .dusk-roster-stamp > img { width: 100%; height: 100%; }
+.dusk-companion-invite { margin-top: 22px; color: var(--dusk-primary); border-color: color-mix(in srgb,var(--dusk-primary) 35%,transparent); }
+.dusk-companion-note { color: var(--dusk-quiet); font-size: 12px; margin-top: 23px; padding-top: 16px; border-top: 1px solid var(--dusk-line); }
+.dusk-companion-note button { margin-top: 8px; }
+.dusk-roster-tasks { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 8px 32px 0; min-height: 36px; }
+.dusk-roster-tasks button { flex: none; padding: 4px 8px; border-radius: var(--dusk-radius); font-size: 12px; color: var(--dusk-muted); }
+.dusk-roster-tasks button[aria-pressed='true'], .dusk-roster-tasks button:hover { color: var(--dusk-ink); background: var(--dusk-raised); }
+.dusk-roster-tasks [data-running='true']::after { content: ' · 进行中'; color: var(--dusk-primary); }
+.dusk-member-live-panel { flex: none; padding: 7px 32px 9px; min-width: 0; }
+.dusk-member-live-panel h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--dusk-ink); }
+.dusk-member-live-panel h2 span { margin-inline-start: 8px; color: var(--dusk-muted); font-weight: 400; }
+.dusk-member-live-panel ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(148px, 100%), 1fr)); gap: 2px 8px; max-height: min(100px, 20vh); overflow: auto; }
+.dusk-member-live-panel li { min-width: 0; }
+.dusk-member-live { display: flex; width: 100%; min-width: 0; align-items: center; gap: 7px; padding: 4px 5px; border-radius: var(--dusk-radius); text-align: left; }
+.dusk-member-live:hover, .dusk-member-live:focus-visible { background: var(--dusk-raised); }
+.dusk-member-live .dusk-roster-stamp { width: 24px; height: 24px; flex: none; }
+.dusk-member-live-copy { display: grid; min-width: 0; gap: 1px; font-size: 11px; color: var(--dusk-muted); }
+.dusk-member-live-copy strong, .dusk-member-live-copy > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dusk-member-live-copy strong { color: var(--dusk-ink); }
+.dusk-chat-avatar { flex: none; border-radius: 50%; }
+.dusk-chat-avatar:hover { box-shadow: 0 0 0 2px var(--dusk-primary); }
+.dusk-roster-intro { text-align: left; text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 3px; }
+.dusk-roster-intro:hover { color: var(--dusk-primary); text-decoration-color: currentColor; }
+.dusk-profile-summary { color: var(--dusk-muted); overflow-wrap: anywhere; }
+.dusk-profile-panel .dusk-roster-role-details { margin-top: 16px; padding: 16px 0 0; }
+@media (max-width: 1000px) { .dusk-roster-grid { gap: 16px; } .dusk-roster-content { padding: 24px 20px; } }
+@media (max-width: 800px) { .dusk-roster-grid { display: block; flex: none; } .dusk-roster-grid > section { max-height: none; } .dusk-roster-detail { margin-top: 16px; } }
