@@ -1,0 +1,14 @@
+.dusk-android-panel { display: flex; flex-direction: column; height: 100%; min-height: 0; color: var(--dusk-ink); }
+.dusk-android-header { display: flex; align-items: center; gap: 6px; padding: 12px; flex: none; }
+.dusk-android-muted { color: var(--dusk-muted); }
+.dusk-android-list { flex: 1; min-height: 0; overflow: auto; padding: 4px 12px 12px; }
+.dusk-android-device { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px; border-radius: var(--dusk-radius); background: var(--dusk-raised); }
+.dusk-android-device button { flex: none; color: var(--dusk-ink); }
+.dusk-android-error { padding: 4px 12px 8px; font-size: 12px; color: var(--dusk-muted); overflow-wrap: anywhere; }
+.dusk-android-stage { flex: 1; min-width: 0; min-height: 0; position: relative; display: grid; place-items: center; margin: 4px 10px; overflow: hidden; border-radius: var(--dusk-radius); background: var(--dusk-surface); }
+.dusk-android-stage > p { position: absolute; text-align: center; }
+.dusk-android-canvas { display: block; touch-action: none; background: #000; border-radius: 10px; }
+.dusk-android-controls { display: flex; justify-content: center; flex-wrap: wrap; gap: 2px; padding: 4px 8px 8px; }
+.dusk-android-controls button, .dusk-android-header button { color: var(--dusk-ink); }
+.dusk-android-text { padding: 4px 12px; }
+.dusk-android-text input { min-width: 0; flex: 1; padding: 6px 8px; border: 1px solid var(--dusk-line); border-radius: var(--dusk-radius); background: var(--dusk-surface); font-size: 12px; }

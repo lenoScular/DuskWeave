@@ -1,0 +1,10 @@
+暮色 Android 模拟器
+
+Android 鏡像宿主、AVD 启动流程与视频协议改编自 CodeKiln：
+https://github.com/tingyuxuan123/CodeKiln/tree/55758951ced968277e39caeaa0e2179a264aa692/src/device-host
+这些改编源文件随暮色采用 AGPL-3.0-only 发布。CodeKiln 的原导入器标注设备辅助程序流程源自 Kettu。
+
+scrcpy-server 是 Genymobile scrcpy 5.0.1 官方发行物，采用 Apache License 2.0。
+项目与源代码：https://github.com/Genymobile/scrcpy/tree/v5.0.1
+文件：https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-server-v5.0.1
+SHA-256：764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536
