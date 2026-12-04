@@ -137,7 +137,8 @@ win:
     - from: build/bin/enso.cmd
       to: bin/enso.cmd
 nsis:
-  artifactName: ${productName}-Setup-${version}.exe
+  # 与 mac 一致用 ASCII 名：latest.yml 里的下载地址直接引用它
+  artifactName: ${name}-Setup-${version}.${ext}
 linux:
   target:
     - AppImage
