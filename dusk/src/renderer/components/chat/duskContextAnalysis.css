@@ -1,0 +1,34 @@
+.dusk-context-analysis {
+  --context-cool: #a4dbd9;
+  --context-iris: #c8bdf4;
+  --context-pollen: #ebcd91;
+  --context-rose: #f1aebd;
+}
+:root:has(.dusk-start[data-theme='light']) .dusk-context-analysis {
+  --context-cool: #285966;
+  --context-iris: #5c4789;
+  --context-pollen: #795218;
+  --context-rose: #863d63;
+}
+.dusk-context-title { font-family: var(--dusk-display); }
+.dusk-context-muted { color: var(--dusk-muted); }
+.dusk-context-meter { border-radius: var(--dusk-radius); background: color-mix(in srgb, var(--dusk-raised) 65%, transparent); }
+.dusk-context-track { background: color-mix(in srgb, var(--dusk-line) 40%, transparent); }
+.dusk-context-analysis [data-context-kind='chat'] { --context-color: var(--dusk-primary); }
+.dusk-context-analysis [data-context-kind='results'] { --context-color: var(--context-cool); }
+.dusk-context-analysis [data-context-kind='files'] { --context-color: var(--context-iris); }
+.dusk-context-analysis [data-context-kind='tools'] { --context-color: var(--context-pollen); }
+.dusk-context-analysis [data-context-kind='system'] { --context-color: var(--context-rose); }
+.dusk-context-analysis [data-context-kind='memory'] { --context-color: var(--dusk-quiet); }
+.dusk-context-analysis [data-context-kind='skills'] { --context-color: var(--dusk-muted); }
+.dusk-context-fill { background: var(--context-color); }
+.dusk-context-category-icon { color: var(--context-color); }
+.dusk-context-row { border-radius: var(--dusk-radius); }
+.dusk-context-row:hover { background: var(--dusk-raised); }
+.dusk-context-footer { border-top: 1px solid color-mix(in srgb, var(--dusk-line) 65%, transparent); }
+.dusk-context-compress { background: var(--dusk-primary); color: var(--dusk-primary-ink); border-radius: var(--dusk-radius); }
+.dusk-context-compress:hover:enabled { background: color-mix(in srgb, var(--dusk-primary) 90%, var(--dusk-panel)); }
+.dusk-context-compress:disabled { background: var(--dusk-raised); color: var(--dusk-quiet); }
+@media (min-width: 640px) {
+  .dusk-context-usage { border-left: 1px solid color-mix(in srgb, var(--dusk-line) 60%, transparent); }
+}

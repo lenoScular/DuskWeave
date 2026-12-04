@@ -1,0 +1,301 @@
+import { parseHTML } from 'linkedom';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DuskConversation } from './DuskConversation';
+
+vi.mock('./WindowChrome', () => ({
+  WindowControls: () => <div data-window-controls />,
+}));
+vi.mock('./DuskCanvas', () => ({
+  DuskCanvas: ({ onClose }: { onClose: () => void }) => (
+    <button type="button" onClick={onClose}>
+      返回会话
+    </button>
+  ),
+}));
+
+vi.mock('../../../../vendor/open-vetta-design/DuskVettaHost.jsx', () => ({
+  DuskVettaHost: ({ onReturn }: { onReturn: () => void }) => (
+    <button type="button" onClick={onReturn}>
+      返回会话
+    </button>
+  ),
+}));
+
+vi.mock('@/components/sidepanel/BrowserView', () => ({
+  BrowserView: ({
+    conversationId,
+    panelApi,
+  }: {
+    conversationId: string;
+    panelApi: { id: string };
+  }) => (
+    <input
+      aria-label="浏览器地址"
+      data-conversation={conversationId}
+      data-browser-tab={panelApi.id}
+    />
+  ),
+}));
+
+let revealBrowser: ((event: { conversationId: string; tabId: string }) => void) | undefined;
+let closeBrowserTab: typeof revealBrowser;
+const design = { id: 'a'.repeat(64), name: '双主题稿', relativePath: '双主题稿.vetd' };
+let root: Root;
+let container: HTMLElement;
+const onInviteOpen = vi.fn();
+
+beforeEach(() => {
+  const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
+  vi.stubGlobal('window', window);
+  vi.stubGlobal('document', window.document);
+  vi.stubGlobal('HTMLElement', window.HTMLElement);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  Object.assign(window, {
+    electronAPI: {
+      duskCanvas: vi.fn(async () => ({ ok: true, document: { versions: [], notes: [] } })),
+      browser: {
+        onReveal: (fn: NonNullable<typeof revealBrowser>) => {
+          revealBrowser = fn;
+          return () => {
+            revealBrowser = undefined;
+          };
+        },
+        onTabClosed: (fn: NonNullable<typeof closeBrowserTab>) => {
+          closeBrowserTab = fn;
+          return () => {
+            closeBrowserTab = undefined;
+          };
+        },
+        listSearchableTabs: vi.fn(async () => [
+          { conversationId: '浏览器会话', tabId: 'saved-tab', url: 'https://example.test/' },
+          { conversationId: '另一场会话', tabId: 'other-tab', url: 'https://example.test/' },
+        ]),
+      },
+      androidEmulator: {
+        request: vi.fn(async () => ({
+          ok: true,
+          kind: 'environment',
+          exists: false,
+          running: false,
+          runtime: 'ready',
+          downloadBytes: 0,
+        })),
+        onEvent: vi.fn(() => () => {}),
+      },
+      vettaDesign: vi.fn(async () => ({ ok: true, value: [design] })),
+      workspaceFiles: {
+        listDir: vi.fn(async ({ rel }: { rel: string }) => ({
+          ok: true,
+          entries: rel ? [{ name: '结果.md', kind: 'file' }] : [{ name: 'docs', kind: 'dir' }],
+        })),
+        read: vi.fn(async () => ({ ok: true, content: '真实文件正文' })),
+        reveal: vi.fn(async () => ({ ok: true })),
+        duskSessionArtifacts: vi.fn(async () => ({
+          ok: true,
+          kind: 'list',
+          items: [{ id: 'a'.repeat(64), name: '目录外的原图.png', kind: 'image' }],
+        })),
+      },
+    },
+  });
+  container = window.document.getElementById('root') as unknown as HTMLElement;
+  root = createRoot(container);
+  onInviteOpen.mockClear();
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  vi.unstubAllGlobals();
+});
+
+async function render(id: string, showCover: boolean, projectId?: string, scratch?: boolean) {
+  await act(async () =>
+    root.render(
+      <DuskConversation
+        key={id}
+        sessionId={id}
+        projectId={projectId}
+        scratch={scratch}
+        working
+        title={id}
+        showCover={showCover}
+        parties={[]}
+        team={{ leaderId: null, invitedIds: [] }}
+        locked={false}
+        inviting={false}
+        onInviteOpen={onInviteOpen}
+        actions={{ chromeKind: 'linux', onRoster: vi.fn(), onModels: vi.fn() }}
+        onTeam={async () => null}
+        onRename={vi.fn()}
+      >
+        <textarea aria-label="聊天输入" defaultValue="还没发送的文字" />
+      </DuskConversation>
+    )
+  );
+}
+
+const panel = () => container.querySelector<HTMLDivElement>('.dusk-companions');
+const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-controls]');
+
+describe('会话面板', () => {
+  it('同一个入口切换五个标签；打开画布后返回原标签，聊天不卸载', async () => {
+    await render('当前会话', false);
+    const button = toggle()!;
+    const composer = container.querySelector('textarea');
+    await act(async () => button.click());
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+    expect(tabs.map((item) => item.textContent)).toEqual([
+      '在场伙伴',
+      '设计画布',
+      '文件',
+      '浏览器',
+      '模拟器',
+    ]);
+    expect(tabs[0].getAttribute('aria-selected')).toBe('true');
+    await act(async () => tabs[1].click());
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(panel()?.hidden).toBe(true);
+    expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(false);
+    const openCanvas = [
+      ...container.querySelectorAll<HTMLButtonElement>('[role=tabpanel] button'),
+    ].find((item) => item.textContent?.includes(design.relativePath));
+    expect(openCanvas).toBeDefined();
+    await act(async () => openCanvas?.click());
+    expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(true);
+    const back = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+      (item) => item.textContent === '返回会话'
+    );
+    await act(async () => back?.click());
+    expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('设计画布');
+    expect(container.querySelector('textarea')).toBe(composer);
+  });
+  it('只在模拟器标签打开时读取该会话环境，切换标签释放本场画面', async () => {
+    await render('当前模拟器会话', false);
+    const api = window.electronAPI.androidEmulator;
+    expect(api.request).not.toHaveBeenCalled();
+    await act(async () => toggle()?.click());
+    const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')];
+    await act(async () => tabs.find((item) => item.textContent === '模拟器')?.click());
+    const list = vi.mocked(api.request).mock.calls[0]?.[0];
+    expect(list).toMatchObject({ sessionId: '当前模拟器会话', op: 'list' });
+    expect(container.querySelector('[aria-label="Android 模拟器"]')?.textContent).toContain(
+      '这个会话还没有安卓环境'
+    );
+    await act(async () => tabs.find((item) => item.textContent === '文件')?.click());
+    expect(api.request).toHaveBeenCalledWith({ ...list, op: 'close' });
+  });
+
+  it('浏览器只跟随当前会话的页面，收起后可恢复已打开的地址', async () => {
+    await render('浏览器会话', false);
+    const browser = () => container.querySelector('[aria-label="浏览器地址"]');
+    await act(async () => revealBrowser?.({ conversationId: '另一场会话', tabId: 'other-tab' }));
+    expect(browser()).toBeNull();
+    await act(async () => toggle()?.click());
+    const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+      (item) => item.textContent === '浏览器'
+    );
+    await act(async () => tab?.click());
+    expect(browser()?.getAttribute('data-browser-tab')).toBe('saved-tab');
+    await act(async () =>
+      revealBrowser?.({ conversationId: '浏览器会话', tabId: 'active-agent-tab' })
+    );
+    expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
+    await act(async () => toggle()?.click());
+    expect(browser()).toBeNull();
+    await act(async () => toggle()?.click());
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+        .find((item) => item.textContent === '浏览器')
+        ?.click()
+    );
+    expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
+  });
+
+  it('切到文件才读取目录，展开子目录使用当前会话和项目身份', async () => {
+    await render('当前会话', false, 'project-id');
+    expect(container.querySelector('header [aria-label="工作中"]')).not.toBeNull();
+    const api = window.electronAPI.workspaceFiles;
+    expect(api.listDir).not.toHaveBeenCalled();
+    await act(async () => toggle()?.click());
+    const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+      (item) => item.textContent === '文件'
+    );
+    await act(async () => tab?.click());
+    expect(api.listDir).toHaveBeenCalledWith({
+      conversationId: '当前会话',
+      projectId: 'project-id',
+      rel: '',
+    });
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[title="docs"]')?.click()
+    );
+    expect(api.listDir).toHaveBeenCalledWith({
+      conversationId: '当前会话',
+      projectId: 'project-id',
+      rel: 'docs',
+    });
+    expect(container.querySelector('button[title="docs/结果.md"]')).not.toBeNull();
+  });
+
+  it('临时会话的真实目录和目录外产物分开，打开文件夹只传本场标识', async () => {
+    await render('临时会话', false, 'scratch-project', true);
+    const files = window.electronAPI.workspaceFiles;
+    await act(async () => toggle()?.click());
+    const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+      (item) => item.textContent === '文件'
+    );
+    await act(async () => tab?.click());
+    expect(container.querySelector('[aria-label="会话文件"]')?.textContent).toContain('docs');
+    expect(container.querySelector('[aria-label="会话产物"]')?.textContent).toContain(
+      '目录外的原图.png'
+    );
+    expect(container.querySelector('[aria-label="会话文件"]')?.textContent).not.toContain(
+      '目录外的原图.png'
+    );
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('button[aria-label="打开会话文件夹"]')?.click()
+    );
+    expect(files.reveal).toHaveBeenCalledWith({
+      conversationId: '临时会话',
+      projectId: 'scratch-project',
+      rel: '',
+    });
+    expect(files.duskSessionArtifacts).toHaveBeenCalledWith({
+      conversationId: '临时会话',
+      projectId: 'scratch-project',
+      operation: 'list',
+    });
+  });
+
+  it('打开空会话或历史会话默认收起，但不影响原有封面和窗体控件', async () => {
+    await render('历史会话', false);
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    expect(panel()?.hidden).toBe(true);
+    expect(container.querySelector('header [data-window-controls]')).not.toBeNull();
+    await render('空会话', true);
+    expect(panel()?.hidden).toBe(true);
+    expect(container.querySelector('[aria-label="会话封面"]')).not.toBeNull();
+  });
+
+  it('同一个按钮开关右栏，保留输入与邀请；切换会话恢复默认收起', async () => {
+    await render('当前会话', false);
+    const control = toggle()!;
+    const composer = container.querySelector('textarea');
+    expect(control.getAttribute('aria-controls')).toBe(container.querySelector('aside')?.id);
+    await act(async () => control.click());
+    expect(control.getAttribute('aria-expanded')).toBe('true');
+    expect(panel()?.hidden).toBe(false);
+    await act(async () =>
+      panel()?.querySelector<HTMLButtonElement>('.dusk-companion-invite')?.click()
+    );
+    expect(onInviteOpen).toHaveBeenCalledWith(true);
+    await act(async () => control.click());
+    expect(panel()?.hidden).toBe(true);
+    expect(container.querySelector('textarea')).toBe(composer);
+    await act(async () => control.click());
+    await render('另一个会话', false);
+    expect(panel()?.hidden).toBe(true);
+  });
+});

@@ -1,176 +1,526 @@
+import type { DefaultModelRef } from '@shared/defaultModel';
+import {
+  addDuskInvites,
+  type DuskParty,
+  type DuskTeam,
+  duskActor,
+  resolveDuskTeam,
+} from '@shared/duskRoster';
 import {
   ArrowUpRight,
   ChevronRight,
+  Ellipsis,
   Flag,
   FolderOpen,
+  Folders,
+  Globe,
+  Loader2,
   MessageSquareDashed,
+  MonitorSmartphone,
+  PanelsTopLeft,
   Pencil,
-  Plus,
   UserPlus,
+  UsersRound,
+  X,
 } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
-import buzhi from '@/assets/dusk/buzhi-avatar.jpg';
+import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react';
 import forest from '@/assets/dusk/dusk-forest.svg';
-import yunshen from '@/assets/dusk/yunshen-avatar.jpg';
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
+import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { DuskAndroidEmulator } from './DuskAndroidEmulator';
+import { DuskBrowserPanel } from './DuskBrowserPanel';
+import { DuskCanvas } from './DuskCanvas';
+import { DuskActivityToggle, useDuskCanvasDocument } from './DuskConversationActivity';
+import { DuskFilesPanel } from './DuskFilesPanel';
+import { DuskInvitation } from './DuskInvitation';
+import { DuskStamp } from './DuskRosterArt';
+import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVettaDesign';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
-  onInvite: () => void;
-  onRoster: () => void;
   onModels: () => void;
+  onRoster: () => void;
 }
 
-const avatars: Record<string, string> = { 云深: yunshen, 不知: buzhi };
-
 export function DuskConversation({
+  sessionId,
+  projectId,
+  scratch = false,
   scope,
+  working = false,
   title,
-  legend,
+  showCover = true,
+  parties,
+  team,
   locked,
   children,
+  inviting,
+  onInviteOpen,
   actions,
   onRename,
-  onLegend,
+  onTeam,
+  canvasModel,
+  openDesignRequest,
 }: {
+  sessionId: string;
+  projectId?: string;
+  scratch?: boolean;
   scope?: string;
+  working?: boolean;
   title: string;
-  legend?: string;
+  showCover?: boolean;
+  parties: readonly DuskParty[];
+  team: DuskTeam;
   locked: boolean;
   children: ReactNode;
+  inviting: boolean;
+  onInviteOpen: (open: boolean) => void;
   actions: DuskConversationActions;
   onRename: (name: string) => void;
-  onLegend: (name: string) => Promise<void>;
+  onTeam: (next: DuskTeam) => Promise<string | null>;
+  canvasModel?: DefaultModelRef;
+  openDesignRequest?: { target: string; sequence: number };
 }) {
   const rename = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(title);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
+  const [browserTab, setBrowserTab] = useState<string>();
+  const emptyBrowserTab = `dusk-browser:${sessionId}`;
+  const [view, setView] = useState<
+    'partners' | 'design' | 'files' | 'browser' | 'android' | 'canvas' | 'vetta' | null
+  >(null);
+  const [selectedDesign, setSelectedDesign] = useState<string>();
+  const [requestError, setRequestError] = useState('');
+  const [canvasMounted, setCanvasMounted] = useState(false);
+  const activeTab = inviting
+    ? 'partners'
+    : view === 'partners' ||
+        view === 'design' ||
+        view === 'files' ||
+        view === 'browser' ||
+        view === 'android'
+      ? view
+      : null;
+  const legacyOpen = !inviting && view === 'canvas';
+  const vettaOpen = !inviting && view === 'vetta' && selectedDesign !== undefined;
+  const canvasOpen = legacyOpen || vettaOpen;
+  const activityId = useId();
+  const canvasId = `${activityId}-canvas`;
+  const toggle = useRef<HTMLButtonElement>(null);
+  const canvas = useDuskCanvasDocument(sessionId, activeTab === 'design' || canvasMounted);
+  const catalog = useVettaDesignCatalog(
+    sessionId,
+    activeTab === 'design' || vettaOpen || openDesignRequest !== undefined
+  );
+  const handledOpen = useRef<number>(undefined);
+  useEffect(() => {
+    if (!openDesignRequest || handledOpen.current === openDesignRequest.sequence) return;
+    if (!catalog.designs && !catalog.error) {
+      setView('design');
+      return;
+    }
+    handledOpen.current = openDesignRequest.sequence;
+    const target = openDesignRequest.target;
+    const matches =
+      catalog.designs?.filter(
+        (design) => !target || design.relativePath === target || `${design.name}.vetd` === target
+      ) ?? [];
+    if (matches.length === 1 && !catalog.error) {
+      setRequestError('');
+      setSelectedDesign(matches[0].id);
+      setView('vetta');
+    } else {
+      setRequestError(target && !matches.length ? '没有在当前项目找到这份 .vetd。' : '');
+      setView('design');
+    }
+  }, [openDesignRequest, catalog.designs, catalog.error]);
+
+  useEffect(() => {
+    const api = window.electronAPI.browser;
+    if (!api) return;
+    const stopReveal = api.onReveal(({ conversationId, tabId }) => {
+      if (conversationId !== sessionId) return;
+      setBrowserTab(tabId);
+      setView('browser');
+    });
+    const stopClosed = api.onTabClosed(({ conversationId, tabId }) => {
+      if (conversationId === sessionId)
+        setBrowserTab((prior) => (prior === tabId ? emptyBrowserTab : prior));
+    });
+    return () => {
+      stopReveal();
+      stopClosed();
+    };
+  }, [sessionId, emptyBrowserTab]);
+
+  useEffect(() => {
+    if (activeTab !== 'browser' || browserTab) return;
+    let active = true;
+    const setInitial = (initial: string) => {
+      if (active) setBrowserTab((current) => current ?? initial);
+    };
+    void window.electronAPI.browser.listSearchableTabs().then(
+      (tabs) =>
+        setInitial(tabs.find((tab) => tab.conversationId === sessionId)?.tabId ?? emptyBrowserTab),
+      () => setInitial(emptyBrowserTab)
+    );
+    return () => {
+      active = false;
+    };
+  }, [activeTab, browserTab, emptyBrowserTab, sessionId]);
+
+  function closeActivity() {
+    setView(null);
+    toggle.current?.focus();
+  }
+
+  function openCanvas() {
+    setCanvasMounted(true);
+    setView('canvas');
+  }
+
   const ScopeIcon = scope ? FolderOpen : MessageSquareDashed;
-  const face = legend ? avatars[legend] : undefined;
-  const legendNames = [...new Set([...(legend ? [legend] : []), '云深', '不知'])];
+  const present = parties.filter((party) => team.invitedIds.includes(party.id));
+  const leaders = parties.filter((item) => item.kind === 'legend');
 
   useEffect(() => () => rename.current?.close(), []);
 
-  async function changeLegend(value: string) {
-    if (changing || locked || !value || value === legend) return;
+  async function changeTeam(next: DuskTeam) {
+    if (changing) return;
     setChanging(true);
     setError('');
     try {
-      await onLegend(value);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '暂时无法设置会话主控');
+      const problem = await onTeam(resolveDuskTeam(next, parties));
+      if (problem) setError(problem);
+    } catch {
+      setError('暂时无法保存参与者，请重试。');
     } finally {
       setChanging(false);
     }
   }
 
   return (
-    <div className="dusk-conversation" data-dusk="conversation">
-      <section className="dusk-conversation-main" aria-label="会话">
-        <header
-          className="dusk-start-header dusk-conversation-header drag-region"
-          data-enso="title-bar"
+    <div
+      className="dusk-conversation"
+      data-dusk="conversation"
+      data-activity-open={Boolean(activeTab) || undefined}
+      data-browser-open={activeTab === 'browser' || undefined}
+      data-android-open={activeTab === 'android' || undefined}
+    >
+      <header
+        className="dusk-start-header dusk-conversation-header drag-region"
+        data-enso="title-bar"
+      >
+        <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
+          <ScopeIcon size={16} aria-hidden="true" />
+          {scope ?? '临时会话'}
+        </span>
+        <ChevronRight size={14} aria-hidden="true" />
+        <button
+          type="button"
+          className="dusk-conversation-rename no-drag"
+          aria-label="重命名当前会话"
+          title="重命名会话"
+          onClick={() => {
+            setName(title);
+            rename.current?.showModal();
+          }}
         >
-          <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
-            <ScopeIcon size={16} aria-hidden="true" />
-            {scope ?? '临时会话'}
-          </span>
-          <ChevronRight size={14} aria-hidden="true" />
-          <button
-            type="button"
-            className="dusk-conversation-rename no-drag"
-            aria-label="重命名当前会话"
-            title="重命名会话"
-            onClick={() => {
-              setName(title);
-              rename.current?.showModal();
+          <span>{title}</span>
+          <Pencil size={14} aria-hidden="true" />
+        </button>
+        {working && (
+          <Loader2
+            size={14}
+            className="shrink-0 text-primary motion-safe:animate-spin"
+            aria-hidden="false"
+            role="img"
+            aria-label="工作中"
+          />
+        )}
+        <DuskActivityToggle
+          panelId={vettaOpen ? canvasId : legacyOpen ? `${canvasId}-legacy` : activityId}
+          open={Boolean(activeTab) || canvasOpen}
+          buttonRef={toggle}
+          onToggle={() => (activeTab || canvasOpen ? closeActivity() : setView('partners'))}
+        />
+        <WindowControls kind={actions.chromeKind} />
+      </header>
+      {canvasMounted && (
+        <div id={`${canvasId}-legacy`} className="dusk-conversation-main" hidden={!legacyOpen}>
+          <DuskCanvas
+            sessionId={sessionId}
+            title={title}
+            model={canvasModel}
+            document={canvas.data}
+            readError={canvas.error}
+            onDocumentChange={canvas.setData}
+            onRefresh={canvas.refresh}
+            onClose={() => {
+              setView('design');
+              toggle.current?.focus();
             }}
-          >
-            <span>{title}</span>
-            <Pencil size={14} aria-hidden="true" />
-          </button>
-        </header>
-        <div className="dusk-conversation-cover-space">
-          <section className="dusk-conversation-cover" aria-label="会话封面">
-            <img src={forest} alt="" />
-            <div>
-              <h1>{title}</h1>
-              <p>{scope ? '这场会话属于当前目录。' : '这场会话未关联目录，不会使用项目文件。'}</p>
-            </div>
-          </section>
+          />
         </div>
-        {children}
-      </section>
-      <aside className="dusk-companions" aria-label="会话参与者">
-        {actions.chromeKind !== 'mac' && actions.chromeKind !== 'mobile' && (
-          <div className="dusk-companions-controls drag-region">
-            <WindowControls kind={actions.chromeKind} />
+      )}
+      {vettaOpen && selectedDesign && (
+        <div id={canvasId} className="dusk-conversation-main">
+          <Suspense
+            fallback={
+              <p role="status" className="p-6 text-sm">
+                正在加载原版画布…
+              </p>
+            }
+          >
+            <VettaCanvas
+              sessionId={sessionId}
+              designs={catalog.designs ?? []}
+              current={selectedDesign}
+              onSelect={setSelectedDesign}
+              onReturn={() => {
+                setView('design');
+                toggle.current?.focus();
+              }}
+            />
+          </Suspense>
+        </div>
+      )}
+      <section className="dusk-conversation-main" aria-label="会话" hidden={canvasOpen}>
+        {showCover && (
+          <div className="dusk-conversation-cover-space">
+            <section className="dusk-conversation-cover" aria-label="会话封面">
+              <img src={forest} alt="" />
+              <div>
+                <h1>{title}</h1>
+                <p>{scope ? '这场会话属于当前目录。' : '这场会话未关联目录，不会使用项目文件。'}</p>
+              </div>
+            </section>
           </div>
         )}
-        <div className="dusk-companions-heading">
-          <h2>在场伙伴</h2>
-          <span>{legend ? 1 : 0} 位 / 组</span>
-        </div>
-        <p className="dusk-companions-caption">只显示已受邀进入本会话的伙伴。</p>
-        <label className="dusk-conversation-leader">
-          <span>
-            <Flag size={16} aria-hidden="true" /> 会话主控
-          </span>
-          <select
-            aria-label="本会话主控"
-            value={legend ?? ''}
-            disabled={locked || changing}
-            onChange={(event) => void changeLegend(event.target.value)}
-          >
-            {!legend && <option value="">未指定</option>}
-            {legendNames.map((value) => (
-              <option key={value} value={value}>
-                {value}
-                {value !== legend ? ' · 设为主控并邀请' : ''}
-              </option>
-            ))}
-          </select>
-          <small>
-            {legend === '云深' ? '与工作区默认相同。' : '只影响本会话。'} 未点名时由主控接手。
-          </small>
-        </label>
-        {error && (
-          <p role="alert" className="dusk-start-error">
-            {error}
-          </p>
-        )}
-        <div className="dusk-companions-list">
-          {legend ? (
-            <div className="dusk-companion-row">
-              {face ? (
-                <img src={face} alt="" />
-              ) : (
-                <span aria-hidden="true">{legend.slice(0, 1)}</span>
-              )}
-              <div>
-                {legend}
-                <small>传奇 · 会话主控</small>
+        {children}
+      </section>
+      <aside
+        id={activityId}
+        aria-label="会话面板"
+        className="dusk-activity"
+        aria-hidden={!activeTab || undefined}
+        inert={!activeTab}
+        onKeyDown={(event) => {
+          if (
+            event.key !== 'Escape' ||
+            event.defaultPrevented ||
+            !(event.target instanceof HTMLElement) ||
+            !event.currentTarget.contains(event.target) ||
+            event.target.tagName === 'SELECT'
+          )
+            return;
+          event.stopPropagation();
+          closeActivity();
+        }}
+      >
+        <Tabs
+          value={activeTab ?? 'partners'}
+          onValueChange={(value) => {
+            if (
+              value === 'partners' ||
+              value === 'design' ||
+              value === 'files' ||
+              value === 'browser' ||
+              value === 'android'
+            )
+              setView(value);
+          }}
+          className="dusk-activity-tabs"
+        >
+          <div className="dusk-activity-header">
+            <TabsList aria-label="会话面板标签" className="dusk-activity-tablist">
+              <TabsTab value="partners">
+                <UsersRound size={16} aria-hidden="true" />
+                在场伙伴
+              </TabsTab>
+              <TabsTab value="design">
+                <PanelsTopLeft size={16} aria-hidden="true" />
+                设计画布
+              </TabsTab>
+              <TabsTab value="files">
+                <Folders size={16} aria-hidden="true" />
+                文件
+              </TabsTab>
+              <TabsTab value="browser">
+                <Globe size={16} aria-hidden="true" />
+                浏览器
+              </TabsTab>
+              <TabsTab value="android">
+                <MonitorSmartphone size={16} aria-hidden="true" />
+                模拟器
+              </TabsTab>
+            </TabsList>
+            <button
+              type="button"
+              className="dusk-activity-close"
+              aria-label="关闭会话面板"
+              title="关闭会话面板"
+              onClick={closeActivity}
+            >
+              <X size={16} aria-hidden="true" />
+            </button>
+          </div>
+          <TabsPanel value="partners" className="dusk-activity-body" keepMounted>
+            <section
+              className="dusk-companions"
+              aria-label="会话参与者"
+              hidden={activeTab !== 'partners'}
+            >
+              <div className="dusk-companions-heading">
+                <h2>在场伙伴</h2>
+                <span>{present.length} 位 / 组</span>
               </div>
-            </div>
-          ) : (
-            <p>还没有邀请任何伙伴。</p>
-          )}
-        </div>
-        <button type="button" className="dusk-companions-invite" onClick={actions.onInvite}>
-          <UserPlus size={16} aria-hidden="true" />
-          邀请参与者
-        </button>
-        <div className="dusk-companions-note">
-          <h3>谁会发言？</h3>
-          <p>点名就直接交给对方。任务分工在原消息下更新，其他会话和任务可以继续。</p>
-          <button type="button" onClick={actions.onRoster}>
-            查看智能体名册
-            <ArrowUpRight size={12} aria-hidden="true" />
-          </button>
-        </div>
+              <p className="dusk-companions-caption">只显示已受邀进入本会话的伙伴。</p>
+              <label className="dusk-conversation-leader">
+                <span>
+                  <Flag size={16} aria-hidden="true" /> 会话主控
+                </span>
+                <select
+                  aria-label="本会话主控"
+                  value={team.leaderId ?? ''}
+                  disabled={locked || changing}
+                  onChange={(event) => {
+                    const id = event.target.value || null;
+                    const next = id ? addDuskInvites(team, [id], parties) : team;
+                    void changeTeam({ ...next, leaderId: id });
+                  }}
+                >
+                  <option value="">未指定</option>
+                  {leaders.map((legend) => (
+                    <option key={legend.id} value={legend.id}>
+                      {legend.name}
+                    </option>
+                  ))}
+                </select>
+                <small>未点名的消息由本会话主控接手。</small>
+              </label>
+              {error && (
+                <p role="alert" className="dusk-start-error">
+                  {error}
+                </p>
+              )}
+              <div className="dusk-companions-list">
+                {present.map((party) => (
+                  <div key={party.id} className="dusk-companion-entry" data-dusk-present={party.id}>
+                    <div className="dusk-companion-row">
+                      <DuskStamp card={party} />
+                      <div>
+                        {party.name}
+                        <small>
+                          {party.kind === 'cluster'
+                            ? `集群 · 代表 ${duskActor(party)?.name ?? '未指定'}`
+                            : party.id === team.leaderId
+                              ? '传奇 · 会话主控'
+                              : '传奇 · 独立发言'}
+                        </small>
+                      </div>
+                    </div>
+                    <Menu>
+                      <MenuTrigger
+                        className="dusk-history-tool"
+                        aria-label={`管理${party.name}`}
+                        disabled={changing || (locked && team.leaderId === party.id)}
+                      >
+                        <Ellipsis size={15} aria-hidden="true" />
+                      </MenuTrigger>
+                      <MenuPopup align="end">
+                        <MenuItem
+                          variant="destructive"
+                          onClick={() =>
+                            void changeTeam({
+                              ...team,
+                              invitedIds: team.invitedIds.filter((id) => id !== party.id),
+                              leaderId: team.leaderId === party.id ? null : team.leaderId,
+                            })
+                          }
+                        >
+                          移出当前会话
+                        </MenuItem>
+                      </MenuPopup>
+                    </Menu>
+                  </div>
+                ))}
+                {!present.length && <p>还没有邀请任何伙伴。</p>}
+              </div>
+              <button
+                type="button"
+                className="dusk-roster-secondary dusk-companion-invite"
+                onClick={() => onInviteOpen(true)}
+                disabled={changing}
+              >
+                <UserPlus size={16} aria-hidden="true" />
+                邀请参与者
+              </button>
+              <div className="dusk-companion-note">
+                <h3>谁会发言？</h3>
+                <p>
+                  可以用 @
+                  点名，也可以请主控转交集群。集群代表决定分工，成员回复和汇总直接显示在主聊天。
+                </p>
+                <button type="button" className="dusk-roster-text" onClick={actions.onRoster}>
+                  查看智能体名册 <ArrowUpRight size={12} aria-hidden="true" />
+                </button>
+              </div>
+            </section>
+          </TabsPanel>
+          <TabsPanel value="design" className="dusk-activity-body">
+            <DuskVettaDesignTab
+              designs={catalog.designs}
+              error={catalog.error || requestError}
+              onRefresh={() => {
+                setRequestError('');
+                catalog.refresh();
+              }}
+              onOpen={(id) => {
+                setRequestError('');
+                setSelectedDesign(id);
+                setView('vetta');
+              }}
+              onLegacy={canvas.data?.versions.length ? openCanvas : undefined}
+            />
+          </TabsPanel>
+          <TabsPanel value="files" className="dusk-activity-body">
+            <DuskFilesPanel
+              key={projectId}
+              conversationId={sessionId}
+              projectId={projectId}
+              title={scope}
+              scratch={scratch}
+              working={working}
+            />
+          </TabsPanel>
+          <TabsPanel value="browser" className="dusk-activity-body dusk-activity-browser">
+            {activeTab === 'browser' && browserTab && (
+              <DuskBrowserPanel conversationId={sessionId} tabId={browserTab} />
+            )}
+          </TabsPanel>
+          <TabsPanel value="android" className="dusk-activity-body dusk-activity-android">
+            {activeTab === 'android' && (
+              <DuskAndroidEmulator key={sessionId} sessionId={sessionId} />
+            )}
+          </TabsPanel>
+        </Tabs>
       </aside>
+      {inviting && (
+        <DuskInvitation
+          title={title}
+          parties={parties}
+          joined={team.invitedIds}
+          onCancel={() => {
+            setView('partners');
+            onInviteOpen(false);
+          }}
+          onInvite={(ids) => onTeam(addDuskInvites(team, ids, parties))}
+        />
+      )}
       <dialog
         ref={rename}
         className="dusk-session-rename-dialog"
@@ -217,20 +567,22 @@ export function DuskConversationEmpty({
   onInvite,
 }: {
   legend?: string;
-  onInvite: () => void;
+  onInvite?: () => void;
 }) {
   return (
     <section className="dusk-conversation-empty">
       <h2>从一条消息开始</h2>
       <p>
         {legend
-          ? `${legend}已到场。直接说你想做什么，或用 @ 点名其他伙伴。`
-          : '邀请一位传奇或一支集群，再把你想做的事告诉他们。'}
+          ? `直接告诉${legend}你想做什么。`
+          : '邀请伙伴并用 @ 点名，或指定一位会话主控后发送。'}
       </p>
-      <button type="button" onClick={onInvite}>
-        <Plus size={16} aria-hidden="true" />
-        邀请参与者
-      </button>
+      {onInvite && (
+        <button type="button" className="dusk-roster-text mt-3" onClick={onInvite}>
+          <UserPlus size={16} aria-hidden="true" />
+          邀请参与者
+        </button>
+      )}
     </section>
   );
 }
