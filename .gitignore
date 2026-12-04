@@ -9,15 +9,17 @@ dist/
 *.log
 npm-debug.log*
 pnpm-debug.log*
+# 本地环境配置；只允许提交示例模板
 .env
-.env.local
-.env.*.local
-.env.harbor
+.env.*
+!.env.example
+!.env.*.example
 coverage/
 *.pem
+*.p12
+*.pfx
 thumbs.db
 dist*/
-build/cer.p12
 .omc/
 .worktrees
 .claude/
@@ -25,6 +27,9 @@ build/cer.p12
 
 # 设计文档不入库
 docs/plans/
+
+# 根目录的设计试稿仅用于本地迭代，正式原型和运行资源仍入库
+/设计试稿/
 
 # Playwright MCP 输出
 .playwright-mcp/
