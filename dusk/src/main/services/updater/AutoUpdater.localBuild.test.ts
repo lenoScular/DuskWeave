@@ -164,8 +164,11 @@ describe('本地 --dir 构建的自动更新', () => {
     });
     m.handlers.get('update-downloaded')?.(INFO);
     m.handlers.get('error')?.(new Error(SIGNATURE_ERROR));
-    // 下载完成后不再发别的状态（原行为）
-    expect(m.sent.at(-1)?.status).toBe('downloaded');
+    // 装不上时撤回「已下载」，改发带手动下载入口的错误，而不是把用户卡在待重启
+    expect(m.sent.at(-1)).toMatchObject({
+      status: 'error',
+      manualInstall: { version: '0.3.12' },
+    });
   });
 
   it('本地构建同样遵守所选渠道，运行中可切换且不允许降级', async () => {

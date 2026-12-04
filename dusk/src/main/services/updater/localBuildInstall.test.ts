@@ -31,16 +31,24 @@ TeamIdentifier=XYZ1234567`;
 describe('本地构建签名识别', () => {
   it('按 codesign -dv 输出区分签名类型', () => {
     expect(classifyCodesignOutput(DEVELOPER_ID)).toBe('developer-id');
+    expect(
+      classifyCodesignOutput(
+        'Identifier=com.lenoscular.duskweave\nAuthority=Apple Development: me@example.com (TEAM123456)\nAuthority=Apple Worldwide Developer Relations Certification Authority'
+      )
+    ).toBe('apple-development');
+    expect(classifyCodesignOutput('Authority=Enso Distribution: Someone (TEAM1)')).toBe('other');
     expect(classifyCodesignOutput(ADHOC)).toBe('adhoc');
     expect(classifyCodesignOutput('/x/EnsoCode.app: code object is not signed at all')).toBe(
       'unsigned'
     );
-    expect(classifyCodesignOutput(APPLE_DEVELOPMENT)).toBe('other');
+    expect(classifyCodesignOutput(APPLE_DEVELOPMENT)).toBe('apple-development');
     expect(classifyCodesignOutput('')).toBe('unknown');
   });
 
-  it('只有 Developer ID（或无法判断）时才尝试自动安装', () => {
+  it('Developer ID、Apple Development 或无法判断时才尝试自动安装', () => {
     expect(canAutoInstall('developer-id')).toBe(true);
+    // 个人机器上自己签的包：同一身份的旧版能装新版，装不上时由签名错误回退手动下载
+    expect(canAutoInstall('apple-development')).toBe(true);
     expect(canAutoInstall('unknown')).toBe(true);
     expect(canAutoInstall('adhoc')).toBe(false);
     expect(canAutoInstall('unsigned')).toBe(false);

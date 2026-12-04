@@ -113,10 +113,10 @@ class AutoUpdaterService {
     });
     autoUpdater.on('error', (error) => {
       const installing = this.quittingForUpdate;
-      const manualInstall =
-        this.localBuild && isCodeSignatureError(error.message)
-          ? this.fallBackToManualInstall()
-          : undefined;
+      // 签名不匹配（换证书、装的是未签名包）时改给手动下载入口，不把用户卡在 error。
+      const manualInstall = isCodeSignatureError(error.message)
+        ? this.fallBackToManualInstall()
+        : undefined;
       this.sendStatus({
         status: 'error',
         error: error.message,

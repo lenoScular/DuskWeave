@@ -2,23 +2,31 @@ import { execFile } from 'node:child_process';
 import type { ManualInstall } from '@shared/types/updater';
 import { releasesBaseUrl } from './updateFeed';
 
-export type AppSignatureKind = 'developer-id' | 'adhoc' | 'unsigned' | 'other' | 'unknown';
+export type AppSignatureKind =
+  | 'developer-id'
+  | 'apple-development'
+  | 'adhoc'
+  | 'unsigned'
+  | 'other'
+  | 'unknown';
 
 /** 解析 `codesign -dv --verbose=2` 输出（写在 stderr） */
 export function classifyCodesignOutput(output: string): AppSignatureKind {
   if (/not signed at all/i.test(output)) return 'unsigned';
   if (/^Signature=adhoc$/m.test(output)) return 'adhoc';
   if (/^Authority=Developer ID Application:/m.test(output)) return 'developer-id';
+  if (/^Authority=Apple Development:/m.test(output)) return 'apple-development';
   if (/^Authority=/m.test(output)) return 'other';
   return 'unknown';
 }
 
 /**
- * Squirrel.Mac 用当前 app 的 designated requirement 校验新包：ad-hoc / 未签名 / 非 Developer ID 必然装不上正式包。
- * Developer ID 可能同团队能装；判断不了时也放行，交给安装时的签名错误兜底。
+ * Squirrel.Mac 用当前 app 的 designated requirement 校验新包：ad-hoc / 未签名必然装不上。
+ * Developer ID 和 Apple Development（自己证书签的个人版）都可能同身份安装；判断不了时也放行，
+ * 交给安装时的签名错误回退手动下载。其它签发者仍按手动处理。
  */
 export function canAutoInstall(kind: AppSignatureKind): boolean {
-  return kind === 'developer-id' || kind === 'unknown';
+  return kind === 'developer-id' || kind === 'apple-development' || kind === 'unknown';
 }
 
 export function inspectAppSignature(bundlePath: string): Promise<AppSignatureKind> {
