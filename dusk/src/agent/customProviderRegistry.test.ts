@@ -174,7 +174,7 @@ describe('registerCustomProviderModels headers', () => {
     };
     registerCustomProviderModels(runtime, endpoint, [{ id: 'm' }]);
     const plain = runtime.getProvider(providerKeyFor(endpoint));
-    expect(plain?.headers?.['User-Agent']).toMatch(/^enso-code\//);
+    expect(plain?.headers?.['User-Agent']).toMatch(/^dusk-weave\//);
 
     const custom = {
       ...endpoint,
