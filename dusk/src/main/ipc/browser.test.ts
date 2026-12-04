@@ -3,8 +3,11 @@ import { beforeEach, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (...args: any[]) => unknown>(),
   listeners: new Map<string, (...args: any[]) => unknown>(),
+  openExternal: vi.fn(async () => undefined),
   host: {
     setOverlayActive: vi.fn(),
+    stopUserNavigation: vi.fn(() => true),
+    externalUrlForTab: vi.fn(() => 'https://example.test/current'),
     setViewport: vi.fn(() => 'state'),
     setDevToolsViewport: vi.fn(() => 'state'),
     resetOverlayReports: vi.fn(),
@@ -27,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('electron', () => ({
+  shell: { openExternal: mocks.openExternal },
   ipcMain: {
     handle: (channel: string, handler: (...args: any[]) => unknown) => {
       mocks.handlers.set(channel, handler);
@@ -61,6 +65,19 @@ beforeEach(() => {
   mocks.listeners.clear();
   for (const fn of Object.values(mocks.host)) fn.mockClear();
   registerBrowserHandlers();
+});
+
+it('只接收主窗口的停止或外部打开动作，不接受渲染层传入的外部网址', async () => {
+  const action = mocks.handlers.get('browser:user-control')!;
+  expect(await action({ sender: sender(2) }, 'tab', 'conv', 'stop')).toEqual({ ok: false });
+  expect(await action({ sender: sender(1) }, 'tab', 'conv', 'file:///tmp/x')).toEqual({
+    ok: false,
+  });
+  expect(mocks.host.stopUserNavigation).not.toHaveBeenCalled();
+  expect(await action({ sender: sender(1) }, 'tab', 'conv', 'stop')).toEqual({ ok: true });
+  expect(mocks.host.stopUserNavigation).toHaveBeenCalledWith('tab', 'conv');
+  expect(await action({ sender: sender(1) }, 'tab', 'conv', 'open-external')).toEqual({ ok: true });
+  expect(mocks.openExternal).toHaveBeenCalledWith('https://example.test/current');
 });
 
 it('浮层 / 矩形上报只认主窗口 renderer', () => {

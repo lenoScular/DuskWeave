@@ -2,7 +2,7 @@ import type { BrowserAnnotationPinSpec, DesignXyRect } from '@shared/browser/des
 import { parseBrowserViewport, viewportToDip } from '@shared/browser/viewport';
 import { IPC_CHANNELS } from '@shared/types';
 import type { BrowserDesignMoveDirection } from '@shared/types/browser';
-import { ipcMain, type WebContents } from 'electron';
+import { ipcMain, shell, type WebContents } from 'electron';
 import { browserHost } from '../services/browserHost';
 import { sendToAllWindows } from '../windows/createAppWindow';
 import { isMainWebContents } from '../windows/MainWindow';
@@ -166,6 +166,22 @@ export function registerBrowserHandlers(): void {
   ipcMain.handle(IPC_CHANNELS.BROWSER_RELOAD, (_event, tabId: unknown) => {
     if (isId(tabId)) browserHost.reload(tabId);
   });
+  ipcMain.handle(
+    IPC_CHANNELS.BROWSER_USER_CONTROL,
+    async (event, tabId: unknown, conversationId: unknown, action: unknown) => {
+      if (!fromMainRenderer(event) || !isId(tabId) || !isId(conversationId)) return { ok: false };
+      if (action === 'stop') return { ok: browserHost.stopUserNavigation(tabId, conversationId) };
+      if (action !== 'open-external') return { ok: false };
+      const url = browserHost.externalUrlForTab(tabId, conversationId);
+      if (!url) return { ok: false };
+      try {
+        await shell.openExternal(url);
+        return { ok: true };
+      } catch {
+        return { ok: false };
+      }
+    }
+  );
   ipcMain.handle(IPC_CHANNELS.BROWSER_CLOSE_TAB, async (_event, tabId: unknown) => {
     if (isId(tabId)) await browserHost.closeTab(tabId);
   });

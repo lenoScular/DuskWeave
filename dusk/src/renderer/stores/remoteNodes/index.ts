@@ -50,7 +50,7 @@ export const useRemoteNodesStore = create<RemoteNodesState>()((set) => {
     },
 
     refresh: async () => {
-      applyStatus(await window.electronAPI.nodes.list());
+      applyStatus(await window.electronAPI.nodes.list(true));
     },
 
     switchNode: (nodeId) => {

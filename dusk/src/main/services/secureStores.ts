@@ -1,5 +1,7 @@
 import { getMcpOAuthStore } from './mcpOAuthStore';
 import { nodesReady } from './nodeStore';
+import { startPairGuest } from './pairGuest';
+import { startPairHost } from './pairHost';
 import { devicesReady } from './pairStore';
 import { pushStoreReady } from './pushNotifier';
 import { getSshConnectionStore } from './sshConnectionStore';
@@ -13,4 +15,20 @@ export async function readySecureStores(): Promise<void> {
     getMcpOAuthStore().ready(),
     getSshConnectionStore().ready(),
   ]);
+}
+
+let pairHostReady: Promise<void> | undefined;
+let pairGuestReady: Promise<void> | undefined;
+
+/** 配对状态页属于显式入口，应用启动与只读状态订阅不能调用这两个入口。 */
+export function openPairHostCredentials(): Promise<void> {
+  if (process.platform !== 'darwin') return Promise.resolve();
+  pairHostReady ??= Promise.all([devicesReady(), pushStoreReady()]).then(() => startPairHost());
+  return pairHostReady;
+}
+
+export function openPairGuestCredentials(): Promise<void> {
+  if (process.platform !== 'darwin') return Promise.resolve();
+  pairGuestReady ??= nodesReady().then(() => startPairGuest());
+  return pairGuestReady;
 }

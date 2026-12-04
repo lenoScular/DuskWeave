@@ -1,4 +1,5 @@
 export const IPC_CHANNELS = {
+  DUSK_CANVAS: 'dusk:canvas',
   // 设置持久化
   SETTINGS_READ: 'settings:read',
   SETTINGS_WRITE: 'settings:write',
@@ -430,6 +431,7 @@ export const IPC_CHANNELS = {
   FILES_COPY_FILE: 'files:copy-file',
   FILES_REVEAL: 'files:reveal',
   FILES_REVEAL_EXTERNAL: 'files:reveal-external',
+  FILES_DUSK_SESSION_ARTIFACTS: 'files:dusk-session-artifacts',
   FILES_OPEN: 'files:open',
   FILES_OPEN_CONTEXT: 'files:open-context',
   FILES_SEARCH_WORKSPACE: 'files:search-workspace',
@@ -476,6 +478,9 @@ export const IPC_CHANNELS = {
   BROWSER_GO_BACK: 'browser:go-back',
   BROWSER_GO_FORWARD: 'browser:go-forward',
   BROWSER_RELOAD: 'browser:reload',
+  BROWSER_USER_CONTROL: 'browser:user-control',
+  ANDROID_EMULATOR_REQUEST: 'android-emulator:request',
+  ANDROID_EMULATOR_EVENT: 'android-emulator:event',
   BROWSER_CLEAR_DATA: 'browser:clear-data',
   BROWSER_SET_LOCKED: 'browser:set-locked',
   /** main → renderer:当前 tab 状态 */

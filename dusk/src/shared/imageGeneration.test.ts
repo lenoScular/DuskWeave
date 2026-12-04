@@ -52,6 +52,18 @@ describe('生图模型标记', () => {
 });
 
 describe('生图配置', () => {
+  it('暮色生图服务保留用户配置的公网 HTTP 地址及认证密钥', () => {
+    const endpoint = { ...provider, id: 'dusk-bundled-image', catalogId: '__custom' };
+    const selected = { providerId: endpoint.id, modelId: 'image' };
+    expect(
+      resolveImageGenerationConfig(selected, [{ ...endpoint, baseUrl: 'http://192.0.2.4:8310/v1' }])
+        .config
+    ).toMatchObject({ baseUrl: 'http://192.0.2.4:8310/v1', apiKey: 'key' });
+    expect(
+      resolveImageGenerationConfig(selected, [{ ...endpoint, baseUrl: 'http://127.0.0.1:8310/v1' }])
+        .config
+    ).toMatchObject({ modelId: 'image', protocol: 'openai-compatible' });
+  });
   it.each([
     null,
     { ...provider, models: null },

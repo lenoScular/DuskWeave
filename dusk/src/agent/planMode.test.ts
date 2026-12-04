@@ -70,6 +70,14 @@ describe('withPlanGate', () => {
     }
   );
 
+  it('规划期间可看集群名单，但不可委派能写文件的成员', async () => {
+    const definition = tool('dusk_cluster');
+    const { run } = setup(planning);
+    await expect(run(definition, { operation: 'delegate' })).rejects.toThrow(/Plan mode is active/);
+    await expect(run(definition, { operation: 'list' })).resolves.toEqual(ok);
+    expect(definition.execute).toHaveBeenCalledTimes(1);
+  });
+
   it('codemode 嵌套调用 ImageGen 仍经过规划门，批准执行后才放行', async () => {
     const definition = tool('ImageGen');
     const nestedCall = () => setup(planning).run(definition, { prompt: '一只猫' });

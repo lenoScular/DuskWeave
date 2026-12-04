@@ -130,6 +130,17 @@ describe('手动压缩的反馈', () => {
     expect(agentCompact).toHaveBeenCalledWith('parent', '保留分工');
   });
 
+  it('区分命令受理与失败，允许弹窗释放正在提交状态', async () => {
+    setParent({ started: true });
+    const compact = () =>
+      sessionsModule.useSessionsStore.getState().compact('parent', undefined, { quiet: true });
+    await expect(compact()).resolves.toEqual({ ok: true });
+    agentCompact.mockRejectedValueOnce(new Error('worker disconnected'));
+    await expect(compact()).resolves.toMatchObject({ ok: false });
+    setParent({ started: false });
+    await expect(compact()).resolves.toMatchObject({ ok: false });
+  });
+
   it('Main 拒绝时提示压缩失败', async () => {
     agentCompact.mockResolvedValue({ ok: false, error: 'Workspace operation in progress.' });
     setParent({ started: true });

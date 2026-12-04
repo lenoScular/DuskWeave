@@ -257,6 +257,18 @@ export function createSecretaryContacts(deps: SecretaryContactDeps): SecretaryCo
     },
   });
   const services = new Map<string, ContactService>();
+  const serviceStarts = new WeakMap<ContactService, Promise<void>>();
+
+  function startContact(service: ContactService): Promise<void> {
+    const existing = serviceStarts.get(service);
+    if (existing) return existing;
+    const pending = service.start().catch((error: unknown) => {
+      serviceStarts.delete(service);
+      throw error;
+    });
+    serviceStarts.set(service, pending);
+    return pending;
+  }
   let plugins: { handlers: PluginContactBridgeHandlers; dispose(): void; resync(): void } | null =
     null;
 
@@ -404,7 +416,7 @@ export function createSecretaryContacts(deps: SecretaryContactDeps): SecretaryCo
       const service = build(ctx);
       services.set(ctx.id, service);
       plugins?.resync();
-      await service.start();
+      if (process.platform !== 'darwin') await startContact(service);
     },
 
     async remove(secretaryId, release) {
@@ -449,6 +461,7 @@ export function createSecretaryContacts(deps: SecretaryContactDeps): SecretaryCo
             telegram: { ...(state?.telegram ?? emptyTelegramView()), status: 'unbound' },
           };
         }
+        await startContact(service);
         return { ...service.state(), secretaryId: resolveSecretaryRequest(secretaryId)?.id };
       });
 
@@ -458,6 +471,7 @@ export function createSecretaryContacts(deps: SecretaryContactDeps): SecretaryCo
           if (!isEditor(event.sender.id)) return { ok: false, error: 'invalid sender' };
           const service = target(secretaryId);
           if (!service) return { ok: false, error: 'secretary-required' };
+          await startContact(service);
           return service.bind(readToken(request));
         }
       );

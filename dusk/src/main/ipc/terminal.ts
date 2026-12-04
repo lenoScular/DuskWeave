@@ -33,12 +33,17 @@ function sshControlDir(): string {
   return path.join(app.getPath('userData'), 'agent', 'pi-agent', 'ssh');
 }
 
-function resolveSpawnSpec(conversationId?: string, projectId?: string): TerminalSpawnSpec {
+async function resolveSpawnSpec(
+  conversationId?: string,
+  projectId?: string
+): Promise<TerminalSpawnSpec | null> {
   const project = projectId ? getSourceAuthorityRegistry()?.project(projectId) : undefined;
   if (project?.kind === 'ssh' && project.state === 'active') {
+    if (project.sshConnectionId) await getSshConnectionStore().ready();
     const secret = project.sshConnectionId
       ? getSshConnectionStore().getSecret(project.sshConnectionId)
       : undefined;
+    if (project.sshConnectionId && !secret) return null;
     const host = secret
       ? resolveSshTarget(secret)
       : project.sshHost
@@ -66,6 +71,7 @@ function resolveSpawnSpec(conversationId?: string, projectId?: string): Terminal
       }
       return { file: 'ssh', args, cwd: os.homedir(), env };
     }
+    return null;
   }
   const worktree = conversationId ? sessionWorktree(conversationId) : undefined;
   const cwd = pickSessionCwd({
@@ -92,15 +98,16 @@ function toCreateRequest(value: unknown): TerminalCreateRequest | null {
 }
 
 export function registerTerminalHandlers(): void {
-  ipcMain.handle(IPC_CHANNELS.TERMINAL_CREATE, (event, request: unknown): TerminalCreateResult => {
-    const parsed = toCreateRequest(request);
-    if (!parsed) return { ok: false, error: 'Invalid request' };
-    return createTerminal(
-      parsed,
-      event.sender,
-      resolveSpawnSpec(parsed.conversationId, parsed.projectId)
-    );
-  });
+  ipcMain.handle(
+    IPC_CHANNELS.TERMINAL_CREATE,
+    async (event, request: unknown): Promise<TerminalCreateResult> => {
+      const parsed = toCreateRequest(request);
+      if (!parsed) return { ok: false, error: 'Invalid request' };
+      const spec = await resolveSpawnSpec(parsed.conversationId, parsed.projectId);
+      if (!spec) return { ok: false, error: 'SSH 连接凭据不可用。' };
+      return createTerminal(parsed, event.sender, spec);
+    }
+  );
 
   ipcMain.handle(IPC_CHANNELS.TERMINAL_WRITE, (_event, termId: unknown, data: unknown): void => {
     if (typeof termId !== 'string' || typeof data !== 'string') return;

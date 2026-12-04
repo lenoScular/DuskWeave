@@ -93,7 +93,7 @@ export function registerBtwHandlers(): void {
     }
     const existing = agentSessionIndex.currentIdentity(parsed.sessionId);
     if (existing && 'parent' in existing) return { ok: false, error: 'session id in use' };
-    const workspace = resolveConversationWorkspace(parsed.parentConversationId);
+    const workspace = await resolveConversationWorkspace(parsed.parentConversationId);
     if (!workspace) return { ok: false, error: 'parent conversation unavailable' };
     const identity =
       existing && !('parent' in existing)

@@ -850,6 +850,7 @@ export function MessageTimeline({
             <button
               type="button"
               onClick={scrollToBottom}
+              data-timeline-jump-bottom=""
               className="absolute bottom-4 left-1/2 z-10 inline-flex h-7 -translate-x-1/2 items-center gap-1.5 rounded-full border bg-card px-3 text-xs text-muted-foreground shadow-float transition-colors hover:text-foreground"
             >
               <ArrowDown className="h-3 w-3" />
@@ -920,7 +921,7 @@ function TimelineFooter({ context }: { context: TimelineChrome }) {
   const { t } = useI18n();
   const { busy, loading, since, error, onRetryResume } = context;
   return (
-    <div className={cn(CHAT_COL, 'pb-6 [overflow-wrap:anywhere]')}>
+    <div data-timeline-footer="" className={cn(CHAT_COL, 'pb-6 [overflow-wrap:anywhere]')}>
       {busy && (
         <div className="flex min-h-[26px] items-center gap-2 text-[13px]">
           <LoadingDots />

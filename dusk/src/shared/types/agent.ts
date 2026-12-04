@@ -28,6 +28,8 @@ import {
 } from '../capabilities/types';
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
 import type { DefaultModelRef } from '../defaultModel';
+import { isDuskReceiptFiles } from '../duskReceiptFiles';
+import { parseDuskReviewImages } from '../duskReviewImages';
 import type { ExitKind } from '../exitInterrupt';
 import { parsePluginArtifactInfo } from '../extensionPlugins/artifacts';
 import type {
@@ -723,6 +725,8 @@ export type AgentServiceResult<T> =
   | { ok: false; code: AgentServiceErrorCode; error: string };
 
 export type AgentControlToolRequest =
+  | { operation: 'dusk-cluster-list' }
+  | { operation: 'dusk-cluster-delegate'; clusterId: string; task: string }
   | {
       operation: 'spawn';
       mode: AgentMode;
@@ -817,6 +821,20 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
       : null;
   };
   const parsers = {
+    'dusk-cluster-list': (value: Record<string, unknown>): AgentControlToolRequest | null =>
+      hasExactKeys(value, ['operation']) ? { operation: 'dusk-cluster-list' } : null,
+    'dusk-cluster-delegate': (value: Record<string, unknown>): AgentControlToolRequest | null =>
+      hasExactKeys(value, ['operation', 'clusterId', 'task']) &&
+      isUuid(value.clusterId) &&
+      typeof value.task === 'string' &&
+      value.task.trim().length > 0 &&
+      value.task.length <= 12000
+        ? {
+            operation: 'dusk-cluster-delegate',
+            clusterId: value.clusterId,
+            task: value.task.trim(),
+          }
+        : null,
     spawn: (value: Record<string, unknown>): AgentControlToolRequest | null => {
       return hasOnlyKeys(value, [
         'operation',
@@ -1155,6 +1173,8 @@ export interface ResolvedAgentTypeSpawnConfig {
    */
   reasoning?: ModelReasoningOverride;
   thinkingLevel?: ModelThinkingLevelOverride;
+  /** 仅 Main 的集群派发路径可标记，用于独立的集群容量上限。 */
+  duskClusterMember?: true;
   /** Main 授权的 node/profile 精确交集；缺省时沿用 profile 的工具集。 */
   allowedToolIds?: readonly string[];
   skillPaths: readonly string[];
@@ -1194,7 +1214,31 @@ export interface SafeChildRef {
   typeKey: AgentTypeKey;
 }
 
+export interface DuskSpeaker {
+  id: string;
+  name: string;
+}
+
+export const DUSK_MEMBER_RECEIPT_STATUSES = [
+  'ready_for_review',
+  'needs_clarification',
+  'blocked',
+  'unverified',
+] as const;
+export type DuskMemberReceiptStatus = (typeof DUSK_MEMBER_RECEIPT_STATUSES)[number];
+
 export type AgentSessionCustomEntry =
+  | { kind: 'dusk-chat-speaker'; speaker: DuskSpeaker; at: number }
+  | {
+      kind: 'dusk-cluster-note';
+      id: string;
+      cluster: string;
+      speaker: string;
+      speakerId?: string;
+      stage: 'request' | 'plan' | 'summary' | 'review' | 'error';
+      text: string;
+      at: number;
+    }
   | {
       kind: 'oauth-account-selected';
       accountKey: string;
@@ -1209,6 +1253,9 @@ export type AgentSessionCustomEntry =
       kind: 'agent-completed';
       child: SafeChildRef;
       receiptSummary?: string;
+      duskReceiptStatus?: DuskMemberReceiptStatus;
+      receiptImages?: readonly string[];
+      receiptFiles?: readonly string[];
       at: number;
     }
   | {
@@ -1264,7 +1311,13 @@ export type ConversationReloadResult =
   | { ok: false; error: string };
 
 export type ParentHistoryTailResult =
-  | { ok: true; messages: ProjectedMessage[]; baseIndex: number; projectId?: string }
+  | {
+      ok: true;
+      messages: ProjectedMessage[];
+      baseIndex: number;
+      projectId?: string;
+      customEntries?: AgentSessionCustomEntry[];
+    }
   | { ok: false; code: 'not-found' | 'unavailable'; error: string };
 
 export interface ChildRunSummary {
@@ -1370,6 +1423,8 @@ export type AgentCommand =
       autoRejectApprovals?: boolean;
       /** 秘书派出/跟踪的会话：ask_user 先转给秘书，名字用于原会话里的「已转给 X」 */
       askRelay?: { name: string };
+      duskClusterTools?: boolean;
+      duskSpeaker?: DuskSpeaker;
       /** 助手代审模型；仅 approvalMode=assistant 时有意义 */
       approvalReviewer?: SpawnModelConfig;
       /** 代审改用分类器（System One）；与 approvalReviewer 互斥 */
@@ -1687,6 +1742,8 @@ export type AgentCommand =
       requestId: string;
       systemPrompt: string;
       userText: string;
+      /** 集群验收的限量图片预览；不传磁盘路径。 */
+      reviewImages?: readonly AttachedImage[];
       candidates: SpawnModelConfig[];
       timeoutMs: number;
       maxTokens?: number;
@@ -3557,7 +3614,54 @@ function parseSafeChildRef(value: unknown): SafeChildRef | null {
     : null;
 }
 
+function parseDuskSpeaker(value: unknown): DuskSpeaker | null {
+  return isRecord(value) &&
+    hasExactKeys(value, ['id', 'name']) &&
+    isUuid(value.id) &&
+    isNonEmptyString(value.name) &&
+    value.name.length <= 120
+    ? { id: value.id, name: value.name }
+    : null;
+}
+
 const agentSessionCustomEntryParsers = {
+  'dusk-chat-speaker': (value: Record<string, unknown>): AgentSessionCustomEntry | null => {
+    const speaker = parseDuskSpeaker(value.speaker);
+    return speaker &&
+      hasExactKeys(value, ['kind', 'speaker', 'at']) &&
+      typeof value.at === 'number' &&
+      Number.isFinite(value.at)
+      ? { kind: 'dusk-chat-speaker', speaker, at: value.at }
+      : null;
+  },
+  'dusk-cluster-note': (value: Record<string, unknown>): AgentSessionCustomEntry | null =>
+    hasOnlyKeys(value, ['kind', 'id', 'cluster', 'speaker', 'speakerId', 'stage', 'text', 'at']) &&
+    (value.speakerId === undefined || isUuid(value.speakerId)) &&
+    isUuid(value.id) &&
+    isNonEmptyString(value.cluster) &&
+    value.cluster.length <= 120 &&
+    isNonEmptyString(value.speaker) &&
+    value.speaker.length <= 120 &&
+    (value.stage === 'request' ||
+      value.stage === 'plan' ||
+      value.stage === 'summary' ||
+      value.stage === 'review' ||
+      value.stage === 'error') &&
+    isNonEmptyString(value.text) &&
+    value.text.length <= 12000 &&
+    typeof value.at === 'number' &&
+    Number.isFinite(value.at)
+      ? {
+          kind: 'dusk-cluster-note',
+          id: value.id,
+          cluster: value.cluster,
+          speaker: value.speaker,
+          ...(value.speakerId ? { speakerId: value.speakerId } : {}),
+          stage: value.stage,
+          text: value.text,
+          at: value.at,
+        }
+      : null,
   'oauth-account-selected': (value: Record<string, unknown>): AgentSessionCustomEntry | null => {
     return hasOnlyKeys(value, [
       'kind',
@@ -3610,7 +3714,34 @@ const agentSessionCustomEntryParsers = {
   'agent-completed': (value: Record<string, unknown>): AgentSessionCustomEntry | null => {
     const child = parseSafeChildRef(value.child);
     if (!child || typeof value.at !== 'number' || !Number.isFinite(value.at)) return null;
-    return hasOnlyKeys(value, ['kind', 'child', 'receiptSummary', 'at']) &&
+    if (
+      value.duskReceiptStatus !== undefined ||
+      value.receiptImages !== undefined ||
+      value.receiptFiles !== undefined
+    ) {
+      if (
+        !child.typeKey.startsWith('dusk:') ||
+        !DUSK_MEMBER_RECEIPT_STATUSES.some((status) => status === value.duskReceiptStatus)
+      )
+        return null;
+      if (
+        value.receiptImages !== undefined &&
+        (!Array.isArray(value.receiptImages) ||
+          value.receiptImages.length > 10 ||
+          !parseGeneratedImagePaths(value.receiptImages))
+      )
+        return null;
+    }
+    if (value.receiptFiles !== undefined && !isDuskReceiptFiles(value.receiptFiles)) return null;
+    return hasOnlyKeys(value, [
+      'kind',
+      'child',
+      'receiptSummary',
+      'duskReceiptStatus',
+      'receiptImages',
+      'receiptFiles',
+      'at',
+    ]) &&
       (value.receiptSummary === undefined || typeof value.receiptSummary === 'string')
       ? (value as unknown as AgentSessionCustomEntry)
       : null;
@@ -3778,6 +3909,7 @@ function parseResolvedAgentTypeSpawnConfig(value: unknown): ResolvedAgentTypeSpa
       'tools',
       'reasoning',
       'thinkingLevel',
+      'duskClusterMember',
       'allowedToolIds',
       'skillPaths',
       'skillBindingIds',
@@ -3804,6 +3936,10 @@ function parseResolvedAgentTypeSpawnConfig(value: unknown): ResolvedAgentTypeSpa
     typeof value.description !== 'string' ||
     typeof value.systemPrompt !== 'string' ||
     (value.tools !== 'all' && value.tools !== 'readonly') ||
+    (value.duskClusterMember !== undefined &&
+      (value.duskClusterMember !== true ||
+        value.tools !== 'all' ||
+        !typeKey.startsWith('dusk:'))) ||
     (value.allowedToolIds !== undefined &&
       (!Array.isArray(value.allowedToolIds) || !value.allowedToolIds.every(isNonEmptyString))) ||
     !skillPaths ||
@@ -3998,6 +4134,8 @@ const agentCommandParsers = {
         'approvalMode',
         'autoRejectApprovals',
         'askRelay',
+        'duskClusterTools',
+        'duskSpeaker',
         'approvalReviewer',
         'approvalReviewerClassifier',
         'approvalReviewerManaged',
@@ -4083,6 +4221,9 @@ const agentCommandParsers = {
       (value.approvalReviewerClassifier !== undefined &&
         (value.approvalReviewer !== undefined ||
           !parseClassifierCredentials(value.approvalReviewerClassifier))) ||
+      (value.duskClusterTools !== undefined && typeof value.duskClusterTools !== 'boolean') ||
+      (value.duskSpeaker !== undefined &&
+        (value.duskClusterTools !== true || parseDuskSpeaker(value.duskSpeaker) === null)) ||
       (value.rolePrompt !== undefined && !isNonEmptyString(value.rolePrompt)) ||
       (value.systemPrompt !== undefined && !isNonEmptyString(value.systemPrompt)) ||
       (value.systemPromptAppend !== undefined && !isNonEmptyString(value.systemPromptAppend)) ||
@@ -4181,6 +4322,7 @@ const agentCommandParsers = {
       'requestId',
       'systemPrompt',
       'userText',
+      'reviewImages',
       'candidates',
       'timeoutMs',
       'maxTokens',
@@ -4191,6 +4333,7 @@ const agentCommandParsers = {
       isNonEmptyString(value.requestId) &&
       typeof value.systemPrompt === 'string' &&
       typeof value.userText === 'string' &&
+      (value.reviewImages === undefined || parseDuskReviewImages(value.reviewImages) !== null) &&
       typeof value.timeoutMs === 'number' &&
       Number.isFinite(value.timeoutMs) &&
       value.timeoutMs > 0 &&

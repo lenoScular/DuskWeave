@@ -246,6 +246,19 @@ describe('agentHost agent type tool filtering', () => {
     );
   });
 
+  it('集群成员可执行和生图，但不挂越级消息工具，尊重工具总开关', () => {
+    const cluster = { duskClusterId: 'design', isolatedSandbox: false };
+    const tools = expectedAgentTypeToolIds('all', cluster);
+    expect(tools).toEqual(expect.arrayContaining(['bash', 'apply_patch', 'ImageGen']));
+    expect(tools).not.toContain('codemode');
+    expect(tools).not.toContain('message_main_agent');
+    expect(tools).not.toContain('message_coworker');
+    expect(expectedAgentTypeToolIds('all', { ...cluster, imageGeneration: false })).not.toContain(
+      'ImageGen'
+    );
+    expect(expectedAgentTypeToolIds('all')).not.toContain('ImageGen');
+  });
+
   it('proof 使用父会话 spawn 时的工具档，而不是后来的全局设置', () => {
     rememberParentToolProfile('parent-snapshot', {
       editMode: 'replace',

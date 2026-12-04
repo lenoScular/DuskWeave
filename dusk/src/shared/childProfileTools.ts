@@ -14,6 +14,8 @@ export interface ChildProfileToolOptions {
   /** 缺省开启，与「disabledBuiltinTools 不含 isolated_sandbox」一致 */
   isolatedSandbox?: boolean;
   workspaceWrite?: boolean;
+  /** 父会话工具档是否有生图；普通子会话仍不继承。 */
+  imageGeneration?: boolean;
 }
 
 /**

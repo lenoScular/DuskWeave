@@ -693,6 +693,40 @@ describe('parent/child commands', () => {
     ).toBeNull();
   });
 
+  it('集群容量标记仅接受授权的暮色执行类型', () => {
+    const typeKey = 'dusk:00000000-0000-4000-8000-000000000001';
+    const config = {
+      typeKey,
+      spawnSpecId: SPAWN_SPEC_ID,
+      displayName: '成员',
+      description: '集群成员',
+      systemPrompt: '角色说明',
+      model,
+      tools: 'all',
+      duskClusterMember: true,
+      skillBindingIds: [],
+      skillPaths: [],
+      mcpBindingIds: [],
+      mcpServers: [],
+      systemPromptHash: proof.systemPromptHash,
+    };
+    const command = { type: 'spawn-child', identity: { ...child, typeKey }, cwd: '/repo', config };
+    expect(parseAgentCommand(command)).toEqual(command);
+    for (const invalid of [false, 'true', 10]) {
+      expect(
+        parseAgentCommand({ ...command, config: { ...config, duskClusterMember: invalid } })
+      ).toBeNull();
+    }
+    expect(parseAgentCommand({ ...command, config: { ...config, tools: 'readonly' } })).toBeNull();
+    expect(
+      parseAgentCommand({
+        ...command,
+        identity: child,
+        config: { ...config, typeKey: child.typeKey },
+      })
+    ).toBeNull();
+  });
+
   it('历史 Enso child metadata 仍可解析（restoreChildren 依赖它安全跳过）', () => {
     const metadata = {
       parentId: parent.sessionId,

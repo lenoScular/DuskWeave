@@ -80,6 +80,7 @@ import {
   type ReactNode,
   Suspense,
   useCallback,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -148,6 +149,9 @@ import { CodeBlock } from './CodeBlock';
 import { ConfirmDialog } from './ConfirmDialog';
 import { useChatHost } from './chatHost';
 import { compactionFreedPercent } from './contextBreakdown';
+import { DuskChatLine, DuskChatSpeakers } from './DuskChatSpeaker';
+import { DuskMemberArtifacts } from './DuskMemberArtifacts';
+import { duskReplyAuthorAt } from './duskChatPresentation';
 import { renderHighlighted, useChatSearchHighlight } from './highlightQuery';
 import { InboundImageList } from './InboundImageList';
 import { GOAL_FRAME, GoalIcon, NOTICE_BOX, NOTICE_FRAME, NOTICE_ICON } from './injectedVisual';
@@ -1668,6 +1672,86 @@ function ResumedReplyRow({
 function SessionCustomRow({ entry }: { entry: AgentSessionCustomEntry }) {
   const { t } = useI18n();
   if (entry.kind === 'oauth-account-selected') return <OauthAccountRow entry={entry} />;
+  if (entry.kind === 'dusk-chat-speaker') return null;
+  if (entry.kind === 'dusk-cluster-note') {
+    const labels = {
+      request: '收到委托',
+      plan: '决定分工',
+      summary: '汇总答复',
+      review: '呈交传奇验收',
+      error: '协作未完成',
+    };
+    return (
+      <div data-dusk-cluster-stage={entry.stage}>
+        {entry.stage === 'request' ? (
+          <p className="pl-[50px] text-xs text-muted-foreground">
+            {entry.speaker} · {entry.cluster} · {labels[entry.stage]}
+          </p>
+        ) : (
+          <DuskChatLine
+            speaker={{ id: entry.speakerId, name: entry.speaker, cluster: entry.cluster }}
+            detail={`${entry.cluster}代表 · ${labels[entry.stage]}`}
+            at={entry.at}
+          >
+            {entry.stage === 'summary' || entry.stage === 'review' ? (
+              <Markdown text={entry.text} />
+            ) : (
+              <p className="whitespace-pre-wrap leading-[1.75]">{entry.text}</p>
+            )}
+          </DuskChatLine>
+        )}
+      </div>
+    );
+  }
+  if (
+    (entry.kind === 'agent-dispatch' ||
+      entry.kind === 'agent-completed' ||
+      entry.kind === 'agent-failed') &&
+    entry.child.typeKey.startsWith('dusk:')
+  ) {
+    const participant = entry.child.instanceName.replace(/-[0-9a-f]{8}$/u, '');
+    const split = /^(.*)（([^）]+)）$/u.exec(participant);
+    const name = split?.[1] ?? participant;
+    const cluster = split?.[2];
+    const text =
+      entry.kind === 'agent-completed'
+        ? entry.receiptSummary
+        : entry.kind === 'agent-failed'
+          ? entry.message
+          : undefined;
+    const reportLabels = {
+      ready_for_review: '提交代表验收',
+      needs_clarification: '向代表请示',
+      blocked: '向代表上报阻塞',
+      unverified: '待代表核实',
+    };
+    const report = entry.kind === 'agent-completed' ? entry.duskReceiptStatus : undefined;
+    const detail = report ? [cluster, reportLabels[report]].filter(Boolean).join(' · ') : cluster;
+    return (
+      <div data-dusk-cluster-member={name}>
+        {text ? (
+          <DuskChatLine
+            speaker={{ id: entry.child.typeKey.slice(5), name }}
+            detail={detail}
+            at={entry.at}
+          >
+            {entry.kind === 'agent-completed' ? (
+              <div>
+                <Markdown text={text} />
+                <DuskMemberArtifacts images={entry.receiptImages} files={entry.receiptFiles} />
+              </div>
+            ) : (
+              <p className="text-muted-foreground">{text}</p>
+            )}
+          </DuskChatLine>
+        ) : (
+          <p className="pl-[50px] text-xs text-muted-foreground">
+            {name} · {entry.kind === 'agent-dispatch' ? '开始处理' : '已完成'}
+          </p>
+        )}
+      </div>
+    );
+  }
   if (entry.kind === 'agent-dispatch') {
     return (
       <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/20 px-2.5 py-2 text-xs">
@@ -2241,12 +2325,13 @@ function TextRow({
   const perfStr = item.perf ? formatPerf(item.perf, t, item.turnDurationMs !== undefined) : '';
   const localSessionId = useSessionsStore((state) => displayedConversation(state)?.id ?? null);
   const messageIndex = Number(item.key.split('-')[0]);
+  const dusk = useContext(DuskChatSpeakers);
   const pluginActionProps = {
     text: item.text,
     messageIndex,
     sessionId: host ? host.sessionId : localSessionId,
   };
-  return (
+  const body = (
     <div data-enso="message-assistant" className="group text-(length:--chat-body-size)">
       <Markdown
         text={item.text}
@@ -2276,6 +2361,14 @@ function TextRow({
         </div>
       )}
     </div>
+  );
+  if (!dusk) return body;
+  const speaker = duskReplyAuthorAt(dusk.history, item.timestamp) ??
+    (dusk.history.length ? dusk.legacy : dusk.fallback) ?? { name: '暮色' };
+  return (
+    <DuskChatLine speaker={speaker} at={item.timestamp}>
+      {body}
+    </DuskChatLine>
   );
 }
 

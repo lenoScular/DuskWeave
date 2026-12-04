@@ -83,7 +83,8 @@ describe('settings persist hydration guard', () => {
     projectionListener?.(projection(['/tmp/alpha', '/tmp/beta', '/tmp/gamma']));
     await flush();
     expect(settingsModule.useSettingsStore.getState().providers).toEqual(providers);
-    // version 与当前一致，无 migrate 回写；水合后 onRehydrateStorage 的补写（老用户标 onboarded、
+    expect(settingsModule.useSettingsStore.getState().theme).toBe('light');
+    // version
     // 重投影）允许发生，但每一次落盘都必须带着磁盘上的真实 providers —— 空默认值一次都不能出现
     expect(writeKey).toHaveBeenCalled();
     expect(writtenProviders().every((p) => p.length === 1)).toBe(true);

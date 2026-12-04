@@ -2,14 +2,22 @@ import type { AgentTypeKey } from '@shared/builtinAgents';
 import { coalesceRuns, mapLimited } from '@shared/coalesceRuns';
 import { parseCompactCommand } from '@shared/compactCommand';
 import { conversationCwd } from '@shared/conversationCwd';
-import { diffConversations } from '@shared/conversationsPatch';
+import { conversationHasRunningChild } from '@shared/conversationDotTone';
+import { diffConversations, readStoredConversationRow } from '@shared/conversationsPatch';
 import {
   type DefaultModelRef,
   defaultApprovalMode,
+  isUsableModel,
   resolveChatModel,
   resolveChatReasoning,
   scopedDefaultModels,
 } from '@shared/defaultModel';
+import {
+  type DuskTeam,
+  legacyDuskLeader,
+  resolveDuskRoster,
+  resolveDuskTeam,
+} from '@shared/duskRoster';
 import { isPluginPresetId } from '@shared/extensionPlugins/preset';
 import { normalizeLocale, translate } from '@shared/i18n';
 import type { CopiedFrom } from '@shared/moveConversation';
@@ -50,6 +58,7 @@ import {
   cleanTitleSummarySource,
   extractRepresentativeTitle,
 } from '@/components/chat/mentionComposer';
+import { flushElectronPersist } from '@/stores/settings/storage';
 import { useWorkflowRunsStore } from '@/stores/workflowRuns';
 
 /** 会话目标(pi-goal 式):active 时每次轮次收束自动续跑一次,直到终止信号或安全限制 */
@@ -94,6 +103,7 @@ import {
   rewindWorkerPhase,
   shouldSendRewindCommand,
 } from './conversationRewind';
+import { type DuskMemberActivity, nextDuskMemberActivity } from './duskMemberActivity';
 import {
   bodyLastActiveAt,
   btwHotSessionIds,
@@ -116,6 +126,7 @@ import { migrateSessions, SESSIONS_VERSION } from './migrate';
 import { cachedPartializeSessions, type SessionsPersistSlice } from './persistSnapshot';
 import {
   activeConversationIds,
+  projectConversationIds,
   SIDEBAR_TICK_MS,
   staleArchivedConversationIdsToDelete,
   staleUnarchivedConversationIds,
@@ -157,6 +168,7 @@ import {
   workspaceBranchChangedNote,
   workspaceFallbackNote,
   workspaceMigratedNote,
+  worktreeHasPendingWork,
 } from './worktree';
 
 function planToolEnabled(projectId: string): boolean {
@@ -320,6 +332,8 @@ export interface Conversation extends SessionProjection {
   compaction?: 'queued' | 'running';
   /** 最近一次压缩失败的原文（如「Nothing to compact」），UI 弹完 toast 后清除 */
   compactionError?: string;
+  /** 最近的 worker 压缩回执，独立于聊天区的一次性提示。 */
+  compactionResult?: { status: 'success' | 'abandoned' } | { status: 'failed'; error: string };
   /**
    * 压缩结束那一刻的消息数：压完提示按它锚定在时间线中间。
    * 不能靠「存在 compaction 行」推导，否则提示永远贴底、新消息被顶到它上方。
@@ -352,7 +366,9 @@ export interface Conversation extends SessionProjection {
   agentType?: string;
   /** typed mention child 的 Main 权威 metadata；普通 coworker 无此字段。 */
   child?: ChildConversationMetadata;
-  /** 已结束 child：内容来自 safe journal 的只读回放，不可继续对话。不持久化。 */
+  /** 暮色成员在主会话展示的一条实时动作；不保留工具正文。 */
+  duskMemberActivity?: DuskMemberActivity;
+  /** 已结束 child：内容来自只读回放，不可继续对话。不持久化。 */
   historyOnly?: boolean;
   /** 已尝试过只读回放（含失败），避免反复打 IPC。不持久化。 */
   historyLoadAttempted?: boolean;
@@ -364,6 +380,8 @@ export interface Conversation extends SessionProjection {
   reloading?: boolean;
   /** 父会话专有：在编 coworker id 列表（驱动 tab 条） */
   coworkerIds?: string[];
+  /** 暮色会话邀请和主控：仅存名册 ID，不存人设正文。 */
+  duskTeam?: DuskTeam;
   /** 父会话专有：当前 tab（undefined = 主会话） */
   activeTabId?: string;
   /** 完成未读:后台完成且用户未查看(侧栏绿点);选中时清除。持久化 */
@@ -433,8 +451,10 @@ interface SessionsState {
       worktreeFromConversationId?: string;
       /** 插件建会话时指定预设；缺省跟设置里的默认预设 */
       presetId?: string;
+      duskTeam?: DuskTeam;
     }
   ): Promise<string | null>;
+  setDuskTeam(id: string, team: DuskTeam): Promise<string | null>;
   /** 会话切到隔离 worktree（composer 选择器/右键菜单入口）。
    *  fresh（未开聊）直接绑定；已有内容走完整迁移（主树干净检查 + release + 迁移提醒）。
    *  主树脏时返回 DIRTY_MAIN_TREE 哨兵等 UI 确认，confirm 后传 allowDirtyMainTree 重试。返回错误或 null */
@@ -456,6 +476,8 @@ interface SessionsState {
   /** 手机打开会话时清未读，不改桌面选中 */
   markConversationRead(id: string): void;
   removeConversation(id: string): void;
+  /** 桌面显式删除：等待 Main 确认，失败时保留可重试的会话行。 */
+  deleteConversation(id: string): Promise<string | null>;
   /** 切换会话置顶 */
   togglePinConversation(id: string): void;
   /** 切换会话静音：只停推送和系统通知 */
@@ -525,7 +547,7 @@ interface SessionsState {
   /** 设置注入预设；下次 spawn 生效 */
   setPreset(id: string, presetId: string): void;
   /** 记忆会话选用的模型（选择器读写;send/resume 沿用） */
-  setModel(id: string, providerId: string, modelId: string): void;
+  setModel(id: string, providerId: string, modelId: string, duskExplicit?: boolean): void;
   /** 设置审批档位；已 spawn 的会话即时下发 */
   setApprovalMode(id: string, mode: ApprovalMode): void;
   /** 无人值守开关：已 spawn 的会话即时下发，未 spawn 的随下次 spawn 生效 */
@@ -565,7 +587,11 @@ interface SessionsState {
   rewind(conversationId: string, anchor: string | number, restoreFiles?: boolean): void;
   /** 手动压缩上下文（/compact 与上下文面板按钮共用）。忙碌时 worker 排队，本轮结束后执行。
    *  不能压或被 Main 拒绝时弹 toast；quiet 供手机代发：提示该给手机，不该弹在桌面上 */
-  compact(conversationId: string, instructions?: string, options?: { quiet?: boolean }): void;
+  compact(
+    conversationId: string,
+    instructions?: string,
+    options?: { quiet?: boolean }
+  ): Promise<AgentActionResult>;
   /** UI 提示过压缩失败后清掉错误，避免重复弹提示 */
   clearCompactionError(conversationId: string): void;
   forkFromMessage(conversationId: string, userIndexFromEnd: number): Promise<string | null>;
@@ -1436,8 +1462,9 @@ export const useSessionsStore = create<SessionsState>()(
               child = applyDispatchEvent(child, childId, dispatchEvent) as Conversation;
             }
             pendingDispatchEvents.delete(childId);
+            const requested = manualDispatchRequestIds.delete(event.requestId);
             const focus = shouldFocusChildReservation({
-              manual: manualDispatchRequestIds.delete(event.requestId),
+              manual: requested && !event.identity.typeKey.startsWith('dusk:'),
               activeId: state.activeId,
               parentId,
               childId,
@@ -1556,6 +1583,7 @@ export const useSessionsStore = create<SessionsState>()(
                   ended: true,
                   historyOnly: true,
                 };
+                if (child.child.agentTypeKey?.startsWith('dusk:')) return { conversations };
                 setTimeout(
                   () =>
                     set((current) => {
@@ -1716,6 +1744,9 @@ export const useSessionsStore = create<SessionsState>()(
                   ...(event.state === 'end'
                     ? {
                         compactionError: event.error,
+                        compactionResult: event.error
+                          ? { status: 'failed', error: event.error }
+                          : { status: event.abandoned ? 'abandoned' : 'success' },
                         // 真正压完才钉提示；失败 / 放弃排队都不改锚点
                         ...(event.error || event.abandoned
                           ? {}
@@ -1800,7 +1831,22 @@ export const useSessionsStore = create<SessionsState>()(
         const current = get();
         const currentConversation = current.conversations[id];
         if (!currentConversation) return;
-        // 冷会话不落正文，标题仍要从首条用户消息或插件注入里提出来。
+        const memberActivity =
+          event.type === 'message-upsert' &&
+          currentConversation.parentId &&
+          !currentConversation.ended &&
+          currentConversation.child?.agentTypeKey?.startsWith('dusk:') &&
+          currentConversation.generation === identity.generation &&
+          event.seq > currentConversation.lastSeq
+            ? nextDuskMemberActivity(
+                currentConversation.duskMemberActivity,
+                event.message,
+                event.index,
+                event.seq
+              )
+            : currentConversation.duskMemberActivity;
+        const activityChanged = memberActivity !== currentConversation.duskMemberActivity;
+        // 冷会话不落正文
         const rawUserText =
           !currentConversation.title &&
           event.type === 'message-upsert' &&
@@ -1842,11 +1888,12 @@ export const useSessionsStore = create<SessionsState>()(
           const activeAt = event.type === 'message-upsert' ? event.message.timestamp : undefined;
           const advance =
             activeAt !== undefined && activeAt > (currentConversation.lastActiveAt ?? 0);
-          if (heartbeat || advance) {
+          if (heartbeat || advance || activityChanged) {
             set((state) =>
               patch(state, id, {
                 ...(heartbeat ? { lastOutputAt: now } : {}),
                 ...(advance ? { lastActiveAt: activeAt } : {}),
+                ...(activityChanged ? { duskMemberActivity: memberActivity } : {}),
               })
             );
           }
@@ -1898,6 +1945,7 @@ export const useSessionsStore = create<SessionsState>()(
           }
           return patch(state, id, {
             ...next,
+            ...(activityChanged ? { duskMemberActivity: memberActivity } : {}),
             unread: nextUnread({
               prevStatus: conversation.status,
               nextStatus: (next as Conversation).status,
@@ -2670,8 +2718,9 @@ export const useSessionsStore = create<SessionsState>()(
               )
               .map((conversation) => conversation.conversationId)
           );
+          // 暮色会话可在第一条聊天之前已有独立画板，新建不能按空聊天复用。
           const existing =
-            options?.forkedFrom || sourceId !== undefined
+            options?.duskTeam || options?.forkedFrom || sourceId !== undefined
               ? undefined
               : get().order.find((id) => {
                   const conversation = get().conversations[id];
@@ -2727,6 +2776,15 @@ export const useSessionsStore = create<SessionsState>()(
           }
           // 新会话应用默认预设；'default'（内置全局）或预设已删除时不写，spawn 时自然回落全局
           const settings = useSettingsStore.getState();
+          const providers = readMaterializedProviders();
+          const credentials = oauthCredentialContext(useOauthCredentialStore.getState().snapshot);
+          const workspaceModel = settings.defaultModel;
+          // 暮色的新会话记住创建时的可用默认项；以后修改默认不改旧会话。
+          const pinned =
+            options?.duskTeam &&
+            isUsableModel(workspaceModel, providers, credentials, settings.virtualModels)
+              ? workspaceModel
+              : undefined;
           const {
             defaultPresetId,
             presets,
@@ -2760,15 +2818,24 @@ export const useSessionsStore = create<SessionsState>()(
             started: false,
             spawning: false,
             createdAt: Date.now(),
-            reasoningEnabled: scopedReasoning.reasoningEnabled,
+            reasoningEnabled: options?.duskTeam ? true : scopedReasoning.reasoningEnabled,
             thinkingLevel: scopedReasoning.thinkingLevel,
             approvalMode: defaultApprovalMode(
               approvalReviewer,
-              readMaterializedProviders(),
-              oauthCredentialContext(useOauthCredentialStore.getState().snapshot),
+              providers,
+              credentials,
               lastApprovalMode
             ),
             ...defaultPreset,
+            ...(pinned ? { lastProviderId: pinned.providerId, lastModelId: pinned.modelId } : {}),
+            ...(options?.duskTeam
+              ? {
+                  duskTeam: resolveDuskTeam(
+                    pinned ? { ...options.duskTeam, modelExplicit: true } : options.duskTeam,
+                    resolveDuskRoster(settings.duskRoster).parties
+                  ),
+                }
+              : {}),
             ...(worktree ? { worktree } : {}),
             ...(options?.forkedFrom
               ? {
@@ -2785,6 +2852,75 @@ export const useSessionsStore = create<SessionsState>()(
           registerConversationRow(id);
           await activateConversationAuthority(id);
           return id;
+        },
+
+        async setDuskTeam(id, input) {
+          const current = get().conversations[id];
+          if (
+            !current ||
+            current.parentId ||
+            current.btwParentId ||
+            current.archived ||
+            current.workspaceMigrating
+          )
+            return '当前会话不可修改参与者。';
+          const settings = useSettingsStore.getState();
+          const { parties } = resolveDuskRoster(settings.duskRoster);
+          const previous = resolveDuskTeam(
+            current.duskTeam,
+            parties,
+            legacyDuskLeader(current.presetId, settings.presets)
+          );
+          const team = resolveDuskTeam(
+            { ...input, modelExplicit: current.duskTeam?.modelExplicit || input.modelExplicit },
+            parties
+          );
+          const replacing = previous.leaderId !== team.leaderId;
+          if (
+            replacing &&
+            (current.spawning ||
+              current.status === 'running' ||
+              current.queuedMessages?.length ||
+              conversationHasRunningChild(current, get().conversations))
+          ) {
+            return '请等当前消息和任务结束后再更换主控。';
+          }
+          if (replacing && current.started)
+            set((state) => patch(state, id, { workspaceMigrating: true }));
+          try {
+            if (replacing && current.started) {
+              const released = await window.electronAPI.agent.release(id);
+              if (!released.ok) return '会话暂不能切换主控，请重试。';
+            }
+            if (!get().conversations[id]) return '会话已关闭。';
+            set((state) =>
+              patch(state, id, {
+                duskTeam: team,
+                ...(replacing && current.started
+                  ? { started: false, spawning: false, status: 'idle' }
+                  : {}),
+                ...(replacing && !team.modelExplicit
+                  ? { lastProviderId: undefined, lastModelId: undefined }
+                  : {}),
+              })
+            );
+            await flushElectronPersist();
+            const latest = await window.electronAPI.settings.readConversations();
+            const persisted = readStoredConversationRow(latest.value, id);
+            if (JSON.stringify(persisted?.duskTeam) !== JSON.stringify(team)) {
+              set((state) => patch(state, id, { duskTeam: current.duskTeam }));
+              return '保存会话参与者失败，请重试。';
+            }
+            return null;
+          } catch {
+            if (get().conversations[id])
+              set((state) => patch(state, id, { duskTeam: current.duskTeam }));
+            return '保存会话参与者失败，请重试。';
+          } finally {
+            if (replacing && current.started && get().conversations[id]) {
+              set((state) => patch(state, id, { workspaceMigrating: undefined }));
+            }
+          }
         },
 
         adoptPairSession(session) {
@@ -3041,6 +3177,76 @@ export const useSessionsStore = create<SessionsState>()(
           for (const id of ids) get().removeConversation(id);
         },
 
+        async deleteConversation(id) {
+          const existing = get().conversations[id];
+          if (!existing) return null;
+          if (existing.parentId || existing.btwParentId) return '只能删除主会话。';
+          if (existing.workspaceMigrating || existing.spawning || existing.status === 'running') {
+            return '会话正在运行或切换工作区，请先停止并稍后重试。';
+          }
+
+          set((state) => patch(state, id, { workspaceMigrating: true }));
+          try {
+            if (existing.worktree) {
+              const status = await window.electronAPI.worktree.status(id);
+              if (!status.ok || worktreeHasPendingWork(status.value)) {
+                return '隔离工作区状态未知，或有未提交、未合并的修改。请先保存成果，再删除会话。';
+              }
+              const error = await get().cleanupWorktree(id);
+              if (error) return error;
+              set((state) => patch(state, id, { workspaceMigrating: true }));
+            } else if (existing.started) {
+              const result = await window.electronAPI.agent.release(id);
+              if (!result.ok) return result.error ?? '无法释放会话，请重试。';
+            }
+
+            const authority = window.electronAPI.sourceAuthority;
+            const removed = await purgeConversationAuthority(authority, id, () =>
+              crypto.randomUUID()
+            );
+            // 没有权威记录的旧历史，或上次已经删掉权威记录但列表写回失败，可以继续清理列表。
+            if (
+              !removed &&
+              (await authority.read()).conversations.some((row) => row.conversationId === id)
+            ) {
+              return '会话记录已变更，请重试删除。';
+            }
+            for (const [childId, child] of Object.entries(get().conversations)) {
+              if (child?.btwParentId === id) await get().disposeBtwConversation(childId);
+            }
+            const ids = [id, ...(existing.coworkerIds ?? [])];
+            const replaceActive = get().activeId === id;
+            const epoch = conversationSelectionEpoch;
+            if (!(await window.electronAPI.settings.removeConversations(ids))) {
+              return '无法保存会话列表，请重试删除。';
+            }
+            let next: string | undefined;
+            set((state) => {
+              const conversations = { ...state.conversations };
+              for (const removedId of ids) delete conversations[removedId];
+              const order = state.order.filter((entry) => conversations[entry]);
+              forgetUnknownSessionClocks(conversations);
+              const shouldReplace =
+                state.activeId === id || (replaceActive && epoch === conversationSelectionEpoch);
+              if (shouldReplace)
+                next = projectConversationIds(order, conversations, existing.projectId)[0];
+              return {
+                conversations,
+                order,
+                activeId: shouldReplace ? (next ?? null) : state.activeId,
+              };
+            });
+            publishSessionMuted(id, false);
+            if (next) get().selectConversation(next);
+            return null;
+          } catch {
+            return '删除会话失败，请重试。';
+          } finally {
+            if (get().conversations[id])
+              set((state) => patch(state, id, { workspaceMigrating: undefined }));
+          }
+        },
+
         removeConversation(id) {
           const conversation = get().conversations[id];
           if (!conversation) return;
@@ -3182,7 +3388,7 @@ export const useSessionsStore = create<SessionsState>()(
               set((state) => patch(state, parentId, { error: result.message }));
               return result;
             }
-            manualDispatchRequestIds.add(requestId);
+            if (!typeKey.startsWith('dusk:')) manualDispatchRequestIds.add(requestId);
             const result = await window.electronAPI.agentDispatch.dispatch({
               requestId,
               selectionBindingId: selectionBinding.binding.selectionBindingId,
@@ -3783,12 +3989,18 @@ export const useSessionsStore = create<SessionsState>()(
           if (!get().conversations[id]) return;
           set((state) => patch(state, id, { presetId }));
         },
-        setModel(id, providerId, modelId) {
+        setModel(id, providerId, modelId, duskExplicit) {
           const conversation = get().conversations[id];
           if (!conversation) return;
           const parentId = conversation.parentId ?? id;
           set((state) =>
-            patch(state, parentId, { lastProviderId: providerId, lastModelId: modelId })
+            patch(state, parentId, {
+              lastProviderId: providerId,
+              lastModelId: modelId,
+              ...(duskExplicit && state.conversations[parentId]?.duskTeam
+                ? { duskTeam: { ...state.conversations[parentId].duskTeam, modelExplicit: true } }
+                : {}),
+            })
           );
           useSettingsStore.getState().rememberDefaultModelFromSelection({ providerId, modelId });
           // 已启动的会话必须真正换掉 worker 里的模型：只改记忆会让选择器显示新模型
@@ -4088,9 +4300,9 @@ export const useSessionsStore = create<SessionsState>()(
           );
         },
 
-        compact(conversationId, instructions, options) {
+        async compact(conversationId, instructions, options) {
           const conversation = get().conversations[conversationId];
-          if (!conversation) return;
+          if (!conversation) return { ok: false, error: 'Session unavailable' };
           const t = (key: string) =>
             translate(normalizeLocale(useSettingsStore.getState().language), key);
           const toast = (toast: { type: 'info' | 'error'; title?: string; description: string }) =>
@@ -4108,17 +4320,20 @@ export const useSessionsStore = create<SessionsState>()(
                   : undefined;
           if (blocked) {
             if (!options?.quiet) toast({ type: 'info', description: t(blocked) });
-            return;
+            return { ok: false, error: t(blocked) };
           }
-          // Main 侧拒绝（会话已释放/换代、工作区锁）同样不能静默
-          void window.electronAPI.agent.compact(conversationId, instructions).then((result) => {
-            if (result.ok || options?.quiet) return;
+          // 此处仅确认 Main 受理，实际压缩结果来自 worker 的 compaction 事件。
+          const result = await window.electronAPI.agent
+            .compact(conversationId, instructions)
+            .catch(rejectedAction);
+          if (!result.ok && !options?.quiet) {
             toast({
               type: 'error',
               title: t('Compaction failed'),
               description: result.error ?? '',
             });
-          });
+          }
+          return result;
         },
 
         clearCompactionError(conversationId) {
@@ -4497,7 +4712,7 @@ async function hydrateParentHistoryTail(conversationId: string): Promise<void> {
   parentTailInFlight.add(conversationId);
   try {
     const result = await read(conversationId);
-    if (!result.ok || result.messages.length === 0) {
+    if (!result.ok || (result.messages.length === 0 && !result.customEntries?.length)) {
       markParentHistoryAttempted(conversationId);
       return;
     }
@@ -4510,6 +4725,9 @@ async function hydrateParentHistoryTail(conversationId: string): Promise<void> {
         [conversationId]: {
           ...latest,
           messages: optimistic.length > 0 ? [...result.messages, ...optimistic] : result.messages,
+          ...(result.customEntries?.length && !latest.customEntries?.length
+            ? { customEntries: result.customEntries, historyLoadAttempted: true }
+            : {}),
           historyBaseIndex: result.baseIndex > 0 ? result.baseIndex : undefined,
         },
       },

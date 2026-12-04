@@ -1,6 +1,7 @@
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { ChildSessionIdentity } from '@shared/builtinAgents';
+import { DUSK_DEVELOPMENT_ID } from '@shared/duskRoster';
 import type {
   AgentSessionCustomEntry,
   DispatchMainEvent,
@@ -77,6 +78,7 @@ interface SetupOptions {
   scratch?: boolean;
   /** worker 拒绝子会话时的原因 */
   rejectChild?: string;
+  duskInvite?: boolean;
 }
 
 async function setup(
@@ -142,8 +144,8 @@ async function setup(
   );
   if (!selection.accepted) throw new Error(selection.error);
   const config: ResolvedAgentTypeSpawnConfig = {
-    typeKey: 'builtin:scout',
-    displayName: 'scout',
+    typeKey: options.duskInvite ? `dusk:${DUSK_DEVELOPMENT_ID}` : 'builtin:scout',
+    displayName: options.duskInvite ? '衡木（开发第一集群）' : 'scout',
     description: 'Built in',
     spawnSpecId: crypto.randomUUID(),
     systemPrompt: 'safe',
@@ -181,6 +183,8 @@ async function setup(
     resumeFile: string;
   }> = [];
   const promptedTasks: string[] = [];
+  const promptedChildren: { identity: ChildSessionIdentity; turnId: string }[] = [];
+  const dismissed: ChildSessionIdentity[] = [];
   const parentNotices: Array<{
     parent: { sessionId: string; generation: string };
     text: string;
@@ -195,6 +199,18 @@ async function setup(
     emitRendererEvent: () => {},
     emitDispatchEvent: (_owner, event) => mainEvents.push(event),
     host: {
+      duskManualCandidate: (key, parentId) =>
+        options.duskInvite && key === config.typeKey && parentId === persistedConversationId
+          ? {
+              typeKey: key,
+              displayName: config.displayName,
+              description: config.description,
+              source: 'custom',
+              locked: true,
+              canDisable: false,
+              canEdit: false,
+            }
+          : undefined,
       registrySnapshot: () => ({
         revision: 1,
         candidates: [
@@ -274,8 +290,9 @@ async function setup(
         );
         return { ok: true };
       },
-      promptChild: (_identity, _requestId, task) => {
+      promptChild: (identity, turnId, task) => {
         promptedTasks.push(task.text);
+        promptedChildren.push({ identity, turnId });
         return { ok: true };
       },
       appendCustomEntry: (_identity, entry) => {
@@ -286,7 +303,10 @@ async function setup(
         parentNotices.push({ parent, ...notice });
         return { ok: true };
       },
-      dismissChild: () => ({ ok: true }),
+      dismissChild: (_parent, child) => {
+        dismissed.push(child);
+        return { ok: true };
+      },
       resumeCoworker: (parent, coworkerId, name, agentType, resumeFile) => {
         resumeCoworkerCalls.push({
           parent,
@@ -313,9 +333,131 @@ async function setup(
     projectPath: project.value.canonicalPath,
     root,
     promptedTasks,
+    promptedChildren,
+    config,
+    toolIds,
     parentNotices,
+    dismissed,
   };
 }
+
+describe('暮色受邀对象手工执行', () => {
+  it('十位集群成员均持有授权名额，全部收到任务才开始回报', async () => {
+    const fixture = await setup(undefined, { duskInvite: true });
+    const parent = { sessionId: fixture.conversationId, generation: crypto.randomUUID() };
+    fixture.index.prepareParent(parent);
+    const model = { providerId: 'provider', modelId: 'model' };
+    fixture.service.observe({
+      type: 'parent-ready',
+      identity: parent,
+      seq: 1,
+      sessionFile: path.join(fixture.root, 'parent.jsonl'),
+      model,
+    });
+    const abort = new AbortController();
+    const run = (i: number) =>
+      fixture.service.runDuskMember({
+        parent,
+        source: {
+          parentConversationId: fixture.conversationId,
+          parentProjectPath: fixture.projectPath,
+        },
+        config: { ...fixture.config, displayName: `成员 ${i}` },
+        model,
+        tools: fixture.toolIds,
+        current: () => true,
+        signal: abort.signal,
+        task: `工单 ${i}`,
+        readReply: async () => ({
+          text: '{"status":"ready_for_review","text":"已完成"}',
+          images: [],
+        }),
+      });
+    vi.useFakeTimers();
+    const jobs = Promise.allSettled(Array.from({ length: 10 }, (_, i) => run(i)));
+    try {
+      await vi.waitFor(() => expect(fixture.promptedChildren).toHaveLength(10));
+      expect(fixture.spawnChildCalls).toHaveLength(10);
+      expect(fixture.spawnChildCalls.every(({ config }) => config.duskClusterMember === true)).toBe(
+        true
+      );
+      await expect(run(10)).rejects.toThrow('名额已满');
+      const [waiting, ...running] = fixture.promptedChildren;
+      {
+        const { identity, turnId } = waiting;
+        fixture.service.observe({
+          type: 'turn-completed',
+          identity,
+          seq: 2,
+          turnId,
+          awaitingTasks: true,
+        });
+      }
+      await vi.advanceTimersByTimeAsync(301_000);
+      expect(fixture.dismissed).toHaveLength(0);
+      fixture.service.observe({
+        type: 'turn-completed',
+        identity: waiting.identity,
+        seq: 3,
+        turnId: `follow-${waiting.turnId}`,
+        continues: waiting.turnId,
+      });
+      for (const { identity, turnId } of running) {
+        fixture.service.observe({ type: 'turn-completed', identity, seq: 3, turnId });
+      }
+      expect(
+        (await jobs).every(
+          (job) => job.status === 'fulfilled' && job.value.status === 'ready_for_review'
+        )
+      ).toBe(true);
+      expect(fixture.dismissed).toHaveLength(10);
+    } finally {
+      abort.abort();
+      await jobs;
+      vi.useRealTimers();
+    }
+  });
+  it.each([false, true])(
+    '没有邀请不启动，受邀时只启动对应代表并在结束后释放（邀请：%s）',
+    async (invited) => {
+      const fixture = await setup(undefined, { duskInvite: invited });
+      const result = await fixture.service.dispatch(
+        {
+          requestId: 'dusk-turn',
+          selectionBindingId: fixture.selectionBindingId,
+          typeKey: `dusk:${DUSK_DEVELOPMENT_ID}`,
+          task: { text: '核对目录', images: [], fileMentions: [] },
+        },
+        1
+      );
+      if (!invited) {
+        expect(result.accepted).toBe(false);
+        expect(fixture.spawnChildCalls).toEqual([]);
+        return;
+      }
+      expect(result.accepted).toBe(true);
+      if (!result.accepted) return;
+      expect(fixture.promptedTasks).toEqual(['核对目录']);
+      expect(fixture.spawnChildCalls[0].config.displayName).toBe('衡木（开发第一集群）');
+      fixture.service.observe({
+        type: 'turn-completed',
+        identity: result.child,
+        seq: 2,
+        turnId: 'dusk-turn',
+        report: { text: '这是我核对后的报告。' },
+      });
+      expect(fixture.parentNotices).toEqual([]);
+      expect(fixture.dismissed).toEqual([result.child]);
+      expect(fixture.customEntries).toContainEqual(
+        expect.objectContaining({
+          kind: 'agent-completed',
+          receiptSummary: '这是我核对后的报告。',
+          child: expect.objectContaining({ typeKey: result.child.typeKey }),
+        })
+      );
+    }
+  );
+});
 
 describe('AgentDispatchService delta coordination', () => {
   it('rejects a busy workspace before any parent or child spawn', async () => {

@@ -125,6 +125,20 @@ describe('typed Agent child projection', () => {
     expect(createConversation).not.toHaveBeenCalled();
   });
 
+  it('暮色显式新建会话时创建独立会话，不复用可能已有画板的空聊天', async () => {
+    const team = { leaderId: null, invitedIds: [] };
+    nextConversationId = 'canvas-first';
+    const first = await sessionsModule.useSessionsStore
+      .getState()
+      .newConversation('project', { duskTeam: team });
+    nextConversationId = 'canvas-second';
+    const second = await sessionsModule.useSessionsStore
+      .getState()
+      .newConversation('project', { duskTeam: team });
+    expect(first).toBe('canvas-first');
+    expect(second).toBe('canvas-second');
+  });
+
   it('点击系统通知按正常选中流程打开会话：激活权威选择并清未读', async () => {
     const onFocusSession = vi.mocked(window.electronAPI.agent.onFocusSession);
     const focus = onFocusSession.mock.calls[0]?.[0] as (sessionId: string) => void;
@@ -663,6 +677,53 @@ describe('typed Agent child projection', () => {
     } finally {
       if (original) selectConversation.mockImplementation(original);
     }
+  });
+
+  it('主会话打开时投影未打开的暮色成员动作，不复制子会话正文，忽略过期进度', () => {
+    const store = sessionsModule.useSessionsStore;
+    store.setState({ activeId: 'parent' });
+    const reservation = reserve(1);
+    if (reservation.type !== 'child-reserved') throw new Error('缺少预约');
+    const typeKey = 'dusk:00000000-0000-4000-8000-000000000002' as const;
+    const identity = { ...reservation.identity, typeKey };
+    onAgentEvent?.({
+      ...reservation,
+      identity,
+      metadata: { ...reservation.metadata, agentTypeKey: typeKey },
+    });
+    onAgentEvent?.({ type: 'child-ready', identity, seq: 2, sessionFile: '/tmp/child-live.jsonl' });
+    onAgentEvent?.({ type: 'status', identity, seq: 3, status: 'running', turnId: 'task' });
+    const event = {
+      type: 'message-upsert' as const,
+      identity,
+      seq: 5,
+      index: 1,
+      message: {
+        role: 'assistant',
+        content: [
+          {
+            type: 'toolCall' as const,
+            id: 'call1',
+            name: 'read',
+            arguments: { path: '/project/story.md' },
+          },
+        ],
+      },
+    };
+    onAgentEvent?.(event);
+    onAgentEvent?.({
+      ...event,
+      identity: { ...identity, generation: 'stale-generation' },
+      seq: 99,
+      message: { role: 'assistant', content: [{ type: 'toolCall', id: 'old', name: 'bash' }] },
+    });
+    const state = store.getState();
+    expect(state.conversations[identity.sessionId]).toMatchObject({
+      messages: [],
+      duskMemberActivity: { text: '正在查阅 story.md', seq: 5 },
+    });
+    expect(state.conversations.parent.messages).toEqual([]);
+    expect(state.conversations.parent.activeTabId).toBeUndefined();
   });
 
   it('keeps child task, ASK, receipt history, and stale generation handling in the child TAB', () => {

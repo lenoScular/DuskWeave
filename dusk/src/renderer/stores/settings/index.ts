@@ -16,6 +16,7 @@ import {
   oauthCredentialBlock,
   sanitizeDefaultModel,
 } from '@shared/defaultModel';
+import { DEFAULT_DUSK_ROSTER, resolveDuskRoster } from '@shared/duskRoster';
 import {
   type FileOpenRule,
   normalizeContextMenuOpen,
@@ -177,7 +178,7 @@ function clampNumber(value: number, min: number, max: number, fallback: number):
 }
 
 const initialState = {
-  theme: 'dark' as Theme,
+  theme: 'light' as Theme,
   themeId: DEFAULT_THEME_KEY as ThemeKey,
   accentColor: DEFAULT_ACCENT_COLOR,
   userCssEnabled: false,
@@ -302,6 +303,7 @@ const initialState = {
   instructions: [] as import('@shared/types').InstructionEntry[],
   presets: [] as import('@shared/types').Preset[],
   defaultPresetId: 'default',
+  duskRoster: DEFAULT_DUSK_ROSTER,
   agentTypes: [] as import('@shared/types').AgentTypeEntry[],
   subagentModelsEnabled: false,
   subagentModels: [] as import('@shared/types').SubagentModelEntry[],
@@ -837,6 +839,7 @@ export const useSettingsStore = create<SettingsState>()(
       },
 
       setDefaultPresetId: (defaultPresetId) => set({ defaultPresetId }),
+      setDuskRoster: (roster) => set({ duskRoster: resolveDuskRoster(roster).config }),
 
       setSubagentModelsEnabled: (subagentModelsEnabled) => set({ subagentModelsEnabled }),
 

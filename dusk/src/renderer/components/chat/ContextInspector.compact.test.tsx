@@ -72,6 +72,40 @@ describe('ContextInspector 从摘要分支', () => {
     );
   };
 
+  it('上下文分析只读弹窗显示实际占用，不提供压缩或分支操作', () => {
+    harness.conversation = { started: true };
+    harness.others = {};
+    const view = renderToStaticMarkup(
+      createElement(ContextInspector, {
+        occupancy: { ...occupancy, compactedMessageCount: 3, compactionEntryId: 'e1', percent: 1 },
+        conversationId: 'c',
+        readOnly: true,
+      })
+    );
+    expect(view).toContain('1%');
+    expect(view).not.toContain('Compact context');
+    expect(view).not.toContain('Conversation branch');
+  });
+
+  it('用量与估算分类不一致时，统计弹窗按分类合计计算各类比例', () => {
+    const view = renderToStaticMarkup(
+      createElement(ContextInspector, {
+        occupancy: {
+          ...occupancy,
+          used: 480,
+          parts: [
+            { kind: 'system', tokens: 3000, items: [] },
+            { kind: 'tools', tokens: 7000, items: [] },
+          ],
+        },
+        readOnly: true,
+      })
+    );
+    expect(view).toContain('>30%<');
+    expect(view).toContain('>70%<');
+    expect(view).not.toContain('>1458%<');
+  });
+
   it('分支层级未到上限时显示', () => {
     expect(html({ a: {} }, 'a')).toContain('>Conversation branch<');
   });

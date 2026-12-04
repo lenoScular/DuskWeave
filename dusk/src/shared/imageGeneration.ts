@@ -1,6 +1,20 @@
 import { DEFAULT_BASE_URLS, withVersionSegment } from './providerCatalog';
 import type { ModelEntry, ModelProvider } from './types';
 
+export const DUSK_IMAGE_PROVIDER_PREFIX = 'dusk-image-';
+export const DUSK_BUNDLED_IMAGE_PROVIDER_ID = 'dusk-bundled-image';
+
+export function isDuskImageProvider(id: string): boolean {
+  return id === DUSK_BUNDLED_IMAGE_PROVIDER_ID || id.startsWith(DUSK_IMAGE_PROVIDER_PREFIX);
+}
+
+export function imageEndpointUsesSecureTransport(url: URL): boolean {
+  return (
+    url.protocol === 'https:' ||
+    (url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname))
+  );
+}
+
 export type ImageGenerationProtocol = 'openai' | 'openai-compatible' | 'gemini';
 export interface ImageGenerationConfig {
   providerId: string;

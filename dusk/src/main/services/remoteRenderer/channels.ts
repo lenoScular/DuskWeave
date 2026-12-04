@@ -7,6 +7,7 @@ const DENIED_PREFIXES = [
   'dialog:',
   'computer:',
   'browser:',
+  'android-emulator:',
   'nodes:',
   'node-remote:',
   'config-sync:',
@@ -18,6 +19,7 @@ const DENIED_PREFIXES = [
 const DENIED: ReadonlySet<string> = new Set([
   IPC_CHANNELS.FILES_REVEAL,
   IPC_CHANNELS.FILES_REVEAL_EXTERNAL,
+  IPC_CHANNELS.FILES_DUSK_SESSION_ARTIFACTS,
   IPC_CHANNELS.FILES_OPEN,
   IPC_CHANNELS.FILES_OPEN_CONTEXT,
   IPC_CHANNELS.FILES_COPY_PATH,

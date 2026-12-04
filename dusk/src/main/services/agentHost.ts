@@ -30,6 +30,7 @@ import {
   type ModelCredentialContext,
   modelUsability,
 } from '@shared/defaultModel';
+import { legacyDuskLeader } from '@shared/duskRoster';
 import { ELEVATE_ASKPASS_ENV } from '@shared/elevation';
 import { presetOverlay } from '@shared/extensionPlugins/preset';
 import { PLUGIN_INJECT_MAX_CHARS } from '@shared/extensionPlugins/protocol';
@@ -148,6 +149,7 @@ import { type MemberAgentType, memberSpawnDescription } from './bots/botAgentTyp
 import { BuiltinToolScopes, sessionDisabledTools, withoutKeepEnabled } from './builtinToolScopes';
 import { isComputerPlatformSupported } from './computer/support';
 import { dcgRoot, installedDcgPath } from './dcgBinary';
+import { duskClusterMemberDefinition, duskManualDefinition } from './duskRosterRuntime';
 import { ensureElevationServer } from './elevation';
 import {
   getExtensionPlugins,
@@ -1375,6 +1377,8 @@ export interface AgentTypeProfileContext {
   parentSessionId?: string;
   projectId?: string;
   remote?: boolean;
+  duskManual?: boolean;
+  duskClusterId?: string;
 }
 
 /** 记下父会话 spawn 时下发给 worker 的工具档。事后改设置不能拿来做 proof。 */
@@ -1397,7 +1401,14 @@ export function expectedAgentTypeToolIds(
   const remembered = options?.parentSessionId
     ? parentToolProfiles.get(options.parentSessionId)
     : undefined;
-  return childProfileToolIds(tools, remembered ?? options);
+  const profile = remembered ?? options;
+  const ids = childProfileToolIds(tools, profile);
+  if (!options?.duskClusterId) return ids;
+  // 集群是逐级汇报；不允许成员用对等消息工具跳过代表。
+  return [
+    ...ids.filter((id) => id !== 'message_main_agent' && id !== 'message_coworker'),
+    ...(tools === 'all' && profile?.imageGeneration !== false ? ['ImageGen'] : []),
+  ];
 }
 
 export function resolveAgentTypeSpawnConfig(
@@ -1406,13 +1417,27 @@ export function resolveAgentTypeSpawnConfig(
   authenticatedAccountKeys: ReadonlySet<string>,
   context?: AgentTypeProfileContext
 ): AgentTypeResolution {
-  const snapshot = agentTypeRegistrySnapshot();
-  const candidate = snapshot.candidates.find((entry) => entry.typeKey === typeKey);
+  const dusk = typeKey.startsWith('dusk:');
+  const manual =
+    dusk && context?.duskManual && context.parentSessionId
+      ? context.duskClusterId
+        ? duskClusterMemberDefinition(
+            context.duskClusterId,
+            typeKey.slice('dusk:'.length),
+            context.parentSessionId
+          )
+        : duskManualDefinition(typeKey, context.parentSessionId)
+      : undefined;
+  const candidate = dusk
+    ? manual?.candidate
+    : agentTypeRegistrySnapshot().candidates.find((entry) => entry.typeKey === typeKey);
   if (!candidate) return { ok: false, error: 'Agent type is unavailable.' };
 
   const state = readSettingsState();
   let definition: Omit<AgentTypeEntry, 'id'> | RuntimeAgentType | undefined;
-  if (typeKey.startsWith('builtin:')) {
+  if (manual) {
+    definition = manual.definition;
+  } else if (typeKey.startsWith('builtin:')) {
     const name = typeKey.slice('builtin:'.length);
     definition = BUILTIN_AGENT_TYPES.find((entry) => entry.name === name);
   } else if (typeKey.startsWith('bot:')) {
@@ -1457,10 +1482,12 @@ export function resolveAgentTypeSpawnConfig(
     exploreFold: state?.exploreFoldEnabled === true,
     isolatedSandbox: !disabledTools.includes('isolated_sandbox'),
     workspaceWrite: !disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
+    imageGeneration: !disabledTools.includes('image_generation'),
   };
   const expectedToolIds = expectedAgentTypeToolIds(definition.tools, {
     ...liveProfile,
     ...(context?.parentSessionId ? { parentSessionId: context.parentSessionId } : {}),
+    ...(manual && context?.duskClusterId ? { duskClusterId: context.duskClusterId } : {}),
   });
   return {
     ok: true,
@@ -1512,6 +1539,9 @@ export function spawnSession(
   projectId?: string,
   options?: {
     rolePrompt?: string;
+    duskLeaderPrompt?: string | null;
+    duskSpeaker?: import('@shared/types/agent').DuskSpeaker;
+    duskClusterTools?: boolean;
     extraDisabledTools?: readonly string[];
     omitDispatchTools?: boolean;
     /** Bot 会话：人设、指令与技能/MCP 选择全由 Main 按成员档案组装，替代预设与插件资源 */
@@ -1592,11 +1622,20 @@ export function spawnSession(
     ? { ok: true as const, systemPrompt: secretary.systemPrompt }
     : bot
       ? { ok: true as const, systemPrompt: bot.systemPrompt }
-      : resolvePresetPromptKit(preset);
+      : resolvePresetPromptKit(
+          options?.duskLeaderPrompt !== undefined && preset && legacyDuskLeader(preset.id, [preset])
+            ? { ...preset, systemPromptTailId: undefined }
+            : preset
+        );
   if (!ownKit.ok) {
     return { ok: false, error: '自定义系统提示词正文读取失败，请重新保存或恢复默认。' };
   }
   const promptKit = mergePresetPromptKit(ownKit, pluginPreset);
+  if (options?.duskLeaderPrompt) {
+    promptKit.systemPromptAppend = [promptKit.systemPromptAppend, options.duskLeaderPrompt]
+      .filter(Boolean)
+      .join('\n\n');
+  }
   // 秘书不加载全局指令：那是给写代码的会话的
   const instruction = secretary
     ? undefined
@@ -1751,6 +1790,8 @@ export function spawnSession(
     ...(options?.bot?.writeLock ? { botWriteLock: options.bot.writeLock } : {}),
     ...(options?.bot || state?.protectedActionsInCode === true ? { protectedActions: true } : {}),
     ...(options?.instanceId ? { instanceId: options.instanceId } : {}),
+    ...(options?.duskClusterTools ? { duskClusterTools: true } : {}),
+    ...(options?.duskSpeaker ? { duskSpeaker: options.duskSpeaker } : {}),
   });
   if (sent.ok) {
     builtinToolScopes.remember(
@@ -1771,6 +1812,7 @@ export function spawnSession(
       exploreFold: exploreFoldEnabled,
       isolatedSandbox: !presetApplied.disabledTools.includes('isolated_sandbox'),
       workspaceWrite: !presetApplied.disabledTools.includes(WORKSPACE_WRITE_TOOL_ID),
+      imageGeneration: !presetApplied.disabledTools.includes('image_generation'),
     });
   }
   return sent;
@@ -2305,6 +2347,7 @@ export function completeText(input: {
   requestId?: string;
   systemPrompt: string;
   userText: string;
+  reviewImages?: readonly AttachedImage[];
   candidates: SpawnModelConfig[];
   timeoutMs: number;
   maxTokens?: number;

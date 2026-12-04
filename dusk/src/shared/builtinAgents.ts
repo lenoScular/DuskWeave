@@ -9,7 +9,8 @@ export type AgentTypeKey =
   | typeof LEGACY_ENSO_TYPE_KEY
   | `builtin:${string}`
   | `custom:${string}`
-  | `bot:${string}`;
+  | `bot:${string}`
+  | `dusk:${string}`;
 
 export interface AgentTypeCandidate {
   typeKey: AgentTypeKey;
@@ -55,6 +56,7 @@ const RESERVED_AGENT_PREFIXES = [
   'custom:',
   'builtin-agent:',
   'bot:',
+  'dusk:',
 ] as const;
 
 export function isUuid(value: unknown): value is string {
@@ -108,8 +110,8 @@ export function parseAgentTypeKey(value: unknown): AgentTypeKey | null {
   if (value.startsWith('custom:')) {
     return isUuid(value.slice('custom:'.length)) ? (value as AgentTypeKey) : null;
   }
-  if (value.startsWith('bot:')) {
-    return isUuid(value.slice('bot:'.length)) ? (value as AgentTypeKey) : null;
+  if (value.startsWith('bot:') || value.startsWith('dusk:')) {
+    return isUuid(value.slice(value.indexOf(':') + 1)) ? (value as AgentTypeKey) : null;
   }
   return null;
 }

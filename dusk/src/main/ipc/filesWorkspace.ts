@@ -1,13 +1,16 @@
 import { spawn } from 'node:child_process';
-import { realpathSync, statSync } from 'node:fs';
+import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, clipboard, type IpcInvokeEvent, ipcMain, shell } from '@platform';
+import { conversationCwd } from '@shared/conversationCwd';
 import { isExternalFileOpenBlocked } from '@shared/fileOpening';
 import { sniffImageMime } from '@shared/imageSniff';
 import { PREVIEW_IMAGE_MAX_BYTES, previewImageMime } from '@shared/markdownPreviewImage';
 import { resolveSshTarget } from '@shared/ssh';
 import type {
+  DuskSessionArtifactsResult,
   FilesAbsResult,
   FilesFetchRemoteImageResult,
   FilesListResult,
@@ -23,9 +26,10 @@ import type {
 import { IPC_CHANNELS } from '@shared/types';
 import { parseWorkspaceFileSearchRequest } from '@shared/workspaceFileSearch';
 import { createSshExecutor } from '../../agent/ssh/executor';
-import { readBotSessionMessages } from '../services/bots/sessionMessages';
+import { readBotSessionMessages, readDuskSessionHistory } from '../services/bots/sessionMessages';
 import { resolveLocalCwdForBrowser } from '../services/browserFileRoot';
 import { fileDesktop } from '../services/desktopHooks';
+import { listDuskSessionArtifacts } from '../services/duskSessionArtifacts';
 import { resolveExternalRevealTarget, sessionWrittenFiles } from '../services/externalFileReveal';
 import {
   assertEntryName,
@@ -46,6 +50,7 @@ import {
 } from '../services/filesWorkspace';
 import { writeFileToClipboard } from '../services/filesWorkspaceClipboard';
 import { fetchRemoteImageDataUrl, REMOTE_IMAGE_MAX_BYTES } from '../services/remoteImageFetch';
+import { isMainRenderer } from '../services/renderers';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import {
   openLocalWorkspaceFile,
@@ -128,9 +133,42 @@ function runCommand(command: string, args: string[], stdin?: string): Promise<vo
   });
 }
 
+function scratchWorkspace(conversationId: string, projectId: string) {
+  const registry = getSourceAuthorityRegistry();
+  const project = registry?.project(projectId);
+  const conversation = registry?.conversation(conversationId);
+  if (
+    project?.kind !== 'scratch' ||
+    project.state !== 'active' ||
+    !conversation ||
+    conversation.projectId !== projectId ||
+    conversation.lifecycle === 'ended'
+  )
+    return null;
+  const cwd = conversationCwd({
+    kind: 'scratch',
+    canonicalPath: project.canonicalPath,
+    conversationId,
+  });
+  if (!cwd || realpathSync(project.canonicalPath) !== path.resolve(project.canonicalPath))
+    return null;
+  try {
+    if (!lstatSync(cwd).isDirectory() || realpathSync(cwd) !== cwd) return null;
+    return { cwd, exists: true, conversation };
+  } catch (error) {
+    if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT')
+      return { cwd, exists: false, conversation };
+    return null;
+  }
+}
+
 function resolveLocalCwd(conversationId: string, projectId: string): string | null {
   const project = getSourceAuthorityRegistry()?.project(projectId);
   if (project?.kind === 'ssh') return null;
+  if (project?.kind === 'scratch') {
+    const scratch = scratchWorkspace(conversationId, projectId);
+    return scratch?.exists ? scratch.cwd : null;
+  }
   return resolveLocalCwdForBrowser(conversationId);
 }
 
@@ -138,12 +176,14 @@ function sshControlDir(): string {
   return path.join(app.getPath('userData'), 'agent', 'pi-agent', 'ssh');
 }
 
-function createProjectSsh(projectId: string) {
+async function createProjectSsh(projectId: string) {
   const project = getSourceAuthorityRegistry()?.project(projectId);
   if (project?.kind !== 'ssh' || project.state !== 'active') return null;
+  if (project.sshConnectionId) await getSshConnectionStore().ready();
   const secret = project.sshConnectionId
     ? getSshConnectionStore().getSecret(project.sshConnectionId)
     : undefined;
+  if (project.sshConnectionId && !secret) return null;
   const host = secret
     ? resolveSshTarget(secret)
     : project.sshHost
@@ -160,7 +200,7 @@ function createProjectSsh(projectId: string) {
 }
 
 async function resolveRemoteUnderCwd(
-  ssh: NonNullable<ReturnType<typeof createProjectSsh>>,
+  ssh: NonNullable<Awaited<ReturnType<typeof createProjectSsh>>>,
   rel: string
 ): Promise<string | null> {
   if (
@@ -265,11 +305,74 @@ export function registerFilesWorkspaceHandlers(): void {
     }
   );
   handle(
+    IPC_CHANNELS.FILES_DUSK_SESSION_ARTIFACTS,
+    async (event, request: unknown): Promise<DuskSessionArtifactsResult> => {
+      const parsed = parseRequest(request);
+      if (
+        !isMainRenderer(event.sender.id) ||
+        !parsed ||
+        !request ||
+        typeof request !== 'object' ||
+        !('operation' in request) ||
+        'path' in request
+      )
+        return { ok: false, error: 'unavailable' };
+      const { operation } = request;
+      const id = 'id' in request ? request.id : undefined;
+      if (
+        operation !== 'list' &&
+        ((operation !== 'read-image' && operation !== 'reveal') ||
+          typeof id !== 'string' ||
+          !/^[0-9a-f]{64}$/u.test(id))
+      )
+        return { ok: false, error: 'unavailable' };
+      const { conversationId, projectId } = parsed;
+      const scratch = scratchWorkspace(conversationId, projectId);
+      if (scratch?.conversation.kind !== 'root') return { ok: false, error: 'unavailable' };
+      const { sessionFile } = scratch.conversation;
+      const history = sessionFile
+        ? await readDuskSessionHistory(
+            path.join(app.getPath('userData'), 'agent', 'sessions'),
+            sessionFile
+          )
+        : null;
+      // 读取历史期间可能删除、移动会话或替换会话文件，重新确认当前身份。
+      const current = scratchWorkspace(conversationId, projectId);
+      if (
+        !current ||
+        current.conversation.sessionFile !== sessionFile ||
+        current.cwd !== scratch.cwd
+      )
+        return { ok: false, error: 'unavailable' };
+      const artifacts = history
+        ? listDuskSessionArtifacts({
+            conversationId,
+            cwd: current.cwd,
+            imageRoot: path.join(realpathSync(os.homedir()), '.pi', 'scratch'),
+            ...history,
+          })
+        : [];
+      if (operation === 'list')
+        return { ok: true, kind: 'list', items: artifacts.map(({ item }) => item) };
+      const match = artifacts.find(({ item }) => item.id === id);
+      if (!match) return { ok: false, error: 'unavailable' };
+      if (operation === 'reveal') {
+        shell.showItemInFolder(match.file);
+        return { ok: true, kind: 'revealed' };
+      }
+      const mime = previewImageMime(match.file);
+      if (!mime) return { ok: false, error: 'unsupported' };
+      const result = readLocalImage(match.file, mime, 20 * 1024 * 1024);
+      return result.ok ? { ...result, kind: 'image' } : result;
+    }
+  );
+
+  handle(
     IPC_CHANNELS.FILES_LIST_DIR,
     async (_event, request: unknown): Promise<FilesListResult> => {
       const parsed = parseRequest(request);
       if (!parsed) return { ok: false, error: 'unavailable' };
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       if (ssh) {
         const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         if (!abs) return { ok: false, error: 'invalid-path' };
@@ -291,6 +394,8 @@ export function registerFilesWorkspaceHandlers(): void {
           });
         return { ok: true, entries };
       }
+      const scratch = scratchWorkspace(parsed.conversationId, parsed.projectId);
+      if (scratch && !scratch.exists && !parsed.rel) return { ok: true, entries: [] };
       const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
       const abs = resolveLocalUnderCwd(cwd, parsed.rel);
@@ -304,7 +409,7 @@ export function registerFilesWorkspaceHandlers(): void {
     async (_event, request: unknown): Promise<FilesReadRelResult> => {
       const parsed = parseRequest(request);
       if (!parsed?.rel) return { ok: false, error: 'unavailable' };
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       if (ssh) {
         const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         if (!abs) return { ok: false, error: 'invalid-path' };
@@ -332,7 +437,7 @@ export function registerFilesWorkspaceHandlers(): void {
       if (!parsed?.rel) return { ok: false, error: 'unavailable' };
       const mime = previewImageMime(parsed.rel);
       if (!mime) return { ok: false, error: 'unsupported' };
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       if (ssh) {
         const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         if (!abs) return { ok: false, error: 'invalid-path' };
@@ -378,7 +483,7 @@ export function registerFilesWorkspaceHandlers(): void {
         ? (request as { content?: unknown }).content
         : undefined;
     if (!parsed?.rel || typeof content !== 'string') return { ok: false, error: 'unavailable' };
-    const ssh = createProjectSsh(parsed.projectId);
+    const ssh = await createProjectSsh(parsed.projectId);
     if (ssh) {
       const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
       if (!abs) return { ok: false, error: 'invalid-path' };
@@ -404,13 +509,17 @@ export function registerFilesWorkspaceHandlers(): void {
       if (!parsed?.rel) return { ok: false, error: 'unavailable' };
       hookDestroyed(event);
       const key = watchKey(event.sender.id, parsed.conversationId, parsed.rel);
-      const ssh = createProjectSsh(parsed.projectId);
-      if (ssh) {
+      if (getSourceAuthorityRegistry()?.project(parsed.projectId)?.kind === 'ssh') {
         const pending = { cancelled: false };
         const inFlight = pendingSshWatches.get(key) ?? new Set();
         pendingSshWatches.set(key, inFlight.add(pending));
         let abs: string | null;
+        let ssh: Awaited<ReturnType<typeof createProjectSsh>>;
         try {
+          ssh = await createProjectSsh(parsed.projectId);
+          if (pending.cancelled || event.sender.isDestroyed())
+            return { ok: false, error: 'cancelled' };
+          if (!ssh) return { ok: false, error: 'unavailable' };
           abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         } finally {
           inFlight.delete(pending);
@@ -499,7 +608,7 @@ export function registerFilesWorkspaceHandlers(): void {
     if (!parsed || !name) return { ok: false, error: 'unavailable' };
     if (!assertEntryName(name)) return { ok: false, error: 'invalid-name' };
     const childRel = posixJoin(parsed.rel, name);
-    const ssh = createProjectSsh(parsed.projectId);
+    const ssh = await createProjectSsh(parsed.projectId);
     if (ssh) {
       const abs = await resolveRemoteUnderCwd(ssh, childRel);
       if (!abs) return { ok: false, error: 'invalid-path' };
@@ -547,7 +656,7 @@ export function registerFilesWorkspaceHandlers(): void {
         ? parsed.rel.slice(0, parsed.rel.lastIndexOf('/'))
         : '';
       const toRel = posixJoin(parent, name);
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       if (ssh) {
         const fromAbs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         const toAbs = await resolveRemoteUnderCwd(ssh, toRel);
@@ -585,7 +694,7 @@ export function registerFilesWorkspaceHandlers(): void {
     async (_event, request: unknown): Promise<FilesMutateResult> => {
       const parsed = parseRequest(request);
       if (!parsed?.rel) return { ok: false, error: 'unavailable' };
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       if (ssh) {
         const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
         if (!abs || abs === path.posix.resolve(ssh.cwd))
@@ -607,7 +716,7 @@ export function registerFilesWorkspaceHandlers(): void {
   handle(IPC_CHANNELS.FILES_ABS, async (_event, request: unknown): Promise<FilesAbsResult> => {
     const parsed = parseRequest(request);
     if (!parsed) return { ok: false, error: 'unavailable' };
-    const ssh = createProjectSsh(parsed.projectId);
+    const ssh = await createProjectSsh(parsed.projectId);
     if (ssh) {
       const abs = await resolveRemoteUnderCwd(ssh, parsed.rel);
       if (!abs) return { ok: false, error: 'invalid-path' };
@@ -627,7 +736,7 @@ export function registerFilesWorkspaceHandlers(): void {
       const mode =
         request && typeof request === 'object' ? (request as { mode?: unknown }).mode : undefined;
       if (!parsed) return { ok: false, error: 'unavailable' };
-      const ssh = createProjectSsh(parsed.projectId);
+      const ssh = await createProjectSsh(parsed.projectId);
       const cwd = ssh?.cwd ?? resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
       const abs = ssh
@@ -648,7 +757,8 @@ export function registerFilesWorkspaceHandlers(): void {
     async (_event, request: unknown): Promise<FilesMutateResult> => {
       const parsed = parseRequest(request);
       if (!parsed?.rel) return { ok: false, error: 'unavailable' };
-      if (createProjectSsh(parsed.projectId)) return { ok: false, error: 'unsupported' };
+      if (getSourceAuthorityRegistry()?.project(parsed.projectId)?.kind === 'ssh')
+        return { ok: false, error: 'unsupported' };
       const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
       const abs = resolveLocalUnderCwd(cwd, parsed.rel);
@@ -673,7 +783,14 @@ export function registerFilesWorkspaceHandlers(): void {
     async (_event, request: unknown): Promise<FilesMutateResult> => {
       const parsed = parseRequest(request);
       if (!parsed) return { ok: false, error: 'unavailable' };
-      if (createProjectSsh(parsed.projectId)) return { ok: false, error: 'unsupported' };
+      if (getSourceAuthorityRegistry()?.project(parsed.projectId)?.kind === 'ssh')
+        return { ok: false, error: 'unsupported' };
+      if (!parsed.rel) {
+        const scratch = scratchWorkspace(parsed.conversationId, parsed.projectId);
+        if (scratch && !scratch.exists && scratch.conversation.kind === 'root') {
+          mkdirSync(scratch.cwd, { mode: 0o700 });
+        }
+      }
       const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
       const abs = resolveLocalUnderCwd(cwd, parsed.rel);
@@ -742,7 +859,8 @@ export function registerFilesWorkspaceHandlers(): void {
     if (!parsedSearch) return { ok: false, error: 'unavailable' };
     const parsed = parseRequest(request);
     if (!parsed) return { ok: false, error: 'unavailable' };
-    if (createProjectSsh(parsed.projectId)) return { ok: false, error: 'unsupported' };
+    if (getSourceAuthorityRegistry()?.project(parsed.projectId)?.kind === 'ssh')
+      return { ok: false, error: 'unsupported' };
     const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
     if (!cwd) return { ok: false, error: 'unavailable' };
     // renderer 每次按键（防抖后）都发一次、只认最新结果：同窗口同会话的上一个 rg 已没人要，先取消。

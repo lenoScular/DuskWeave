@@ -163,6 +163,8 @@ export interface MentionSearchOptions {
   searchFiles?: (query: string) => Promise<readonly FileHit[]>;
   /** false = 不拉 agent 类型候选 */
   agents?: boolean;
+  /** 暮色会话提供实际在场名单，不访问全局注册表。 */
+  agentCandidates?: readonly AgentTypeMentionCandidate[];
 }
 
 /** Agent 候选来自 Main 的注册表快照；文件搜索仍限定在 cwd 内。 */
@@ -175,10 +177,11 @@ export function useMentionSearch(
   const [agents, setAgents] = useState<AgentTypeMentionCandidate[]>([]);
   const [files, setFiles] = useState<FileMentionCandidate[]>([]);
   const pickerOpen = query !== null;
-  const { searchFiles, agents: withAgents = true } = options;
+  const { searchFiles, agents: withAgents = true, agentCandidates } = options;
+  const fetchAgents = withAgents && agentCandidates === undefined;
 
   useEffect(() => {
-    if (!pickerOpen || !withAgents) return;
+    if (!pickerOpen || !fetchAgents) return;
     setAgents([]);
     let cancelled = false;
     void window.electronAPI.agentRegistry
@@ -195,7 +198,7 @@ export function useMentionSearch(
     return () => {
       cancelled = true;
     };
-  }, [pickerOpen, withAgents]);
+  }, [pickerOpen, fetchAgents]);
 
   useEffect(() => {
     if (query === null || (!cwd && !searchFiles)) {
@@ -222,7 +225,7 @@ export function useMentionSearch(
     () =>
       query === null
         ? { agents: [], members: [], files: [], chats: [] }
-        : groupMentionCandidates(query, agents, files, chats),
-    [agents, files, chats, query]
+        : groupMentionCandidates(query, agentCandidates ?? agents, files, chats),
+    [agentCandidates, agents, files, chats, query]
   );
 }

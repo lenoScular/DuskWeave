@@ -185,6 +185,7 @@ export function registerProjectHandlers(): void {
     }
     // ssh 项目：registry 是同步契约，远端目录存在性在这里异步预校验
     if (parsed.kind === 'ssh' && parsed.sshConnectionId) {
+      await getSshConnectionStore().ready();
       const secret = getSshConnectionStore().getSecret(parsed.sshConnectionId);
       if (!secret) return { accepted: false, error: 'SSH 连接不存在。' };
       const failure = await sshProbeDirectory(resolveSshTarget(secret), parsed.path, {

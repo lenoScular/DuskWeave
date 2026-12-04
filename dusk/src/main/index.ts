@@ -12,6 +12,7 @@ import { openBotPdfWindow, openDesktopPdfWindow } from './desktop/pdfWindow';
 import { confirmRevealExternal } from './desktop/revealExternalConfirm';
 import { registerIpcHandlers } from './ipc';
 import { resumeRootFromRestartManifest } from './ipc/agent';
+import { androidEmulatorActive, shutdownAndroidEmulator } from './ipc/androidEmulator.desktop';
 import {
   clearRestartOverlay,
   registerAppRestartHandlers,
@@ -22,6 +23,7 @@ import { registerDesktopIpcHandlers } from './ipc/desktop';
 import { needsQuitCheckpoint } from './ipc/sessionIndex';
 import {
   consumeTrayReenterAfterUpdate,
+  initializeBundledModelDefaults,
   readLocale,
   readSettings,
   startProviderModelRefresh,
@@ -269,7 +271,9 @@ if (!gotTheLock) {
   });
 
   app.whenReady().then(async () => {
-    const secureStores = readySecureStores();
+    if (app.isPackaged) initializeBundledModelDefaults(process.resourcesPath);
+    // macOS 的可用性探测本身就可能弹钥匙串授权；只在用户进入相关功能时加载。
+    const secureStores = process.platform === 'darwin' ? undefined : readySecureStores();
     electronApp.setAppUserModelId(
       resolveWindowsAppUserModelId({
         execPath: process.execPath,
@@ -398,10 +402,11 @@ if (!gotTheLock) {
       } else {
         void ready.finally(startWorker);
       }
-      // 手机第二屏：恢复已配对设备的中继连接
-      startPairHost();
-      // 连接到节点：恢复到别的桌面的 guest 连接
-      startPairGuest();
+      // macOS 由设备/节点入口按需恢复，避免后台重连抢先索要钥匙串授权。
+      if (process.platform !== 'darwin') {
+        startPairHost();
+        startPairGuest();
+      }
     });
     if (consumeTrayReenterAfterUpdate()) scheduleReenterServerMode();
 
@@ -432,6 +437,11 @@ if (!gotTheLock) {
   attachAppQuitDrain(
     app,
     [
+      {
+        name: '会话安卓环境',
+        shouldWait: androidEmulatorActive,
+        wait: shutdownAndroidEmulator,
+      },
       {
         name: '终端',
         begin: disposeAllTerminals,

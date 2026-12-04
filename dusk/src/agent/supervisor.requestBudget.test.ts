@@ -211,7 +211,7 @@ describe('SessionSupervisor 子代理请求预算', () => {
     rmSync(sessionDir, { recursive: true, force: true });
   });
 
-  async function spawnChild(): Promise<{
+  async function spawnChild(clusterMember = false): Promise<{
     events: AgentWorkerEvent[];
     supervisor: SessionSupervisor;
     worker: FakeSession;
@@ -222,20 +222,30 @@ describe('SessionSupervisor 子代理请求预算', () => {
       agentDir: '/tmp/agent',
       sessionDir,
     });
-    supervisor.handleCommand({ type: 'spawn-parent', identity: parent, cwd: '/workspace', model });
+    supervisor.handleCommand({
+      type: 'spawn-parent',
+      identity: parent,
+      cwd: '/workspace',
+      model,
+      ...(clusterMember ? { disabledTools: ['isolated_sandbox'] } : {}),
+    });
     await waitFor(events, 'parent-ready');
+    const target = clusterMember
+      ? { ...child, typeKey: 'dusk:00000000-0000-4000-8000-000000000001' as const }
+      : child;
     supervisor.handleCommand({
       type: 'spawn-child',
-      identity: child,
+      identity: target,
       cwd: '/workspace',
       config: {
-        typeKey: 'builtin:worker',
+        typeKey: target.typeKey,
         displayName: 'Worker',
         description: 'worker',
         spawnSpecId: 'spawn-worker',
         systemPrompt: 'worker role',
         model,
-        tools: 'readonly',
+        tools: clusterMember ? 'all' : 'readonly',
+        ...(clusterMember ? { allowedToolIds: ['ImageGen'] } : {}),
         skillPaths: [],
         skillBindingIds: [],
         mcpServers: [],
@@ -256,6 +266,17 @@ describe('SessionSupervisor 子代理请求预算', () => {
       task: { text: 'inspect files', images: [], fileMentions: [] },
     });
   }
+
+  it('授权的暮色集群成员实际挂载执行和生图工具，不挂越级消息工具', async () => {
+    const { events } = await spawnChild(true);
+    const ready = events.find((event) => event.type === 'child-ready');
+    expect(ready?.proof?.toolIds).toEqual(
+      expect.arrayContaining(['bash', 'apply_patch', 'ImageGen'])
+    );
+    expect(ready?.proof?.toolIds).not.toContain('message_main_agent');
+    expect(ready?.proof?.toolIds).not.toContain('message_coworker');
+    expect(ready?.proof?.toolIds).not.toContain('codemode');
+  });
 
   it('主会话 ImageGen 读取实时配置并遵循工具开关，readonly 子会话不挂生图工具', async () => {
     const { supervisor } = await spawnChild();

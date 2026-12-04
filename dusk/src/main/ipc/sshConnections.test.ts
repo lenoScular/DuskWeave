@@ -24,7 +24,7 @@ vi.mock('../services/renderers', () => ({
   isSettingsRenderer: () => false,
 }));
 vi.mock('../services/sshConnectionStore', () => ({
-  getSshConnectionStore: () => ({ getSecret: mocks.getSecret }),
+  getSshConnectionStore: () => ({ getSecret: mocks.getSecret, ready: async () => {} }),
 }));
 vi.mock('../services/sshProbe', () => ({
   sshProbeLogin: mocks.probeLogin,

@@ -243,6 +243,39 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
     }));
   });
 
+  it.each([
+    ['on', undefined, 'medium'],
+    ['on', 'high', 'high'],
+    ['off', 'high', 'off'],
+  ] as const)(
+    '暮色恢复旧关闭配置：模型能力为 %s、原档位 %s，实际档为 %s',
+    async (reasoning, thinkingLevel, expected) => {
+      const events: AgentWorkerEvent[] = [];
+      const supervisor = new SessionSupervisor({
+        emit: (event) => events.push(event),
+        agentDir: '/tmp/agent',
+        sessionDir: path.join(tmpdir(), 'enso-dispatch-sessions'),
+      });
+      supervisor.handleCommand({
+        type: 'spawn-parent',
+        identity: parent,
+        cwd: '/workspace',
+        model: { ...model, modelId: `dusk-thinking-fixture-${reasoning}`, reasoning },
+        duskClusterTools: true,
+        reasoningEnabled: false,
+        thinkingLevel,
+      });
+      await waitFor(events, 'parent-ready');
+      expect(mocks.sessions[0].thinkingLevel).toBe(expected);
+      supervisor.handleCommand({ type: 'set-thinking', identity: parent, level: 'low' });
+      await settle();
+      expect(mocks.sessions[0].thinkingLevel).toBe(reasoning === 'on' ? 'low' : 'off');
+      supervisor.handleCommand({ type: 'set-reasoning', identity: parent, enabled: false });
+      await settle();
+      expect(mocks.sessions[0].model).toMatchObject({ reasoning: reasoning === 'on' });
+    }
+  );
+
   it('审查49：evicted 释放期间 abort 旁路先发 idle，排队 prompt 随后仍回拒绝', async () => {
     const events: AgentWorkerEvent[] = [];
     const sessionDir = mkdtempSync(path.join(tmpdir(), 'enso-review49-order-'));
@@ -2655,6 +2688,61 @@ describe('SessionSupervisor deterministic child lifecycle', () => {
         reason: expect.stringContaining('coworker limit reached (1 active)'),
       })
     );
+  });
+
+  it('集群专用启动能越过普通五人上限，最多就绪十位', async () => {
+    const events: AgentWorkerEvent[] = [];
+    const supervisor = new SessionSupervisor({
+      emit: (event) => events.push(event),
+      agentDir: '/tmp/agent',
+      sessionDir: mkdtempSync(path.join(tmpdir(), 'dusk-capacity-')),
+    });
+    supervisor.handleCommand({
+      type: 'spawn-parent',
+      identity: parent,
+      cwd: '/workspace',
+      model,
+      duskClusterTools: true,
+    });
+    await waitFor(events, 'parent-ready');
+    const typeKey = 'dusk:00000000-0000-4000-8000-000000000001' as const;
+    const config = {
+      typeKey,
+      displayName: '成员',
+      description: '集群成员',
+      spawnSpecId: 'cluster-spawn',
+      systemPrompt: '成员角色',
+      model,
+      tools: 'all' as const,
+      duskClusterMember: true as const,
+      skillPaths: [],
+      skillBindingIds: [],
+      mcpServers: [],
+      mcpBindingIds: [],
+      systemPromptHash: 'cluster-hash',
+    };
+    for (let i = 0; i < 11; i++) {
+      const identity = {
+        parent,
+        typeKey,
+        sessionId: `parent::cw-cluster-${i}`,
+        generation: `cluster-generation-${i}`,
+        instanceId: `cluster-instance-${i}`,
+        instanceName: `成员-${i}`,
+      };
+      supervisor.handleCommand({ type: 'spawn-child', identity, cwd: '/workspace', config });
+      await settleUntil(() =>
+        events.some(
+          (event) =>
+            (event.type === 'child-ready' || event.type === 'child-rejected') &&
+            event.identity.sessionId === identity.sessionId
+        )
+      );
+    }
+    expect(events.filter((event) => event.type === 'child-ready')).toHaveLength(10);
+    const rejected = events.filter((event) => event.type === 'child-rejected');
+    expect(rejected).toHaveLength(1);
+    expect(rejected[0].identity.sessionId).toBe('parent::cw-cluster-10');
   });
 
   it('rejects an ordinary exact profile when a configured MCP fails to establish', async () => {

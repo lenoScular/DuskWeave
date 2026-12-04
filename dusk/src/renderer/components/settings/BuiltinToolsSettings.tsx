@@ -1,5 +1,3 @@
-import { computerPermissionGuideKind } from '@shared/computer/permissionGuide';
-import type { ComputerCapabilities } from '@shared/computer/types';
 import { BUILTIN_TOOLS, EDIT_MODES, type EditMode, isEditMode } from '@shared/types';
 import type { AgentMode } from '@shared/types/agent';
 import type { BrowserClearKind } from '@shared/types/browser';
@@ -55,11 +53,10 @@ import {
 import { Switch } from '@/components/ui/switch';
 import { useI18n } from '@/i18n';
 import { IS_MAC } from '@/lib/keybindings';
-import { isRemoteClient } from '@/lib/remoteClient';
 import { useMaterializedProviders } from '@/stores/modelDirectory/useProviders';
 import { useSettingsStore } from '@/stores/settings';
 import { builtinToolsInSection, TOOL_SECTIONS, type ToolSectionId } from './builtinToolSections';
-import { ComputerAllowedApps } from './ComputerAllowedApps';
+import { ComputerPermissionSettings } from './ComputerPermissionSettings';
 import { NewSessionBadge } from './NewSessionBadge';
 import {
   enabledOccupancyTotal,
@@ -243,8 +240,6 @@ export function BuiltinToolsSettings() {
   const exploreFoldEnabled = useSettingsStore((state) => state.exploreFoldEnabled);
   const setExploreFoldEnabled = useSettingsStore((state) => state.setExploreFoldEnabled);
   const rtkEnabled = useSettingsStore((state) => state.rtkEnabled);
-  const computerPreview = useSettingsStore((state) => state.computerPreview);
-  const setComputerPreview = useSettingsStore((state) => state.setComputerPreview);
   const openLinksInBuiltinBrowser = useSettingsStore((state) => state.openLinksInBuiltinBrowser);
   const setOpenLinksInBuiltinBrowser = useSettingsStore(
     (state) => state.setOpenLinksInBuiltinBrowser
@@ -277,37 +272,7 @@ export function BuiltinToolsSettings() {
     setTimeout(() => setCleared(null), 2000);
   };
   const computerEnabled = !disabled.includes('computer');
-  const [capabilities, setCapabilities] = useState<ComputerCapabilities | null>(null);
   const [guideOpen, setGuideOpen] = useState(false);
-  useEffect(() => {
-    // computer:capabilities 只对宿主开放，远程拿不到探测结果
-    if (!computerEnabled || isRemoteClient()) {
-      setCapabilities(null);
-      return;
-    }
-    let cancelled = false;
-    void window.electronAPI.computer.capabilities().then((result) => {
-      if (!cancelled && result.ok) setCapabilities(result.capabilities);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [computerEnabled]);
-  useEffect(() => {
-    if (!guideOpen || isRemoteClient()) return;
-    let cancelled = false;
-    const load = () => {
-      void window.electronAPI.computer.capabilities().then((result) => {
-        if (!cancelled && result.ok) setCapabilities(result.capabilities);
-      });
-    };
-    load();
-    const id = window.setInterval(load, 2000);
-    return () => {
-      cancelled = true;
-      window.clearInterval(id);
-    };
-  }, [guideOpen]);
 
   const sectionExtras: Record<ToolSectionId, ReactNode> = {
     collaboration: null,
@@ -457,92 +422,13 @@ export function BuiltinToolsSettings() {
                   )}
                 </div>
               ) : null}
-              {tool.id === 'computer' && computerEnabled ? (
-                <div className="space-y-2" data-settings-row="tools.computer">
-                  {capabilities && computerPermissionGuideKind(capabilities) === 'unsupported' ? (
-                    <p className="text-muted-foreground text-xs">
-                      {t('This platform cannot operate the desktop yet.')}
-                    </p>
-                  ) : (
-                    <>
-                      {capabilities?.platform === 'darwin' && (
-                        <p className="text-muted-foreground text-xs">
-                          {t(
-                            'Computer needs Screen Recording to capture windows and Accessibility to inspect or click them. Grant both to EnsoCode, then restart the app.'
-                          )}
-                        </p>
-                      )}
-                      {capabilities && (
-                        <p className="text-muted-foreground text-xs">
-                          {t(
-                            capabilities.capturePermission === 'granted'
-                              ? 'Capture: granted'
-                              : 'Capture: denied'
-                          )}
-                          {capabilities.axPermission !== 'unsupported' && (
-                            <>
-                              {' · '}
-                              {t(
-                                capabilities.axPermission === 'granted'
-                                  ? 'Input/AX: granted'
-                                  : 'Input/AX: denied'
-                              )}
-                            </>
-                          )}
-                        </p>
-                      )}
-                      <div className="flex flex-wrap gap-2">
-                        <Button variant="outline" size="sm" onClick={() => setGuideOpen(true)}>
-                          {t('Show permission guide')}
-                        </Button>
-                        {capabilities?.platform === 'darwin' && (
-                          <>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                void window.electronAPI.computer.openPermissions('screen')
-                              }
-                            >
-                              {t('Open Screen Recording settings')}
-                            </Button>
-                            <Button
-                              variant="outline"
-                              size="sm"
-                              onClick={() =>
-                                void window.electronAPI.computer.openPermissions('accessibility')
-                              }
-                            >
-                              {t('Open Accessibility settings')}
-                            </Button>
-                          </>
-                        )}
-                      </div>
-                      {capabilities?.platform === 'darwin' && (
-                        <>
-                          <div className="flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <div className="font-medium text-sm">
-                                {t('Show the app being operated')}
-                              </div>
-                              <p className="text-muted-foreground text-xs">
-                                {t(
-                                  'While the AI works in an app in the background, a small floating window shows that app live. Close it any time.'
-                                )}
-                              </p>
-                            </div>
-                            <Switch
-                              checked={computerPreview}
-                              onCheckedChange={setComputerPreview}
-                            />
-                          </div>
-                          <ComputerAllowedApps />
-                        </>
-                      )}
-                    </>
-                  )}
-                </div>
-              ) : null}
+              {tool.id === 'computer' && (
+                <ComputerPermissionSettings
+                  computerEnabled={computerEnabled}
+                  guideOpen={guideOpen}
+                  setGuideOpen={setGuideOpen}
+                />
+              )}
               {tool.id === 'browser' ? (
                 <div className="space-y-2">
                   <div className="flex items-center justify-between gap-3">
@@ -592,12 +478,6 @@ export function BuiltinToolsSettings() {
           {sectionExtras[section.id]}
         </section>
       ))}
-
-      <ComputerPermissionGuideDialog
-        open={guideOpen}
-        capabilities={capabilities}
-        onOpenChange={setGuideOpen}
-      />
     </div>
   );
 }
@@ -708,87 +588,5 @@ function DcgGuardRow() {
         </DialogContent>
       </Dialog>
     </ToolRow>
-  );
-}
-
-function ComputerPermissionGuideDialog({
-  open,
-  capabilities,
-  onOpenChange,
-}: {
-  open: boolean;
-  capabilities: ComputerCapabilities | null;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useI18n();
-  const kind = capabilities ? computerPermissionGuideKind(capabilities) : null;
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-md" zIndexLevel="nested">
-        <DialogHeader>
-          <DialogTitle>{t('Grant Computer permissions')}</DialogTitle>
-          <DialogDescription>
-            {kind === 'unsupported'
-              ? t('This platform cannot operate the desktop yet.')
-              : kind === 'ready'
-                ? t('Computer is ready. Open sessions can use it from their next step.')
-                : t(
-                    'The agent can screenshot windows and control the mouse and keyboard. Grant Screen Recording and Accessibility to EnsoCode, then restart.'
-                  )}
-          </DialogDescription>
-        </DialogHeader>
-        <DialogPanel className="space-y-3">
-          {!capabilities && <p className="text-muted-foreground text-sm">{t('Loading…')}</p>}
-          {kind === 'needs-permission' && (
-            <div className="flex gap-2 rounded-md border border-destructive/32 bg-destructive/8 p-3 text-sm">
-              <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
-              <p>
-                {t(
-                  'Computer needs Screen Recording to capture windows and Accessibility to inspect or click them. Grant both to EnsoCode, then restart the app.'
-                )}
-              </p>
-            </div>
-          )}
-          {capabilities?.platform === 'darwin' && kind !== 'unsupported' && (
-            <div className="space-y-2">
-              <p className="text-muted-foreground text-xs">
-                {t(
-                  capabilities.capturePermission === 'granted'
-                    ? 'Capture: granted'
-                    : 'Capture: denied'
-                )}
-                {' · '}
-                {t(
-                  capabilities.axPermission === 'granted' ? 'Input/AX: granted' : 'Input/AX: denied'
-                )}
-                {capabilities.detail ? ` · ${capabilities.detail}` : ''}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void window.electronAPI.computer.openPermissions('screen')}
-                >
-                  {t('Open Screen Recording settings')}
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => void window.electronAPI.computer.openPermissions('accessibility')}
-                >
-                  {t('Open Accessibility settings')}
-                </Button>
-              </div>
-            </div>
-          )}
-        </DialogPanel>
-        <DialogFooter className="sm:justify-end">
-          <Button size="sm" onClick={() => onOpenChange(false)}>
-            {t('Done')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
   );
 }

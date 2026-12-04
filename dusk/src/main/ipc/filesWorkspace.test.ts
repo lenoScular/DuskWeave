@@ -17,7 +17,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, request: unknown) => Promise<unknown>>(),
   project: { kind: 'local', state: 'active', canonicalPath: '', sshHost: 'host' },
-  conversation: { projectId: 'project', lifecycle: 'active' },
+  conversation: { projectId: 'project', lifecycle: 'active' } as {
+    projectId: string;
+    lifecycle: string;
+    kind?: string;
+    sessionFile?: string;
+  },
   exec: vi.fn(),
   writeText: vi.fn(),
   showItemInFolder: vi.fn(),
@@ -29,6 +34,12 @@ const mocks = vi.hoisted(() => ({
   ),
   confirmReveal: vi.fn(async () => false),
   sessionMessages: vi.fn(async (): Promise<unknown[]> => []),
+  duskHistory: vi.fn(
+    async (): Promise<{ messages: unknown[]; duskEntries: unknown[] }> => ({
+      messages: [],
+      duskEntries: [],
+    })
+  ),
 }));
 vi.mock('node:path', async (importOriginal) => {
   const actual = await importOriginal<{ default: typeof import('node:path') }>();
@@ -72,7 +83,7 @@ vi.mock('../services/browserFileRoot', () => ({
   resolveLocalCwdForBrowser: () => mocks.project.canonicalPath,
 }));
 vi.mock('../services/sshConnectionStore', () => ({
-  getSshConnectionStore: () => ({ getSecret: () => undefined }),
+  getSshConnectionStore: () => ({ getSecret: () => undefined, ready: async () => {} }),
 }));
 vi.mock('../../agent/ssh/executor', () => ({ createSshExecutor: () => ({ exec: mocks.exec }) }));
 vi.mock('../services/desktopHooks', () => ({
@@ -82,8 +93,10 @@ vi.mock('../services/desktopHooks', () => ({
     confirmRevealExternal: mocks.confirmReveal,
   }),
 }));
+vi.mock('../services/renderers', () => ({ isMainRenderer: () => true }));
 vi.mock('../services/bots/sessionMessages', () => ({
   readBotSessionMessages: mocks.sessionMessages,
+  readDuskSessionHistory: mocks.duskHistory,
 }));
 vi.mock('../services/workspaceFileSearch', () => ({
   searchWorkspaceFiles: mocks.search,
@@ -108,7 +121,10 @@ beforeEach(() => {
   mocks.search.mockResolvedValue({ ok: true, mode: 'names', hits: [] });
   registerFilesWorkspaceHandlers();
 });
-afterEach(() => rmSync(root, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(root, { recursive: true, force: true });
+});
 const invoke = (channel: string, request = {}) =>
   mocks.handlers.get(channel)?.(
     { sender: { id: 1 } },
@@ -120,6 +136,151 @@ const invoke = (channel: string, request = {}) =>
       ...request,
     }
   );
+const scratchId = 'abe86bb9-4731-485a-a1af-a360c833551f';
+const scratchRequest = { conversationId: scratchId, rel: '' };
+
+function scratchFixture() {
+  const scratch = path.join(root, 'scratch');
+  mkdirSync(scratch);
+  mocks.project = { ...mocks.project, kind: 'scratch', canonicalPath: scratch };
+  mocks.conversation = { projectId: 'project', lifecycle: 'draft', kind: 'root' };
+  return path.join(scratch, scratchId);
+}
+
+it('临时会话只列自己的文件，空目录可在文件管理器打开，拒绝逃逸与符号链接根', async () => {
+  const own = scratchFixture();
+  writeFileSync(path.join(path.dirname(own), '不属于会话.txt'), '不应显示');
+  expect(await invoke(IPC_CHANNELS.FILES_LIST_DIR, scratchRequest)).toEqual({
+    ok: true,
+    entries: [],
+  });
+  expect(existsSync(own)).toBe(false);
+  expect(await invoke(IPC_CHANNELS.FILES_REVEAL, scratchRequest)).toEqual({ ok: true });
+  expect(mocks.openPath).toHaveBeenCalledWith(own);
+  mkdirSync(path.join(own, '稿件'));
+  writeFileSync(path.join(own, '稿件', '结果.txt'), '实际写入');
+  expect(await invoke(IPC_CHANNELS.FILES_LIST_DIR, scratchRequest)).toEqual({
+    ok: true,
+    entries: [{ name: '稿件', kind: 'dir' }],
+  });
+  expect(
+    await invoke(IPC_CHANNELS.FILES_READ_REL, { ...scratchRequest, rel: '稿件/结果.txt' })
+  ).toEqual({ ok: true, content: '实际写入' });
+  expect(await invoke(IPC_CHANNELS.FILES_LIST_DIR, { ...scratchRequest, rel: '..' })).toMatchObject(
+    { ok: false }
+  );
+  expect(
+    await invoke(IPC_CHANNELS.FILES_LIST_DIR, { ...scratchRequest, projectId: 'other' })
+  ).toMatchObject({ ok: false });
+  rmSync(own, { recursive: true });
+  symlinkSync(root, own, 'dir');
+  expect(await invoke(IPC_CHANNELS.FILES_LIST_DIR, scratchRequest)).toMatchObject({ ok: false });
+  expect(await invoke(IPC_CHANNELS.FILES_REVEAL, scratchRequest)).toMatchObject({ ok: false });
+  expect(mocks.openPath).toHaveBeenCalledTimes(1);
+});
+
+it('临时会话产物只来自本场成功回执和真实磁盘文件，打开只接受产物 ID', async () => {
+  vi.spyOn(os, 'homedir').mockReturnValue(root);
+  const own = scratchFixture();
+  mkdirSync(own);
+  mocks.conversation.sessionFile = 'authority.jsonl';
+  const inside = path.join(own, '里面.md');
+  const outside = path.join(root, '外部结果.md');
+  const failed = path.join(root, '失败.md');
+  const secret = path.join(root, '.env');
+  const imageDir = path.join(root, '.pi/scratch', scratchId);
+  mkdirSync(imageDir, { recursive: true });
+  const imageName = 'imagegen-abe86bb9-4731-485a-a1af-a360c833551f.png';
+  const image = path.join(imageDir, imageName);
+  for (const p of [inside, outside, failed, secret]) writeFileSync(p, 'fixture');
+  writeFileSync(
+    image,
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGNgAAIAAAUAAQYF/5sAAAAASUVORK5CYII=',
+      'base64'
+    )
+  );
+  const written = [inside, outside, failed, secret].flatMap((file) => [
+    {
+      role: 'assistant',
+      content: [{ type: 'toolCall', name: 'write', id: file, arguments: { path: file } }],
+    },
+    {
+      role: 'toolResult',
+      toolName: 'write',
+      toolCallId: file,
+      isError: file === failed,
+      content: [],
+    },
+  ]);
+  mocks.duskHistory.mockResolvedValue({
+    messages: [
+      ...written,
+      { role: 'assistant', content: [{ type: 'text', text: failed }] },
+      { role: 'toolResult', toolName: 'ImageGen', generatedImages: [image, outside], content: [] },
+    ],
+    duskEntries: [],
+  });
+  const channel = 'files:dusk-session-artifacts';
+  const list = (await invoke(channel, { ...scratchRequest, operation: 'list' })) as {
+    items: { id: string; name: string; kind: string }[];
+  };
+  expect(list).toMatchObject({ ok: true, kind: 'list' });
+  expect(list.items.map(({ name, kind }) => [name, kind])).toEqual([
+    [imageName, 'image'],
+    ['外部结果.md', 'file'],
+  ]);
+  expect(JSON.stringify(list)).not.toContain(root);
+  expect(
+    await invoke(channel, { ...scratchRequest, operation: 'read-image', id: list.items[0].id })
+  ).toMatchObject({
+    ok: true,
+    kind: 'image',
+    dataUrl: expect.stringMatching(/^data:image\/png;base64,/),
+  });
+  expect(
+    await invoke(channel, { ...scratchRequest, operation: 'reveal', id: list.items[1].id })
+  ).toMatchObject({ ok: true, kind: 'revealed' });
+  expect(mocks.showItemInFolder).toHaveBeenCalledWith(outside);
+  expect(
+    await invoke(channel, { ...scratchRequest, operation: 'reveal', id: outside })
+  ).toMatchObject({ ok: false });
+  expect(
+    await invoke(channel, {
+      ...scratchRequest,
+      projectId: 'other',
+      operation: 'reveal',
+      id: list.items[1].id,
+    })
+  ).toMatchObject({ ok: false });
+  const alias = path.join(root, 'alias');
+  symlinkSync(root, alias, 'dir');
+  const throughAlias = path.join(alias, path.basename(outside));
+  mocks.duskHistory.mockResolvedValue({
+    messages: [
+      {
+        role: 'assistant',
+        content: [
+          { type: 'toolCall', name: 'write', id: 'alias-write', arguments: { path: throughAlias } },
+        ],
+      },
+      { role: 'toolResult', toolName: 'write', toolCallId: 'alias-write', content: [] },
+    ],
+    duskEntries: [],
+  });
+  expect(await invoke(channel, { ...scratchRequest, operation: 'list' })).toEqual({
+    ok: true,
+    kind: 'list',
+    items: [],
+  });
+  rmSync(outside);
+  symlinkSync(inside, outside);
+  mocks.duskHistory.mockResolvedValue({ messages: written, duskEntries: [] });
+  expect(
+    await invoke(channel, { ...scratchRequest, operation: 'reveal', id: list.items[1].id })
+  ).toMatchObject({ ok: false });
+});
+
 it('文件链接右键只采信 Main 配置，身份、远程与边界校验先于本机打开', async () => {
   const abs = path.join(root, 'readme.md');
   writeFileSync(abs, 'fixture');

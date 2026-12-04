@@ -54,6 +54,7 @@ vi.mock('./ipc', () => ({
   registerIpcHandlers: vi.fn(() => mocks.order.push('ipc')),
 }));
 vi.mock('./ipc/settings', () => ({
+  initializeBundledModelDefaults: () => mocks.order.push('bundled-models'),
   readSettings: vi.fn(() => null),
   readLocale: vi.fn(() => 'en'),
   consumeTrayReenterAfterUpdate: () => mocks.consumeTrayReenter(),
@@ -198,17 +199,34 @@ describe('Main startup order', () => {
     await import('./index');
     await settle();
 
-    // 凭据存储先解密进内存，IPC 才注册
-    expect(mocks.order).toEqual(['secure', 'ipc', 'window', 'tray']);
+    const mac = process.platform === 'darwin';
+    expect(mocks.order).toEqual(
+      mac ? ['ipc', 'window', 'tray'] : ['secure', 'ipc', 'window', 'tray']
+    );
     expect(mocks.startAgentWorker).not.toHaveBeenCalled();
 
     await new Promise<void>((resolve) => setImmediate(resolve));
     // pair 不依赖代理；worker 等 whenReady 后再 fork，所以排在 pair 之后。
     await Promise.resolve();
-    expect(mocks.order).toEqual(['secure', 'ipc', 'window', 'tray', 'pair', 'worker']);
+    expect(mocks.order).toEqual(
+      mac
+        ? ['ipc', 'window', 'tray', 'worker']
+        : ['secure', 'ipc', 'window', 'tray', 'pair', 'worker']
+    );
     expect(mocks.createMainWindow).toHaveBeenCalledOnce();
     expect(mocks.startAgentWorker).toHaveBeenCalledOnce();
     expect(mocks.scheduleReenter).not.toHaveBeenCalled();
+  });
+
+  it('打包版必须在 IPC 和窗口启动前读取随包模型配置', async () => {
+    mocks.isPackaged = true;
+    await import('./index');
+    await settle();
+    expect(mocks.order).toEqual(
+      process.platform === 'darwin'
+        ? ['bundled-models', 'ipc', 'window', 'tray']
+        : ['bundled-models', 'secure', 'ipc', 'window', 'tray']
+    );
   });
 
   it('schedules tray re-entry after an update restart', async () => {

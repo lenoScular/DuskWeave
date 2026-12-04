@@ -1,5 +1,5 @@
 import type { BrowserTabState } from '@shared/types/browser';
-import { ArrowLeft, ArrowRight, Bug, Globe, Hand, RotateCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Bug, ExternalLink, Globe, Hand, RotateCw, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   insertComposerImage,
@@ -98,6 +98,7 @@ interface BrowserViewProps {
   panelApi: BrowserSurface;
   /** 宿主自行判定可见时传入（Bot 面板）；缺省按 Code 侧栏与当前会话判定 */
   active?: boolean;
+  variant?: 'dusk';
 }
 
 /** 浏览器版（远程桌面）看不到 Main 里的原生网页视图，只给说明 */
@@ -115,7 +116,9 @@ export function BrowserView(props: BrowserViewProps) {
   return window.electronAPI.remote ? <RemoteBrowserNotice /> : <DesktopBrowserView {...props} />;
 }
 
-function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewProps) {
+function DesktopBrowserView({ conversationId, panelApi, active, variant }: BrowserViewProps) {
+  const dusk = variant === 'dusk';
+  const navigationRevision = useRef(0);
   const { t } = useI18n();
   const dockConversationId = useSessionsStore((s) =>
     resolveSidePanelDockConversationId(s.conversations, conversationId)
@@ -176,10 +179,27 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
   }, []);
 
   useEffect(() => {
-    return window.electronAPI.browser.onState((event) => {
-      if (event.tabId === tabId) setState(event.state);
+    let current = true;
+    let sawUpdate = false;
+    const stop = window.electronAPI.browser.onState((event) => {
+      if (event.tabId !== tabId) return;
+      sawUpdate = true;
+      setState(event.state);
     });
-  }, [tabId]);
+    // 恢复地址不依赖下一帧；隐藏窗口的 rAF 不运行，原生视图仍由 viewport effect 控制。
+    if (dusk) {
+      void window.electronAPI.browser.setViewport(tabId, conversationId, null).then(
+        (state) => {
+          if (current && !sawUpdate) setState(state);
+        },
+        () => {}
+      );
+    }
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [tabId, conversationId, dusk]);
 
   useEffect(() => {
     return window.electronAPI.browser.onDesignMode((event) => {
@@ -299,8 +319,28 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
     setEditing(false);
     const target = address.trim();
     if (!target) return;
-    const result = await window.electronAPI.browser.navigate(tabId, conversationId, target);
-    setError(result.ok ? null : (result.error ?? t('Navigation failed')));
+    const revision = ++navigationRevision.current;
+    setError(null);
+    try {
+      const result = await window.electronAPI.browser.navigate(tabId, conversationId, target);
+      if (revision === navigationRevision.current)
+        setError(result.ok ? null : (result.error ?? t('Navigation failed')));
+    } catch {
+      if (revision === navigationRevision.current) setError(t('Navigation failed'));
+    }
+  };
+
+  const userControl = async (action: 'stop' | 'open-external') => {
+    if (action === 'stop') ++navigationRevision.current;
+    try {
+      if ((await window.electronAPI.browser.userControl(tabId, conversationId, action)).ok) {
+        setError(null);
+        return;
+      }
+    } catch {
+      // 工具栏只显示可理解的错误，不显示原生进程内部异常。
+    }
+    setError(action === 'stop' ? '无法停止加载。' : '无法在系统浏览器打开此页面。');
   };
 
   const onSplitPointer = (event: React.PointerEvent<HTMLDivElement>) => {
@@ -355,10 +395,18 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
           type="button"
           className={iconButton}
           disabled={state.locked || !state.tabId}
-          onClick={() => void window.electronAPI.browser.reload(tabId)}
-          aria-label={t('Reload')}
+          onClick={() =>
+            void (dusk && state.loading
+              ? userControl('stop')
+              : window.electronAPI.browser.reload(tabId))
+          }
+          aria-label={dusk && state.loading ? '停止加载' : t('Reload')}
         >
-          <RotateCw className={cn('h-3.5 w-3.5', state.loading && 'animate-spin')} />
+          {dusk && state.loading ? (
+            <X className="h-3.5 w-3.5" />
+          ) : (
+            <RotateCw className={cn('h-3.5 w-3.5', state.loading && 'animate-spin')} />
+          )}
         </button>
         <form
           className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-xs focus-within:border-ring"
@@ -376,7 +424,8 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
               e.target.select();
             }}
             onBlur={() => setEditing(false)}
-            placeholder={t('Enter a URL')}
+            placeholder={dusk ? '输入网址' : t('Enter a URL')}
+            aria-label={dusk ? '浏览器地址' : t('Enter a URL')}
             spellCheck={false}
             disabled={state.locked}
             className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground disabled:opacity-60"
@@ -393,18 +442,31 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
           onOpenPinFromQueue={(item) => void annotate.openPinFromQueue(item)}
           onSendQueue={annotate.sendQueue}
         />
-        <button
-          type="button"
-          className={cn(iconButton, state.devtoolsOpen && 'bg-muted text-foreground')}
-          disabled={!state.tabId}
-          onClick={() =>
-            void window.electronAPI.browser.setDevTools(tabId, !state.devtoolsOpen).then(setState)
-          }
-          aria-label={t('Toggle Developer Tools')}
-          aria-pressed={state.devtoolsOpen}
-        >
-          <Bug className="h-3.5 w-3.5" />
-        </button>
+        {dusk ? (
+          <button
+            type="button"
+            className={iconButton}
+            aria-label="在系统浏览器打开"
+            title="在系统浏览器打开"
+            disabled={state.locked || !/^https?:\/\//i.test(state.url)}
+            onClick={() => void userControl('open-external')}
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={cn(iconButton, state.devtoolsOpen && 'bg-muted text-foreground')}
+            disabled={!state.tabId}
+            onClick={() =>
+              void window.electronAPI.browser.setDevTools(tabId, !state.devtoolsOpen).then(setState)
+            }
+            aria-label={t('Toggle Developer Tools')}
+            aria-pressed={state.devtoolsOpen}
+          >
+            <Bug className="h-3.5 w-3.5" />
+          </button>
+        )}
         {state.locked && (
           <span className="flex shrink-0 items-center gap-1 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] text-amber-600 dark:text-amber-400">
             <Hand className="h-3 w-3" />
@@ -458,7 +520,11 @@ function DesktopBrowserView({ conversationId, panelApi, active }: BrowserViewPro
           {!state.url.startsWith('http') && !state.url.startsWith('file:') && (
             <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-sm text-muted-foreground">
               <Globe className="h-6 w-6 opacity-40" />
-              <p>{t('Enter a URL above, or let the agent open a page with browser_navigate.')}</p>
+              <p>
+                {dusk
+                  ? '在上方输入网址，在暮色内打开网页。'
+                  : t('Enter a URL above, or let the agent open a page with browser_navigate.')}
+              </p>
             </div>
           )}
           {state.locked && (

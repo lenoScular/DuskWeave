@@ -1671,10 +1671,13 @@ export function buildTimeline(
   const historyBaseIndex = options?.historyBaseIndex ?? 0;
   // 工具批次标签不单独成行，挂到批次首个工具行上供组头取用
   const batchLabels = new Map<string, string>();
-  const rowEntries: Exclude<AgentSessionCustomEntry, { kind: 'tool-batch-label' }>[] = [];
+  const rowEntries: Exclude<
+    AgentSessionCustomEntry,
+    { kind: 'tool-batch-label' | 'dusk-chat-speaker' }
+  >[] = [];
   for (const entry of customEntries) {
     if (entry.kind === 'tool-batch-label') batchLabels.set(entry.callId, entry.label);
-    else rowEntries.push(entry);
+    else if (entry.kind !== 'dusk-chat-speaker') rowEntries.push(entry);
   }
   const builtItems = buildMessageTimeline(
     messages,
@@ -1714,9 +1717,11 @@ export function buildTimeline(
                   ? `custom:receipt:${entry.receipt.receiptId}`
                   : entry.kind === 'oauth-account-selected'
                     ? `custom:${entry.kind}:${entry.accountKey}:${entry.at}:${index}`
-                    : entry.kind === 'task-wrap-up-nudge'
-                      ? `custom:${entry.kind}:${entry.at}:${index}`
-                      : `custom:${entry.kind}:${entry.child.generation}:${entry.at}:${index}`,
+                    : entry.kind === 'dusk-cluster-note'
+                      ? `custom:dusk-cluster:${entry.id}`
+                      : entry.kind === 'task-wrap-up-nudge'
+                        ? `custom:${entry.kind}:${entry.at}:${index}`
+                        : `custom:${entry.kind}:${entry.child.generation}:${entry.at}:${index}`,
               entry,
             },
             at: customEntryTime(entry),

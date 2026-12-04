@@ -34,6 +34,22 @@ describe('Agent dispatch strict transport', () => {
     expect(parseAgentDispatchRequest({ ...dispatch, typeKey: 'custom:enso' }, known)).toBeNull();
   });
 
+  it('暮色类型只在明确的传输入口接受，仍禁止额外字段或无效 ID', () => {
+    const request = { ...dispatch, typeKey: 'dusk:11111111-1111-4111-8111-111111111111' };
+    expect(parseAgentDispatchRequest(request, known)).toBeNull();
+    expect(parseAgentDispatchRequest(request, known, { allowDuskNamespace: true })).toEqual(
+      request
+    );
+    expect(
+      parseAgentDispatchRequest({ ...request, model: 'bad' }, known, { allowDuskNamespace: true })
+    ).toBeNull();
+    expect(
+      parseAgentDispatchRequest({ ...request, typeKey: 'dusk:bad' }, known, {
+        allowDuskNamespace: true,
+      })
+    ).toBeNull();
+  });
+
   it('夹带 target/profile/session/model/name 等任何额外字段全部拒绝', () => {
     for (const field of [
       'conversationId',

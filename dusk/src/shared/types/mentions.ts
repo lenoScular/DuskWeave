@@ -238,7 +238,8 @@ export function parseAgentDispatchTask(value: unknown): AgentDispatchTask | null
 
 export function parseAgentDispatchRequest(
   value: unknown,
-  knownTypeKeys: ReadonlySet<AgentTypeKey>
+  knownTypeKeys: ReadonlySet<AgentTypeKey>,
+  options?: { allowDuskNamespace?: boolean }
 ): AgentDispatchRequest | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const request = value as Record<string, unknown>;
@@ -248,7 +249,9 @@ export function parseAgentDispatchRequest(
     !isNonEmptyString(request.requestId) ||
     !isNonEmptyString(request.selectionBindingId) ||
     !typeKey ||
-    !knownTypeKeys.has(typeKey) ||
+    // 暮色身份不可使用全局注册表；接收方必须按实际绑定的会话核对邀请名单。
+    (!knownTypeKeys.has(typeKey) &&
+      !(options?.allowDuskNamespace && typeKey.startsWith('dusk:'))) ||
     parseAgentDispatchTask(request.task) === null
   ) {
     return null;

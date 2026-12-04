@@ -40,6 +40,16 @@ function sliceOf(value: unknown): Slice {
   return { conversations, order };
 }
 
+export function readStoredConversationRow(
+  value: unknown,
+  id: string
+): Record<string, unknown> | undefined {
+  const { conversations } = sliceOf(value);
+  if (!Object.hasOwn(conversations, id)) return;
+  const row = conversations[id];
+  return isRecord(row) ? row : undefined;
+}
+
 const same = (a: unknown, b: unknown): boolean =>
   a === b || JSON.stringify(a) === JSON.stringify(b);
 

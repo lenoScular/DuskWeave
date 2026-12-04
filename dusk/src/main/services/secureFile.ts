@@ -26,13 +26,13 @@ export const platformCodec: SecureCodec = {
 
 /**
  * 加密 JSON 文件：ready() 异步解密进内存，之后读写都走内存；落盘串行、原子写。
- * 钥匙串不可用时明文。ready 之前 get() 只有空值，入口须先 await ready()。
+ * macOS 授权失败不会降级写明文；其它平台保留原来的无钥匙串兼容。ready 之前 get() 只有空值。
  */
 export class SecureJsonFile<T> {
   private value: T;
   private secure = false;
   private dirty = false;
-  /** 钥匙串不可用且旧文件读不出：多半是加密数据，不拿明文覆盖它 */
+  /** 旧文件无法读取或解密时，保留原文件，不按空库覆盖。 */
   private locked = false;
   private hydrating: Promise<void> | null = null;
   private writing: Promise<void> = Promise.resolve();
@@ -56,7 +56,7 @@ export class SecureJsonFile<T> {
   }
 
   isSecure(): boolean {
-    return this.secure;
+    return this.secure && !this.locked;
   }
 
   /** 内存立即生效；返回的 Promise 在本次落盘结束后 resolve，失败只记日志 */
@@ -65,7 +65,12 @@ export class SecureJsonFile<T> {
     this.dirty = true;
     const run = Promise.all([this.ready(), this.writing])
       .then(() => {
-        if (this.locked) throw new Error('keychain unavailable, keeping existing encrypted file');
+        if (
+          this.locked ||
+          (process.platform === 'darwin' && this.codec === platformCodec && !this.secure)
+        ) {
+          throw new Error('keychain unavailable, keeping credential file unchanged');
+        }
         return this.write(value);
       })
       .catch((error) => console.warn(`[secure-file] save ${this.file()} failed`, error));
@@ -86,10 +91,10 @@ export class SecureJsonFile<T> {
     let raw: Buffer;
     try {
       raw = await readFile(this.file());
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') this.locked = true;
       return;
     }
-    if (this.dirty) return;
     try {
       const { text, reEncrypt } = this.secure
         ? await this.codec.decrypt(raw)
@@ -99,8 +104,8 @@ export class SecureJsonFile<T> {
       this.value = parsed;
       if (reEncrypt) void this.set(parsed);
     } catch {
-      // 损坏或换过钥匙串：当空库，重新配对/授权即可恢复
-      if (!this.secure) this.locked = true;
+      // 探测成功不等于本次解密获准。拒绝访问或损坏的密文都必须保留。
+      this.locked = true;
     }
   }
 
@@ -110,7 +115,7 @@ export class SecureJsonFile<T> {
     const file = this.file();
     await mkdir(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp`;
-    // 钥匙串不可用时这里是明文（refresh_token、SSH 密码等），与其它密钥文件一样只给本人读写
+    // 无钥匙串平台的兼容格式与密文使用相同的文件权限。
     await writeFile(tmp, data, { mode: 0o600 });
     await rename(tmp, file);
     if (process.platform !== 'win32') {

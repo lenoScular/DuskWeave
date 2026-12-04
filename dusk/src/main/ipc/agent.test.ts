@@ -187,6 +187,7 @@ vi.mock('./sessionIndex', () => ({
   },
 }));
 vi.mock('./settings', () => ({
+  readPersistedConversation: () => null,
   readSettings: mocks.readSettings,
   readSettingsState: mocks.readSettingsState,
 }));

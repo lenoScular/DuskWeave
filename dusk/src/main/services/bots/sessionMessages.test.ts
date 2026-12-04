@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readBotSessionSummary } from './sessionMessages';
+import { readBotSessionSummary, readDuskSessionHistory } from './sessionMessages';
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -10,6 +10,17 @@ afterEach(() => {
 });
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
+
+it('会话产物不能通过同一 sessions 目录内的符号链接读取另外一场历史', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dusk-history-'));
+  dirs.push(dir);
+  const actual = join(dir, 'enso-other.jsonl');
+  const link = join(dir, 'enso-current.jsonl');
+  writeFileSync(actual, line({ type: 'session', version: 3, id: 'h', cwd: dir }));
+  symlinkSync(actual, link, 'file');
+  await expect(readDuskSessionHistory(dir, actual)).resolves.toMatchObject({ messages: [] });
+  await expect(readDuskSessionHistory(dir, link)).rejects.toThrow();
+});
 
 describe('readBotSessionSummary', () => {
   it('标题取首条用户消息，时间取文件修改时间；目录外或缺文件返回 null', async () => {

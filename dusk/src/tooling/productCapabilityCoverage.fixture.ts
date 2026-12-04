@@ -108,6 +108,7 @@ export const SETTINGS_DATA_COVERAGE = {
   openChangesOnFileEdit: excluded('Renderer side-panel preference; not an Enso capability.'),
   fileOpenRules: excluded('Device-local user file opening preferences; not an Enso capability.'),
   contextMenuOpen: excluded('Device-local preference for right-clicking chat file links.'),
+  duskRoster: excluded('暮色桌面名册引用本机角色文件及模型。'),
   compactReadOnlyTools: excluded('Renderer timeline density preference; not an Enso capability.'),
   pinnedModels: excluded('Renderer model picker starred list; not an Enso capability.'),
   expandLiveEdits: excluded('Renderer timeline expansion preference; not an Enso capability.'),
@@ -300,6 +301,7 @@ export const SETTINGS_ACTION_COVERAGE = {
   setOpenChangesOnFileEdit: excluded('Renderer side-panel preference; not an Enso capability.'),
   setFileOpenRules: excluded('Device-local user file opening preferences; not an Enso capability.'),
   setContextMenuOpen: excluded('Device-local preference for right-clicking chat file links.'),
+  setDuskRoster: excluded('暮色桌面名册需经角色编辑页面维护。'),
   setCompactReadOnlyTools: excluded(
     'Renderer timeline density preference; not an Enso capability.'
   ),
@@ -590,6 +592,7 @@ export const IPC_PRODUCT_COVERAGE = {
   WINDOW_SHELL_INTEGRATION_STATUS: excluded(
     'Host-only read of whether the macOS shell integrations exist on disk.'
   ),
+  DUSK_CANVAS: excluded('Desktop design board controls explicitly operated by the user.'),
   APP_CLOSE_REQUEST: excluded('Main-to-renderer quit confirm handshake.'),
   APP_CLOSE_RESPONSE: excluded('Renderer-to-main quit confirm handshake.'),
   APP_FLUSH_PERSIST_REQUEST: excluded(
@@ -863,6 +866,7 @@ export const IPC_PRODUCT_COVERAGE = {
   FILES_REVEAL_EXTERNAL: excluded(
     'Chat link reveal of out-of-workspace files in the local file manager.'
   ),
+  FILES_DUSK_SESSION_ARTIFACTS: excluded('Desktop-only session artifact list, preview and reveal.'),
   FILES_OPEN: excluded('User-clicked workspace file opening; not an autonomous model capability.'),
   FILES_OPEN_CONTEXT: excluded('User right-clicks a chat file link; not a model capability.'),
   FILES_SEARCH_WORKSPACE: excluded(
@@ -931,6 +935,9 @@ export const IPC_PRODUCT_COVERAGE = {
   BROWSER_GO_BACK: excluded('Side panel browser history; renderer UI only.'),
   BROWSER_GO_FORWARD: excluded('Side panel browser history; renderer UI only.'),
   BROWSER_RELOAD: excluded('Side panel browser reload; renderer UI only.'),
+  BROWSER_USER_CONTROL: excluded('Manual toolbar action on a desktop browser tab.'),
+  ANDROID_EMULATOR_REQUEST: excluded('Local desktop user controls a selected Android emulator.'),
+  ANDROID_EMULATOR_EVENT: excluded('Local desktop Android emulator video and lifecycle transport.'),
   BROWSER_CLEAR_DATA: excluded('Side panel browser data reset; renderer UI only.'),
   BROWSER_SET_LOCKED: excluded('Side panel browser take-control; renderer UI only.'),
   BROWSER_STATE: excluded('Side panel browser state push; renderer UI only.'),

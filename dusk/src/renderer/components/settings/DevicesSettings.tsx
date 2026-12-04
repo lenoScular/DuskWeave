@@ -229,7 +229,11 @@ function ConnectToNodesSection() {
   const [pairOpen, setPairOpen] = React.useState(false);
 
   // 设置窗口独立于主窗口：自行绑定一次状态推送
-  React.useEffect(() => useRemoteNodesStore.getState().bind(), []);
+  React.useEffect(() => {
+    const unbind = useRemoteNodesStore.getState().bind();
+    void refresh().catch(() => undefined);
+    return unbind;
+  }, [refresh]);
 
   return (
     <div className="space-y-6">

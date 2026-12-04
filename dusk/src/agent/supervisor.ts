@@ -64,10 +64,18 @@ import {
 import { isHeadlessRun } from '@shared/headlessRun';
 import { HUMAN_REQUEST_TIMEOUT_MS } from '@shared/humanRequestTimeout';
 import type { ImageGenerationState } from '@shared/imageGeneration';
-import { DEFAULT_MAX_ACTIVE_COWORKERS } from '@shared/maxActiveCoworkers';
+import {
+  DEFAULT_MAX_ACTIVE_COWORKERS,
+  DUSK_CLUSTER_MEMBER_LIMIT,
+} from '@shared/maxActiveCoworkers';
 import { positiveContextWindow } from '@shared/modelCatalog';
 import type { ModelDirectorySnapshot } from '@shared/modelDirectory';
 import { cloneModelsDevOauthModel, findModelsDevModel } from '@shared/modelsDevCatalog';
+import {
+  clampProjectThinkingLevel,
+  supportedProjectThinkingLevels,
+  type ThinkingCapableModel,
+} from '@shared/modelThinking';
 import { isOauthAccountPool } from '@shared/oauthAccountPool';
 import { resolveOauthCatalogModel } from '@shared/oauthCatalog';
 import { ensureAccountProvider } from '@shared/piAccounts';
@@ -227,6 +235,7 @@ import {
   writeDetachedTasksManifest,
 } from './detachedTasksManifest';
 import { omitNamedTools } from './disallowedTools';
+import { createDuskClusterTool } from './duskClusterTool';
 import { createNormalizedEditTool } from './editTool';
 import { type CompactCancel, formatCompactCancel, takeCompactCancel } from './ensoCompact/cancel';
 import type { EnsoCompactOptions } from './ensoCompact/types';
@@ -567,6 +576,8 @@ interface ManagedSession {
   persona?: PersonaHolder;
   /** 最近一次会话请求原样留底：插件 fork 代理据此重放前缀，命中同一份提示缓存 */
   forkBase?: ForkBase;
+  /** 暮色主聊记忆的偏好档；模型不支持时实际关闭，但切回支持的模型后恢复。 */
+  duskThinkingLevel?: ThinkingLevel;
   /** 仅父会话：Plan 模式状态机（设置里关闭时缺省） */
   plan?: PlanController;
   /** 父会话：按 Main 推来的禁用列表增删已注册的内置工具 */
@@ -1952,7 +1963,9 @@ export class SessionSupervisor {
           command.instanceId,
           command.workflowPresetFiles,
           command.secretaryTools,
-          command.askRelay
+          command.askRelay,
+          command.duskClusterTools,
+          command.duskSpeaker
         );
         return;
       case 'spawn-child':
@@ -2156,19 +2169,33 @@ export class SessionSupervisor {
         }
         return;
       }
-      case 'set-thinking':
-        this.must(command.identity).session.setThinkingLevel(command.level);
+      case 'set-thinking': {
+        const managed = this.must(command.identity);
+        if (managed.duskThinkingLevel !== undefined) {
+          managed.duskThinkingLevel = command.level;
+          managed.session.setThinkingLevel(
+            duskThinkingForModel(managed.session.model, command.level)
+          );
+        } else {
+          managed.session.setThinkingLevel(command.level);
+        }
         return;
+      }
       case 'set-model': {
         const managed = this.must(command.identity);
         const runtime = await this.getRuntime();
         const base = await resolveSessionModel(runtime, command.model);
         const next = applyReasoningToModel(
           { ...base, compat: base.compat ? { ...base.compat } : undefined },
-          managed.session.model ? Boolean(managed.session.model.reasoning) : false,
+          managed.duskThinkingLevel !== undefined
+            ? duskThinkingForModel(base, managed.duskThinkingLevel) !== 'off'
+            : Boolean(managed.session.model?.reasoning),
           command.model.modelId
         );
         await managed.session.setModel(next);
+        if (managed.duskThinkingLevel !== undefined) {
+          managed.session.setThinkingLevel(duskThinkingForModel(next, managed.duskThinkingLevel));
+        }
         ensureAssistantUsage(managed.session.messages as unknown[]);
         managed.modelId = command.model.modelId;
         const usage = managed.session.getContextUsage();
@@ -2200,6 +2227,15 @@ export class SessionSupervisor {
       }
       case 'set-reasoning': {
         const managed = this.must(command.identity);
+        if (managed.duskThinkingLevel !== undefined) {
+          if (command.enabled && command.level) {
+            managed.duskThinkingLevel = command.level;
+            managed.session.setThinkingLevel(
+              duskThinkingForModel(managed.session.model, command.level)
+            );
+          }
+          return;
+        }
         if (managed.session.model) {
           applyReasoningToModel(managed.session.model, command.enabled, managed.modelId);
         }
@@ -2630,7 +2666,9 @@ export class SessionSupervisor {
     instanceId?: string,
     workflowPresetFiles: readonly string[] = [],
     secretaryToolDescriptors: readonly SecretaryToolDescriptor[] = [],
-    askRelay?: { name: string }
+    askRelay?: { name: string },
+    duskClusterTools = false,
+    duskSpeaker?: import('@shared/types/agent').DuskSpeaker
   ): Promise<void> {
     const sessionId = identity.sessionId;
     const sessionEditMode = resolveEditMode(requestedEditMode, hashlineEditEnabled);
@@ -2659,9 +2697,15 @@ export class SessionSupervisor {
     const spawnStart = Date.now();
     const runtime = await this.getRuntime();
     const baseModel = await resolveSessionModel(runtime, model);
+    const duskThinkingLevel = duskClusterTools ? (thinkingLevel ?? 'medium') : undefined;
+    const activeThinking = duskThinkingLevel
+      ? duskThinkingForModel(baseModel, duskThinkingLevel)
+      : reasoningEnabled
+        ? (thinkingLevel ?? 'medium')
+        : 'off';
     const piModel = applyReasoningToModel(
       { ...baseModel, compat: baseModel.compat ? { ...baseModel.compat } : undefined },
-      reasoningEnabled,
+      activeThinking !== 'off',
       model.modelId
     );
     // 远程会话：ssh 执行器(ControlMaster 按 host 哈希共享连接) + 远端 AGENTS.md 单文件预取
@@ -3184,6 +3228,18 @@ export class SessionSupervisor {
                 // 子代理要能读、停、表态自己起的任务，否则常驻任务会让持有中的 Run 收不了口
                 ...(taskOwnerId ? createTaskTools(this.bgTasks, taskOwnerId) : []),
               ]),
+          ...(resolved?.typeKey.startsWith('dusk:') &&
+          resolved.tools === 'all' &&
+          resolved.allowedToolIds?.includes('ImageGen')
+            ? [
+                createImageGenTool({
+                  getConfig: () => this.imageGeneration,
+                  cwd,
+                  remote: !!remote,
+                  confirmOutside: confirmImageReference(childGate, !!remote),
+                }),
+              ]
+            : []),
           ...(typed ? typeMcpTools : wrapMcpTools(childGate)),
           ...childPluginTools,
           ...(extraTools as Def[]),
@@ -3509,31 +3565,36 @@ export class SessionSupervisor {
           )
         : []),
       ...builtin('ask_user', [createAskTool(askManager)]),
-      ...builtin('subagent', [unifiedSubagentTool]),
-      ...builtin('workflow', [
-        createWorkflowTool({
-          invoke: (request, signal) => agentControl.invoke(request, signal),
-          // 远程会话的 cwd 在远端，本地只读设置、全局与内置预设（与 Main 列表口径一致）
-          loadPreset: (id) => loadWorkflowPreset(id, workflowRoots, this.disabledWorkflowPresets),
-          presets: listWorkflowPresets(workflowRoots, this.disabledWorkflowPresets),
-          models: subagentModels,
-          agentTypes,
-          activeRuns: workflowRuns,
-          journalDir: this.workflowJournalDir(),
-          sessionId,
-          notify: (text, urgent) => this.notifier.notify(sessionId, text, { urgent }),
-          emit: (run) => {
-            const managed = managedRef ?? this.sessions.get(sessionId);
-            if (!managed) return;
-            this.options.emit({
-              type: 'workflow-status',
-              identity: managed.identity,
-              seq: ++managed.seq,
-              run,
-            });
-          },
-        }),
-      ]),
+      ...(duskClusterTools
+        ? [createDuskClusterTool((request, signal) => agentControl.invoke(request, signal))]
+        : builtin('subagent', [unifiedSubagentTool])),
+      ...(duskClusterTools
+        ? []
+        : builtin('workflow', [
+            createWorkflowTool({
+              invoke: (request, signal) => agentControl.invoke(request, signal),
+              // 远程会话的 cwd 在远端，本地只读设置、全局与内置预设（与 Main 列表口径一致）
+              loadPreset: (id) =>
+                loadWorkflowPreset(id, workflowRoots, this.disabledWorkflowPresets),
+              presets: listWorkflowPresets(workflowRoots, this.disabledWorkflowPresets),
+              models: subagentModels,
+              agentTypes,
+              activeRuns: workflowRuns,
+              journalDir: this.workflowJournalDir(),
+              sessionId,
+              notify: (text, urgent) => this.notifier.notify(sessionId, text, { urgent }),
+              emit: (run) => {
+                const managed = managedRef ?? this.sessions.get(sessionId);
+                if (!managed) return;
+                this.options.emit({
+                  type: 'workflow-status',
+                  identity: managed.identity,
+                  seq: ++managed.seq,
+                  run,
+                });
+              },
+            }),
+          ])),
       ...(exploreFold ? createExploreFoldTools(exploreFold) : []),
       ...builtin('turn_discard', createTurnDiscardTools(turnDiscard)),
       ...builtin('background_tasks', createTaskTools(this.bgTasks, sessionId)),
@@ -3604,7 +3665,7 @@ export class SessionSupervisor {
       agentDir: this.options.agentDir,
       modelRuntime: runtime,
       model: piModel,
-      thinkingLevel: reasoningEnabled ? (thinkingLevel ?? 'medium') : 'off',
+      thinkingLevel: activeThinking,
       resourceLoader,
       noTools: 'builtin',
       ...(customTools.length > 0 ? { customTools } : {}),
@@ -3657,6 +3718,7 @@ export class SessionSupervisor {
     );
     if (instanceId) managedRef.instanceId = instanceId;
     managedRef.agentControl = agentControl;
+    managedRef.duskThinkingLevel = duskThinkingLevel;
     managedRef.workflowRuns = workflowRuns;
     if (rolePrompt && !resumeFile) managedRef.pendingRole = rolePrompt;
     if (persona) managedRef.persona = persona;
@@ -3720,6 +3782,18 @@ export class SessionSupervisor {
       model: settingsModelRef(model),
       imageInput: acceptsImageInput(session.model),
     });
+    // 由 Main 根据实际会话角色提供；换主控时记录新署名，不改旧消息。
+    if (duskSpeaker) {
+      const previous = managedRef.customEntries.findLast(
+        (entry) => entry.kind === 'dusk-chat-speaker'
+      );
+      if (previous?.speaker.id !== duskSpeaker.id || previous.speaker.name !== duskSpeaker.name) {
+        const entry = { kind: 'dusk-chat-speaker' as const, speaker: duskSpeaker, at: Date.now() };
+        session.sessionManager.appendCustomEntry('enso-agent-session', entry);
+        managedRef.customEntries.push(entry);
+        this.options.emit({ type: 'session-custom-entry', identity, seq: ++managedRef.seq, entry });
+      }
+    }
     this.continueAfterRestart(managedRef);
     this.wakeAfterOpen(managedRef);
     checkpoints?.cleanupOldSessions();
@@ -4108,10 +4182,11 @@ export class SessionSupervisor {
       });
       return;
     }
-    // 容量对 resume 豁免（与 coworker 路径同语义）：恢复量受关机前存量约束，
-    // 不是疯雇；上限的目的是防主 agent 循环雇人。
-    if (!resumeFile && parent.coworkers.size >= this.maxActiveCoworkers) {
-      throw new Error(`coworker limit reached (${this.maxActiveCoworkers} active)`);
+    // 集群由 Main 先按会话预留名额；普通 typed child 保留用户设置的上限。
+    // 容量对 resume 豁免（与普通 coworker 路径同语义）。
+    const limit = config.duskClusterMember ? DUSK_CLUSTER_MEMBER_LIMIT : this.maxActiveCoworkers;
+    if (!resumeFile && parent.coworkers.size >= limit) {
+      throw new Error(`coworker limit reached (${limit} active)`);
     }
 
     let managedRef: ManagedSession | undefined;
@@ -4149,7 +4224,12 @@ export class SessionSupervisor {
           identity.instanceName
         ),
         this.createPeerMessageTool(identity.parent.sessionId, identity.instanceName),
-      ],
+      ].filter(
+        (definition) =>
+          !config.typeKey.startsWith('dusk:') ||
+          !config.allowedToolIds ||
+          config.allowedToolIds.includes(definition.name)
+      ),
       pluginSource: { identity, kind: 'subagent', name: identity.instanceName },
     });
     const metadata: ChildConversationMetadata = {
@@ -6581,7 +6661,22 @@ export class SessionSupervisor {
       const runtime = await this.getRuntime();
       const context = {
         systemPrompt: command.systemPrompt,
-        messages: [{ role: 'user' as const, content: command.userText, timestamp: Date.now() }],
+        messages: [
+          {
+            role: 'user' as const,
+            content: command.reviewImages?.length
+              ? [
+                  { type: 'text' as const, text: command.userText },
+                  ...command.reviewImages.map(({ data, mimeType }) => ({
+                    type: 'image' as const,
+                    data,
+                    mimeType,
+                  })),
+                ]
+              : command.userText,
+            timestamp: Date.now(),
+          },
+        ],
       };
       let lastError = 'no candidates';
       let streamed = false;
@@ -6598,6 +6693,10 @@ export class SessionSupervisor {
         const timer = setTimeout(() => controller.abort(), command.timeoutMs);
         try {
           const model = await resolveBaseModelOrRefresh(runtime, candidate);
+          if (command.reviewImages?.length && !model.input.includes('image')) {
+            lastError = `${label}: model is not configured for image review`;
+            continue;
+          }
           // 没显式给档位（或给的是 off）时按模型推理配置补：off 会让强制推理的模型断流
           const requested = command.reasoning;
           const reasoning =
@@ -6731,10 +6830,7 @@ export class SessionSupervisor {
   private async readSimpleStream(
     runtime: ModelRuntime,
     model: Awaited<ReturnType<typeof resolveBaseModelOrRefresh>>,
-    context: {
-      systemPrompt: string;
-      messages: Array<{ role: 'user'; content: string; timestamp: number }>;
-    },
+    context: Parameters<ModelRuntime['streamSimple']>[1],
     options: { signal: AbortSignal; maxTokens?: number; reasoning?: ThinkingLevel },
     requestId: string,
     markStreamed: () => void
@@ -7325,6 +7421,14 @@ export function shouldCompactAfterModelSwitch(
 ): boolean {
   if (!settings.enabled || !usage || usage.tokens === null) return false;
   return usage.tokens > usage.contextWindow - settings.reserveTokens;
+}
+
+function duskThinkingForModel(
+  model: ThinkingCapableModel | undefined,
+  level: ThinkingLevel
+): ThinkingLevel | 'off' {
+  const supported = model ? supportedProjectThinkingLevels(model) : [];
+  return supported.length ? clampProjectThinkingLevel(level, supported) : 'off';
 }
 
 /**

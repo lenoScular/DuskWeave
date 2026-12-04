@@ -313,6 +313,8 @@ interface ModelPickerProps {
   modelCapabilityOverrides?: ModelCapabilityOverrides;
   /** 仅需 provider/account/model 级联的场景可隐藏 reasoning/thinking。 */
   showReasoningControls?: boolean;
+  /** 暮色主聊只选择强度；不暴露独立的开关。 */
+  requireThinkingLevel?: boolean;
   /** 仅会话工具行：响应全局「切换模型」快捷键并聚焦搜索框 */
   listenHotkey?: boolean;
   /** 仅会话工具行：弹层顶部显示刷新 icon，一次拉取全部模型与模型信息 */
@@ -688,6 +690,7 @@ export function ModelPicker({
   reasoningMode,
   onReasoningModeChange,
   showReasoningControls = true,
+  requireThinkingLevel = false,
   listenHotkey = false,
   refreshAllModels = false,
   onSelect,
@@ -1093,7 +1096,8 @@ export function ModelPicker({
   const visibleLevels = useMemo(() => visibleThinkingLevels(supportedLevels), [supportedLevels]);
   const reasoningUnsupported = capability.reasoning === false || supportedLevels?.length === 0;
   const displayedReasoningEnabled =
-    !reasoningUnsupported && (reasoningMode ? reasoningMode === 'on' : reasoningEnabled);
+    !reasoningUnsupported &&
+    (reasoningMode ? reasoningMode === 'on' : requireThinkingLevel || reasoningEnabled);
   const displayedThinkingLevel =
     visibleLevels.length > 0
       ? clampProjectThinkingLevel(thinkingLevel, visibleLevels)
@@ -1112,15 +1116,21 @@ export function ModelPicker({
    */
   useEffect(() => {
     if (reasoningUnsupported) {
-      if (reasoningEnabled && !reasoningInherited) normalizeReasoning(false);
+      if (!requireThinkingLevel && reasoningEnabled && !reasoningInherited)
+        normalizeReasoning(false);
       return;
     }
-    if (!reasoningEnabled) return;
+    if (!reasoningEnabled) {
+      if (!requireThinkingLevel || !modelId || reasoningInherited) return;
+      normalizeReasoning(true);
+    }
     const persisted = persistClampedThinkingLevel(thinkingLevel, capability.declaredThinkingLevels);
     if (persisted && !thinkingInherited) normalizeThinking(persisted);
   }, [
     capability.declaredThinkingLevels,
     reasoningUnsupported,
+    requireThinkingLevel,
+    modelId,
     reasoningEnabled,
     reasoningInherited,
     thinkingLevel,
@@ -1545,9 +1555,9 @@ export function ModelPicker({
                         displayedReasoningEnabled ? 'text-primary' : 'text-muted-foreground'
                       )}
                     />
-                    {t('Reasoning')}
+                    {t(requireThinkingLevel ? 'Thinking level' : 'Reasoning')}
                   </span>
-                  {!reasoningMode && (
+                  {!reasoningMode && !requireThinkingLevel && (
                     <Switch
                       tabIndex={-1}
                       aria-label={t('Reasoning')}

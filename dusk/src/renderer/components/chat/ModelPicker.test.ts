@@ -189,6 +189,31 @@ beforeEach(() => {
 });
 
 describe('ModelPicker reasoning controls mode', () => {
+  it('暮色保留有效档位，即使旧会话关闭过推理，也不显示开关', () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        requireThinkingLevel: true,
+        reasoningEnabled: false,
+      })
+    );
+    expect(html).not.toContain('data-switch');
+    expect(html).toContain('data-trigger-thinking="medium"');
+    expect(html).toContain('data-thinking-tick="medium" aria-pressed="true"');
+  });
+
+  it('暮色不会为明确不支持推理的模型显示假档位', () => {
+    const html = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        requireThinkingLevel: true,
+        providers: [{ ...providers[0], models: [{ id: 'model', reasoning: 'off' }] }],
+      })
+    );
+    expect(html).not.toContain('data-switch');
+    expect(html).not.toContain('data-trigger-thinking');
+    expect(html).toContain('does not support reasoning');
+  });
   it('账号池复用普通账号额度区域并跟随当前会话实际接替账号', () => {
     const pool = {
       ...providers[0],

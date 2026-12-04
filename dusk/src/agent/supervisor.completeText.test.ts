@@ -31,7 +31,8 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
     },
     getModel(providerId: string, modelId: string) {
       if (mocks.missingModelIds.has(modelId)) return undefined;
-      return this.models.get(`${providerId}/${modelId}`);
+      const found = this.models.get(`${providerId}/${modelId}`);
+      return found && modelId === 'text-only-review' ? { ...found, input: ['text'] } : found;
     },
     getModels() {
       return [...this.models.values()];
@@ -115,6 +116,33 @@ describe('SessionSupervisor.completeText：用户中止 vs 超时换候选', () 
     userText: 'hi',
     candidates,
     timeoutMs: 1_000,
+  });
+
+  it('只有支持图片输入的代表模型才收到真实验收图片块', async () => {
+    const image = { mimeType: 'image/png', data: 'AQID' };
+    mocks.completeSimple.mockResolvedValueOnce(text('看到了图片'));
+    supervisor.handleCommand({
+      ...complete([candidate('text-only-review'), candidate('vision-review')]),
+      reviewImages: [image],
+    });
+    await flush();
+    expect(mocks.completeSimple).toHaveBeenCalledTimes(1);
+    expect(mocks.completeSimple.mock.calls[0][1]).toMatchObject({
+      messages: [
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: 'hi' },
+            { type: 'image', ...image },
+          ],
+        },
+      ],
+    });
+    expect(events).toContainEqual({
+      type: 'text-completed',
+      requestId: 'btw-1',
+      text: '看到了图片',
+    });
   });
 
   it('用户中止后立刻 text-failed aborted，不再试下一个候选', async () => {

@@ -33,7 +33,13 @@
 .dusk-models-form details > div { justify-content: flex-start; align-items: end; margin-top: 8px; }
 .dusk-models-catalog { margin-top: 12px; padding: 8px 12px; border-radius: var(--dusk-radius); background: var(--dusk-surface); }
 .dusk-models-catalog ul { max-height: 176px; overflow-y: auto; }
-.dusk-models-catalog li > label { display: flex; min-height: 36px; align-items: center; gap: 10px; border-bottom: 1px solid var(--dusk-line); }
+.dusk-model-catalog-row { display: flex; align-items: center; gap: 12px; border-bottom: 1px solid var(--dusk-line); }
+.dusk-models-catalog li > label { display: flex; flex: 1; min-width: 0; min-height: 36px; align-items: center; gap: 10px; overflow-wrap: anywhere; }
+.dusk-models-catalog li > label > input { flex: none; }
+.dusk-model-default-action, .dusk-model-default-tag { flex: none; padding: 4px 8px; border-radius: var(--dusk-radius); color: var(--dusk-primary); font-size: 12px; }
+.dusk-model-default-action:hover:not(:disabled), .dusk-model-default-tag { background: var(--dusk-raised); }
+.dusk-model-default-tag { font-weight: 600; }
+.dusk-model-default-action:disabled { color: var(--dusk-quiet); opacity: .55; }
 .dusk-models-search { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--dusk-line); color: var(--dusk-muted); }
 .dusk-models-search small { white-space: nowrap; }
 .dusk-models-form .dusk-models-search input { height: 32px; margin: 0; border: none; }

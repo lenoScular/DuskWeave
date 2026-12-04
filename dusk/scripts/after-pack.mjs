@@ -1,3 +1,4 @@
+import { chmod, copyFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { findArchMismatches } from '../src/tooling/packagedArch.mjs';
@@ -26,9 +27,33 @@ function packagedResourcesDir(context) {
 
 export default async function afterPack(context) {
   await stripPackagedNatives(context);
+  const resources = packagedResourcesDir(context);
+  if (context.electronPlatformName === 'darwin') {
+    const engine = path.join(resources, 'open-vetta-design');
+    for (const file of [
+      'engine/dusk-build.mjs',
+      'engine/node_modules/vite/package.json',
+      'history-runner/dist/runner.mjs',
+    ]) {
+      const exists = await stat(path.join(engine, file)).then(
+        (info) => info.isFile(),
+        () => false
+      );
+      if (!exists) throw new Error('安装包缺少内置 Vetta 引擎，请先运行 pnpm vetta:prepare。');
+    }
+  }
+  const privateDefaults = process.env.DUSK_BUNDLE_MODEL_DEFAULTS;
+  if (privateDefaults) {
+    const info = await stat(privateDefaults);
+    if (!info.isFile() || info.size > 64 * 1024)
+      throw new Error('Invalid private model defaults file');
+    const dest = path.join(resources, 'dusk-default-models.json');
+    await copyFile(privateDefaults, dest);
+    if (process.platform !== 'win32') await chmod(dest, 0o600);
+  }
   await copyRtkDistribution(
     root,
-    path.join(packagedResourcesDir(context), 'rtk'),
+    path.join(resources, 'rtk'),
     context.electronPlatformName,
     archName(context.arch)
   );

@@ -10,6 +10,7 @@ const fakeTabs: Array<{
     isDestroyed: () => boolean;
     isDevToolsOpened: () => boolean;
     close: ReturnType<typeof vi.fn>;
+    stop: ReturnType<typeof vi.fn>;
     loadURL: ReturnType<typeof vi.fn>;
     executeJavaScript: ReturnType<typeof vi.fn>;
     setWindowOpenHandler: ReturnType<typeof vi.fn>;
@@ -61,6 +62,7 @@ vi.mock('electron', () => {
         isLoading: () => false,
         isDestroyed: () => destroyed,
         isDevToolsOpened: () => false,
+        stop: vi.fn(),
         close: vi.fn(() => {
           destroyed = true;
           wcEmitter.emit('destroyed');
@@ -119,6 +121,23 @@ describe('partitionName', () => {
     expect(isBrowserPartition('enso-browser')).toBe(false);
     expect(isBrowserPartition('')).toBe(false);
   });
+});
+
+it('浏览器工具栏只可停止本场标签，只能将本场 HTTP(S) 页面交给系统浏览器', async () => {
+  const host = new BrowserHost();
+  await host.userNavigate('owned', 'root-owner', 'https://example.com/owned');
+  const tab = fakeTabs.at(-1)!;
+  expect(host.stopUserNavigation('owned', 'other')).toBe(false);
+  expect(tab.contents.stop).not.toHaveBeenCalled();
+  expect(host.externalUrlForTab('owned', 'other')).toBeNull();
+  expect(host.stopUserNavigation('owned', 'root-owner')).toBe(true);
+  expect(tab.contents.stop).toHaveBeenCalledTimes(1);
+  expect(host.externalUrlForTab('owned', 'root-owner')).toBe('https://example.com/owned');
+  tab.contents.getURL = () => 'file:///tmp/fixture.html';
+  expect(host.externalUrlForTab('owned', 'root-owner')).toBeNull();
+  tab.contents.getURL = () => 'dusk:private';
+  expect(host.externalUrlForTab('owned', 'root-owner')).toBeNull();
+  await host.dispose();
 });
 
 describe('BrowserHost designMode across navigation', () => {

@@ -10,6 +10,7 @@ import {
 import type { RunningAtExitEntry } from '@shared/exitInterrupt';
 import {
   DEFAULT_MAX_ACTIVE_COWORKERS,
+  DUSK_CLUSTER_MEMBER_LIMIT,
   normalizeMaxActiveCoworkers,
 } from '@shared/maxActiveCoworkers';
 import type {
@@ -385,14 +386,18 @@ export class AgentSessionIndex {
     requestId: string,
     dispatchOrigin: ChildConversationMetadata['dispatchOrigin'] = 'typed-mention',
     mode: ChildConversationMetadata['mode'] = 'coworker',
-    title?: string
+    title?: string,
+    scope?: 'dusk-cluster'
   ): ChildReservationResult {
     const session = this.sessions.get(parent.sessionId);
     if (!session || !isSameGeneration(session.identity, parent)) {
       return { ok: false, code: 'stale-parent', error: 'Parent generation is no longer current.' };
     }
     const occupied = session.coworkers.size + this.parentReservations(parent).length;
-    const limit = this.originCoworkerLimit();
+    const limit =
+      scope === 'dusk-cluster' && mode === 'task' && typeKey.startsWith('dusk:')
+        ? DUSK_CLUSTER_MEMBER_LIMIT
+        : this.originCoworkerLimit();
     if (occupied >= limit) {
       return {
         ok: false,

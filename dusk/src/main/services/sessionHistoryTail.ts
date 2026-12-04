@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { type SessionEntry, sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
+import { DUSK_RECEIPT_FILE_LIMIT, isDuskReceiptFile } from '@shared/duskReceiptFiles';
 import { takeSnapshotTail } from '@shared/snapshotTail';
-import type { ProjectedMessage } from '@shared/types/agent';
+import {
+  type AgentSessionCustomEntry,
+  type ProjectedMessage,
+  parseAgentSessionCustomEntry,
+} from '@shared/types/agent';
 import { projectMessage } from '../../agent/projection';
 import { withPrivacyMask, withUserEntryIds } from '../../agent/transcript';
 
@@ -101,4 +106,89 @@ export function findHistoryMessage(
       : target.index;
   const message = messages[index];
   return message ? { index, message } : null;
+}
+
+function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string): string[] {
+  const observed = new Map<string, { name: string; file: string }>();
+  const files = new Set<string>();
+  const update = (file: string, deleted = false) => {
+    if (path.win32.isAbsolute(file) && !path.isAbsolute(file)) return;
+    const relative = path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
+    if (!isDuskReceiptFile(relative)) return;
+    if (deleted) files.delete(relative);
+    else files.add(relative);
+  };
+  for (const message of turn) {
+    if (message.role === 'assistant') {
+      for (const part of message.content) {
+        if (part.type !== 'toolCall' || !['write', 'edit'].includes(part.name)) continue;
+        const args = part.arguments;
+        if (args && typeof args === 'object' && 'path' in args && typeof args.path === 'string')
+          observed.set(part.id, { name: part.name, file: args.path });
+      }
+    }
+    if (message.role !== 'toolResult') continue;
+    if (message.toolName === 'apply_patch') {
+      for (const change of message.fileChanges ?? []) update(change.path, change.type === 'delete');
+    }
+    const call = message.toolCallId ? observed.get(message.toolCallId) : undefined;
+    if (call && call.name === message.toolName && message.isError !== true) update(call.file);
+  }
+  return [...files].slice(0, DUSK_RECEIPT_FILE_LIMIT);
+}
+
+/** 只采用本轮工具真实回执；候选不可来自模型正文。 */
+export function projectDuskMemberReply(
+  messages: readonly ProjectedMessage[],
+  scratchRoot: string,
+  cwd?: string
+) {
+  const start = messages.findLastIndex((message) => message.role === 'user');
+  const turn = start >= 0 ? messages.slice(start + 1) : [];
+  const text = turn
+    .findLast((message) => message.role === 'assistant')
+    ?.content.flatMap((part) => (part.type === 'text' ? [part.text] : []))
+    .join('\n');
+  const images = [
+    ...new Set(
+      turn.flatMap((message) => {
+        if (
+          message.role !== 'toolResult' ||
+          (message.toolName !== 'ImageGen' && message.toolName !== 'codemode')
+        )
+          return [];
+        return (message.generatedImages ?? []).filter((image) => {
+          const key = path.relative(scratchRoot, image);
+          const relative = key.split(path.sep);
+          return (
+            relative.length === 2 &&
+            relative[0] !== '..' &&
+            !path.isAbsolute(key) &&
+            /^imagegen-[0-9a-f-]{36}\.(?:png|jpg|webp)$/iu.test(relative[1])
+          );
+        });
+      })
+    ),
+  ].slice(0, 10);
+  return { text, images, ...(cwd ? { files: duskWrittenFiles(turn, cwd) } : {}) };
+}
+
+/** 暮色协作记录是主会话的普通 custom 条目，冷启动也应恢复。 */
+export function projectDuskClusterEntries(
+  branch: readonly SessionEntry[]
+): AgentSessionCustomEntry[] {
+  return branch.flatMap<AgentSessionCustomEntry>((entry) => {
+    if (entry.type !== 'custom' || entry.customType !== 'enso-agent-session') return [];
+    const value = parseAgentSessionCustomEntry(entry.data);
+    if (!value) return [];
+    if (value.kind === 'dusk-cluster-note' || value.kind === 'dusk-chat-speaker') return [value];
+    if (
+      (value.kind === 'agent-dispatch' ||
+        value.kind === 'agent-completed' ||
+        value.kind === 'agent-failed') &&
+      value.child.typeKey.startsWith('dusk:')
+    )
+      return [value];
+    return [];
+  });
 }

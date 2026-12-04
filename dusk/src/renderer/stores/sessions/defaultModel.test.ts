@@ -160,6 +160,40 @@ describe('resumeConversation model resolution', () => {
     setSnapshot(1, { status: 'ready', authenticatedAccountKeys: new Set() });
   });
 
+  it('新暮色会话记住创建时的工作区默认模型，不改早先会话或跟随项目覆盖', async () => {
+    const models = settingsModule.useSettingsStore;
+    const sessions = sessionsModule.useSessionsStore;
+    const team = { leaderId: null, invitedIds: [] };
+    const invokeNew = () => sessions.getState().newConversation('project', { duskTeam: team });
+    models.setState({
+      providers: [provider('global-a'), provider('global-b'), provider('project-model')],
+      defaultModel: { providerId: 'global-a', modelId: 'model' },
+      projects: [
+        {
+          id: 'project',
+          name: 'Project',
+          path: '/workspace',
+          defaultModel: { providerId: 'project-model', modelId: 'model' },
+        },
+      ],
+    });
+    const first = (await invokeNew())!;
+    models.getState().setDefaultModel({ providerId: 'global-b', modelId: 'model' });
+    const second = (await invokeNew())!;
+    expect(sessions.getState().conversations[first]).toMatchObject({
+      lastProviderId: 'global-a',
+      lastModelId: 'model',
+    });
+    expect(sessions.getState().conversations[second]).toMatchObject({
+      lastProviderId: 'global-b',
+      lastModelId: 'model',
+    });
+    await sessions.getState().resumeConversation(first, { fresh: true });
+    expect(spawn).toHaveBeenCalledWith(
+      expect.objectContaining({ providerId: 'global-a', modelId: 'model' })
+    );
+  });
+
   it('keeps a still-usable remembered session model ahead of the global default', async () => {
     const remembered = provider('remembered');
     const global = provider('global');

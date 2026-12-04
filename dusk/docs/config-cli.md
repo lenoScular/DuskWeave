@@ -67,6 +67,7 @@ duskweave config get providers.<id>            # apiKey、Authorization 等显�
 | 技能 / 指令装卸 | 整体替换或增删 `skills`、`instructions` 的条目 | 可读 | 拒绝；条目内的字段（如 `skills.<id>.enabled`）可以写 |
 | 供应商端点 | `providers.<id>.api`、`providers.<id>.baseUrl`、`providers.<id>.headers` 及其子键：它们决定 API Key 发往哪里，改了端点会让自动拉取立刻带着 key 请求新地址 | 可读（密钥仍显示为 `***`） | 拒绝，只能在设置页改 |
 | 项目数据 | `projects`、`projectGroups`，由 Main 权威投影维护 | 拒绝 | 拒绝 |
+| 暮色名册 | `duskRoster` 引用本机角色文件与模型，仅通过工作台名册编辑 | 可读 | 拒绝 |
 | 未登记字段 | 第一段不是设置字段 | 拒绝 | 拒绝 |
 
 整体写入父对象时，只要原值或新值里含有上述密钥、路径、命令键，也会被拒绝。例如 `set providers.<id> {...}` 会冲掉 `apiKey`，所以不允许，只能改叶子键。

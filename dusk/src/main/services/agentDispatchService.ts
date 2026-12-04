@@ -32,6 +32,8 @@ import type {
 } from '@shared/types/mentions';
 import type { ActiveConversationRegistry, ParentSourceBinding } from './activeConversationRegistry';
 import type { AgentSessionIndex, ChildReservation, TeamOperationResult } from './agentSessionIndex';
+import { type DuskMemberReport, readDuskMemberReport } from './duskClusterReview';
+import { DuskClusterError } from './duskClusterWorkflow';
 
 interface ModelSelection {
   ref: ModelRef;
@@ -74,6 +76,10 @@ interface AgentTypeResolution {
 
 interface DispatchHost {
   registrySnapshot(): AgentTypeRegistrySnapshot;
+  duskManualCandidate?(
+    typeKey: AgentTypeKey,
+    conversationId: string
+  ): AgentTypeCandidate | undefined;
   resolveModel(
     providerId: string,
     modelId: string,
@@ -83,7 +89,8 @@ interface DispatchHost {
     typeKey: AgentTypeKey,
     parentModel: ModelSelection,
     authenticatedAccountKeys: ReadonlySet<string>,
-    parentConversationId?: string
+    parentConversationId?: string,
+    duskManual?: boolean
   ): AgentTypeResolution;
   resolveSubagentModel?(
     name: string,
@@ -148,7 +155,7 @@ export interface AgentDispatchServiceOptions {
 
 interface EventWaiter {
   accept(event: AgentWorkerEvent | { type: 'worker-exited' }): boolean;
-  timer: NodeJS.Timeout;
+  timer?: NodeJS.Timeout;
 }
 
 interface ActiveDispatch {
@@ -160,6 +167,7 @@ interface ActiveDispatch {
   parent: SessionIdentity;
   seq: number;
   turnTerminal?: DispatchTerminal;
+  reply?: string;
   terminal?: DispatchTerminal;
   /** 任务已真正交给 child：此前失败由 dispatch 结果直接拒绝，不再通知父会话 */
   taskDispatched?: boolean;
@@ -195,6 +203,7 @@ export class AgentDispatchService {
   private readonly randomUuid: () => string;
   private readonly now: () => number;
   private readonly readyTimeoutMs: number;
+  private worktreeModule?: Promise<typeof import('../ipc/worktree')>;
 
   constructor(private readonly options: AgentDispatchServiceOptions) {
     this.randomUuid = options.randomUuid ?? randomUUID;
@@ -218,6 +227,147 @@ export class AgentDispatchService {
     });
     this.inFlight.set(dispatchKey, operation);
     return operation;
+  }
+
+  /** Main 已校验集群、代表和实名成员；调用方不能从 renderer 构造执行配置。 */
+  async runDuskMember(input: {
+    parent: SessionIdentity;
+    source: { parentConversationId: string; parentProjectPath: string };
+    config: ResolvedAgentTypeSpawnConfig;
+    model: ModelRef;
+    tools: readonly string[];
+    task: string;
+    signal: AbortSignal;
+    current(): boolean;
+    readReply(
+      sessionFile: string,
+      cwd: string
+    ): Promise<{ text?: string; images: readonly string[]; files?: readonly string[] } | undefined>;
+  }): Promise<DuskMemberReport> {
+    const { parent, source, config, task, signal } = input;
+    const check = () => {
+      if (signal.aborted || !this.options.sessionIndex.isReady(parent) || !input.current()) {
+        throw new Error('会话或邀请已变更。');
+      }
+    };
+    check();
+    if (!config.typeKey.startsWith('dusk:') || config.tools !== 'all')
+      throw new Error('无效的集群成员配置。');
+    const cwd = await this.resolveSpawnCwd(source);
+    check();
+    const turnId = this.randomUuid();
+    const reserved = this.options.sessionIndex.reserveChild(
+      parent,
+      config.typeKey,
+      config.displayName,
+      turnId,
+      'typed-mention',
+      'task',
+      task.split('\n')[0].slice(0, 80),
+      'dusk-cluster'
+    );
+    if (!reserved.ok) {
+      if (reserved.code === 'capacity-reached')
+        throw new DuskClusterError('当前会话的集群并行名额已满，未启动该成员。');
+      throw new Error(reserved.error);
+    }
+    const reservation = reserved.reservation;
+    const { child } = reservation;
+    const childRef = {
+      sessionId: child.sessionId,
+      generation: child.generation,
+      instanceId: child.instanceId,
+      instanceName: child.instanceName,
+      typeKey: child.typeKey,
+    };
+    let spawned = false;
+    let readyForTask = false;
+    const record = (entry: AgentSessionCustomEntry) =>
+      this.options.host.appendCustomEntry(parent, entry).ok;
+    try {
+      if (!record({ kind: 'agent-dispatch', child: childRef, at: this.now() }))
+        throw new Error('无法在主会话记录成员分工。');
+      const start = this.options.host.spawnChild(child, cwd, {
+        ...config,
+        duskClusterMember: true,
+      });
+      if (!start.ok) throw new Error('未能启动集群成员。');
+      spawned = true;
+      const ready = await this.waitForChild(child, signal, 45_000);
+      this.verifyChildReady(reservation, ready, config, input.model, input.tools);
+      check();
+      readyForTask = true;
+      const posted = this.options.host.promptChild(child, turnId, {
+        text: task,
+        images: [],
+        fileMentions: [],
+      });
+      if (!posted.ok) throw new Error('未能发送给集群成员。');
+      // 就绪有截止时间；已投递的任务只由 worker 终态或取消收口。
+      // 后台命令未结束时，awaitingTasks 不是可验收的终态。
+      const ownTurn = (event: { identity: SessionIdentity; turnId: string; continues?: string }) =>
+        isSameGeneration(child, event.identity) &&
+        (event.turnId === turnId || event.continues === turnId);
+      const outcome = await this.waitFor(
+        (event): event is Extract<AgentWorkerEvent, { type: 'turn-completed' }> =>
+          event.type === 'turn-completed' &&
+          ownTurn(event) &&
+          (event.aborted === true || !event.awaitingTasks),
+        (event) =>
+          (event.type === 'turn-failed' && ownTurn(event)) ||
+          ((event.type === 'child-ended' || event.type === 'child-rejected') &&
+            isSameGeneration(child, event.identity)) ||
+          ((event.type === 'parent-ended' || event.type === 'parent-rejected') &&
+            isSameGeneration(parent, event.identity)),
+        signal,
+        null
+      );
+      check();
+      if (outcome.aborted) throw new DuskClusterError('成员任务已停止，尚未提交验收回执。');
+      const reply = await input.readReply(ready.sessionFile, cwd);
+      const text = reply?.text?.trim() || outcome.digest?.assistantText || '';
+      const images = reply?.images ?? [];
+      check();
+      if (!text && images.length === 0 && !reply?.files?.length)
+        throw new Error('成员未返回验收回执。');
+      const report = readDuskMemberReport(text, images);
+      if (
+        !record({
+          kind: 'agent-completed',
+          child: childRef,
+          receiptSummary: report.text,
+          duskReceiptStatus: report.status,
+          ...(report.images.length ? { receiptImages: report.images } : {}),
+          ...(reply?.files?.length ? { receiptFiles: reply.files } : {}),
+          at: this.now(),
+        })
+      )
+        throw new Error('无法写入成员回复。');
+      return report;
+    } catch (error) {
+      const reason = signal.aborted
+        ? '成员任务已停止。'
+        : error instanceof DuskClusterError
+          ? error.message
+          : !readyForTask && error instanceof Error && error.message.includes('handshake timed out')
+            ? '成员启动超时，任务尚未投递。'
+            : !readyForTask
+              ? '成员未能启动，任务尚未投递。'
+              : '成员执行已结束，未提交可用的验收回执。';
+      if (this.options.sessionIndex.isReady(parent)) {
+        record({
+          kind: 'agent-failed',
+          child: childRef,
+          errorCode: signal.aborted ? 'child-cancelled' : 'child-failed',
+          message: reason,
+          at: this.now(),
+        });
+      }
+      throw new DuskClusterError(reason);
+    } finally {
+      if (spawned) this.options.host.dismissChild(parent, child, false);
+      else this.options.sessionIndex.releaseChild(child);
+    }
   }
 
   async hireCoworker(
@@ -607,6 +757,9 @@ export class AgentDispatchService {
     }
     dispatch.turnTerminal =
       event.type === 'turn-failed' ? 'failed' : event.aborted ? 'cancelled' : 'completed';
+    if (event.type === 'turn-completed' && dispatch.child.typeKey.startsWith('dusk:')) {
+      dispatch.reply = (event.report?.text || event.digest?.assistantText)?.trim();
+    }
     this.trySettle(dispatch);
   }
 
@@ -623,7 +776,12 @@ export class AgentDispatchService {
     };
     const entry: AgentSessionCustomEntry =
       terminal === 'completed'
-        ? { kind: 'agent-completed', child: childRef, at: this.now() }
+        ? {
+            kind: 'agent-completed',
+            child: childRef,
+            ...(dispatch.reply ? { receiptSummary: dispatch.reply } : {}),
+            at: this.now(),
+          }
         : {
             kind: 'agent-failed',
             child: childRef,
@@ -632,10 +790,14 @@ export class AgentDispatchService {
             at: this.now(),
           };
     this.options.host.appendCustomEntry(dispatch.parent, entry);
-    this.notifyParent(dispatch, terminal);
+    // 明确点名的暮色任务由指定角色回应；避免完成时额外唤醒会话主控发言。
+    const dusk = dispatch.child.typeKey.startsWith('dusk:');
+    if (!dusk) this.notifyParent(dispatch, terminal);
     this.emitDispatch(dispatch, { phase: 'terminal', terminal });
     this.active.delete(dispatch.child.generation);
     this.prompted.delete(`${dispatch.child.generation}\u0000${dispatch.requestId}`);
+    if (dusk && dispatch.taskDispatched && !dispatch.silent)
+      this.options.host.dismissChild(dispatch.parent, dispatch.child, false);
   }
 
   /** 父会话须仍是派发时那一代且在线：换代/已结束不投，免得唤起错的会话 */
@@ -674,9 +836,12 @@ export class AgentDispatchService {
         'retry'
       );
     }
-    const candidate = this.options.host
-      .registrySnapshot()
-      .candidates.find((entry) => entry.typeKey === request.typeKey);
+    const duskManual = request.typeKey.startsWith('dusk:');
+    const candidate = duskManual
+      ? this.options.host.duskManualCandidate?.(request.typeKey, binding.parentConversationId)
+      : this.options.host
+          .registrySnapshot()
+          .candidates.find((entry) => entry.typeKey === request.typeKey);
     if (!candidate) {
       return this.rejected(
         request,
@@ -714,7 +879,8 @@ export class AgentDispatchService {
       request.typeKey,
       parentModel.selection,
       credentialKeys,
-      binding.parentConversationId
+      binding.parentConversationId,
+      duskManual
     );
     if (!agentType.ok || !agentType.config || !agentType.expectedModel) {
       return this.rejected(
@@ -732,7 +898,8 @@ export class AgentDispatchService {
       candidate.displayName,
       request.requestId,
       'typed-mention',
-      'task'
+      'task',
+      duskManual ? request.task.text.trim().split('\n')[0].slice(0, 80) : undefined
     );
     if (!reserved.ok) {
       return this.rejected(
@@ -852,6 +1019,8 @@ export class AgentDispatchService {
       const existing = this.options.sessionIndex.currentIdentity(coworkerId);
       if (existing && this.options.sessionIndex.isReady(existing)) continue;
       const metadata = parseChildConversationMetadata(child.child);
+      // 暮色点名只跑一轮，历史从会话文件回放，不随父会话重启重建子进程。
+      if (metadata?.agentTypeKey.startsWith('dusk:')) continue;
       if (metadata) {
         // typed child：registry 重新解析，类型已删/禁用 → 不恢复不降级（只读回放兑底）；
         // 模型继承恢复后的 parent 模型（resolveParentSource 读 sessionIndex.model）
@@ -903,7 +1072,9 @@ export class AgentDispatchService {
   ): Promise<string> {
     // 延迟加载避免 IPC 初始化循环；项目身份仍用 canonicalPath，spawn cwd 与父会话同口径
     // （worktree、scratch 的会话子目录），否则 worker 按预留身份校验 cwd 时会拒绝子会话。
-    const { sessionWorktree, sessionWorktreeBusy } = await import('../ipc/worktree');
+    // 同批成员共享一次加载；每次仍实时检查工作树状态。
+    this.worktreeModule ??= import('../ipc/worktree');
+    const { sessionWorktree, sessionWorktreeBusy } = await this.worktreeModule;
     if (sessionWorktreeBusy(binding.parentConversationId))
       throw new Error('Worktree operation in progress.');
     return (
@@ -985,7 +1156,8 @@ export class AgentDispatchService {
 
   private waitForChild(
     identity: ChildSessionIdentity,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timeoutMs?: number
   ): Promise<Extract<ChildLifecycleEvent, { type: 'child-ready' }>> {
     return this.waitFor(
       (event): event is Extract<ChildLifecycleEvent, { type: 'child-ready' }> =>
@@ -993,14 +1165,16 @@ export class AgentDispatchService {
       (event) =>
         (event.type === 'child-rejected' || event.type === 'child-ended') &&
         isSameChildSessionIdentity(identity, event.identity),
-      signal
+      signal,
+      timeoutMs
     );
   }
 
   private waitFor<T extends AgentWorkerEvent>(
     success: (event: AgentWorkerEvent) => event is T,
     failure: (event: AgentWorkerEvent) => boolean,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    timeoutMs: number | null = this.readyTimeoutMs
   ): Promise<T> {
     const { promise, resolve, reject } = Promise.withResolvers<T>();
     let abortListener: (() => void) | undefined;
@@ -1032,10 +1206,14 @@ export class AgentDispatchService {
         }
         return false;
       },
-      timer: setTimeout(() => {
-        cleanup(waiter);
-        reject(new Error('Agent session ready handshake timed out.'));
-      }, this.readyTimeoutMs),
+      ...(timeoutMs === null
+        ? {}
+        : {
+            timer: setTimeout(() => {
+              cleanup(waiter);
+              reject(new Error('Agent session ready handshake timed out.'));
+            }, timeoutMs),
+          }),
     };
     abortListener = () => {
       cleanup(waiter);

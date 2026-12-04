@@ -93,6 +93,30 @@ describe('custom entry and snapshot projection', () => {
     expect(parseAgentSessionCustomEntry({ role: 'assistant', content: [] })).toBeNull();
   });
 
+  it('会话署名保留稳定角色 ID，并拒绝损坏或不相关字段', () => {
+    const speaker = { id: '00000000-0000-4000-8000-000000000001', name: '银梢' };
+    const marker = { kind: 'dusk-chat-speaker', speaker, at: 10 };
+    const note = {
+      kind: 'dusk-cluster-note',
+      id: speaker.id,
+      speaker: speaker.name,
+      cluster: '设计集群',
+      stage: 'summary',
+      text: '方案',
+      at: 11,
+    };
+    expect(parseAgentSessionCustomEntry(marker)).toEqual(marker);
+    expect(parseAgentSessionCustomEntry(note)).toEqual(note);
+    expect(parseAgentSessionCustomEntry({ ...note, speakerId: speaker.id })).toEqual({
+      ...note,
+      speakerId: speaker.id,
+    });
+    expect(parseAgentSessionCustomEntry({ ...note, speakerId: '损坏' })).toBeNull();
+    expect(
+      parseAgentSessionCustomEntry({ ...marker, speaker: { ...speaker, role: '系统' } })
+    ).toBeNull();
+  });
+
   it('SessionSnapshot 只携 safe journal 白名单，并拒绝旧/raw SDK shape', () => {
     const metadata = {
       parentId: parent.sessionId,

@@ -10,6 +10,7 @@ import { registerCaCertHandlers } from './caCert';
 import { registerChangesHandlers } from './changes';
 import { registerCompactionHandlers } from './compaction';
 import { registerDcgHandlers } from './dcg';
+import { registerDuskCanvasHandlers } from './duskCanvas';
 import { registerElevationHandlers } from './elevation';
 import { registerExtensionPluginHandlers } from './extensionPlugins';
 import { registerFileHandlers } from './files';
@@ -43,6 +44,7 @@ export function registerIpcHandlers(): void {
   registerAssetHandlers();
   registerExtensionPluginHandlers();
   registerAgentHandlers();
+  registerDuskCanvasHandlers();
   registerSecretaryHandlers();
   registerProxyHandlers();
   registerCaCertHandlers();

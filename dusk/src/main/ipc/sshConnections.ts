@@ -59,21 +59,23 @@ function parseUpsert(value: unknown): SshConnectionUpsert | null {
 }
 
 export function registerSshConnectionHandlers(): void {
-  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_LIST, (event) => {
+  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_LIST, async (event) => {
     if (!isTrustedWindow(event.sender.id)) return [];
+    await getSshConnectionStore().ready();
     return getSshConnectionStore().list();
   });
 
-  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_UPSERT, (event, request: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_UPSERT, async (event, request: unknown) => {
     if (!isTrustedWindow(event.sender.id)) return { ok: false, error: 'Invalid request.' };
     const parsed = parseUpsert(request);
     if (!parsed) return { ok: false, error: 'Invalid SSH connection.' };
+    await getSshConnectionStore().ready();
     const result = getSshConnectionStore().upsert(parsed);
     if (result.ok) getSourceAuthorityRegistry()?.notifyProjection();
     return result;
   });
 
-  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_DELETE, (event, id: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.SSH_CONNECTIONS_DELETE, async (event, id: unknown) => {
     if (!isTrustedWindow(event.sender.id) || typeof id !== 'string') {
       return { ok: false, error: 'Invalid request.' };
     }
@@ -81,6 +83,7 @@ export function registerSshConnectionHandlers(): void {
     if (registry?.sshConnectionInUse(id)) {
       return { ok: false, error: '仍有远程项目使用此连接,请先删除项目。' };
     }
+    await getSshConnectionStore().ready();
     return getSshConnectionStore().delete(id);
   });
 
@@ -93,6 +96,7 @@ export function registerSshConnectionHandlers(): void {
       if (remotePath !== undefined && typeof remotePath !== 'string') {
         return { ok: false, error: 'Invalid request.' };
       }
+      await getSshConnectionStore().ready();
       const secret = getSshConnectionStore().getSecret(id);
       if (!secret) return { ok: false, error: '连接不存在。' };
       const result = await sshListRemoteDirs(resolveSshTarget(secret), remotePath || undefined, {
@@ -111,6 +115,7 @@ export function registerSshConnectionHandlers(): void {
     if (!isTrustedWindow(event.sender.id) || typeof id !== 'string') {
       return { ok: false, error: 'Invalid request.' };
     }
+    await getSshConnectionStore().ready();
     const secret = getSshConnectionStore().getSecret(id);
     if (!secret) return { ok: false, error: '连接不存在。' };
     const failure = await sshProbeLogin(resolveSshTarget(secret), {
@@ -127,6 +132,7 @@ export function registerSshConnectionHandlers(): void {
     if (!isTrustedWindow(event.sender.id) || typeof id !== 'string') {
       return { ok: false, error: 'Invalid request.' };
     }
+    await getSshConnectionStore().ready();
     const secret = getSshConnectionStore().getSecret(id);
     if (!secret) return { ok: false, error: '连接不存在。' };
     const shown = shownHostKey(id);

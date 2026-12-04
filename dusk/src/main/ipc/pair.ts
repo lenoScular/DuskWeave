@@ -26,6 +26,7 @@ import {
 } from '../services/pairSessionHost';
 import { hasMainRenderer } from '../services/remoteRenderer';
 import { broadcastToRenderers } from '../services/renderers';
+import { openPairHostCredentials } from '../services/secureStores';
 import { getSourceAuthorityRegistry } from './agent';
 
 export function registerPairHandlers(): void {
@@ -69,26 +70,37 @@ export function registerPairHandlers(): void {
     else applyPairQueueActionHeadless(action);
   });
 
-  ipcMain.handle(IPC_CHANNELS.PAIR_START, async () => startPairing());
+  ipcMain.handle(IPC_CHANNELS.PAIR_START, async () => {
+    await openPairHostCredentials();
+    return startPairing();
+  });
   ipcMain.handle(IPC_CHANNELS.PAIR_CANCEL, () => {
     cancelPairing();
   });
   ipcMain.handle(IPC_CHANNELS.PAIR_REVOKE, async (_event, pairId: unknown) => {
-    if (typeof pairId === 'string' && pairId) await revokeDevice(pairId);
+    if (typeof pairId === 'string' && pairId) {
+      await openPairHostCredentials();
+      await revokeDevice(pairId);
+    }
   });
-  ipcMain.handle(IPC_CHANNELS.PAIR_RENAME, (_event, pairId: unknown, deviceName: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.PAIR_RENAME, async (_event, pairId: unknown, deviceName: unknown) => {
     if (typeof pairId !== 'string' || !pairId || typeof deviceName !== 'string') {
       return { ok: false, error: 'invalid arguments' };
     }
+    await openPairHostCredentials();
     return renameDevice(pairId, deviceName);
   });
-  ipcMain.handle(IPC_CHANNELS.PAIR_SET_SCOPE, (_event, pairId: unknown, scope: unknown) => {
+  ipcMain.handle(IPC_CHANNELS.PAIR_SET_SCOPE, async (_event, pairId: unknown, scope: unknown) => {
     if (typeof pairId !== 'string' || !pairId || !isPairScope(scope)) {
       return { ok: false, error: 'invalid arguments' };
     }
+    await openPairHostCredentials();
     return setDeviceScope(pairId, scope);
   });
-  ipcMain.handle(IPC_CHANNELS.PAIR_STATUS, () => getPairStatus());
+  ipcMain.handle(IPC_CHANNELS.PAIR_STATUS, async () => {
+    await openPairHostCredentials();
+    return getPairStatus();
+  });
   ipcMain.handle(IPC_CHANNELS.PAIR_SET_RELAY, (_event, url: unknown) => {
     if (typeof url === 'string') setRelayUrl(url);
     return getPairStatus();

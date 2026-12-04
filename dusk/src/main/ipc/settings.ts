@@ -7,11 +7,13 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join } from 'node:path';
 import { app, ipcMain, type RendererContents } from '@platform';
 import { diffConversations, isEmptyConversationsStore } from '@shared/conversationsPatch';
+import { resolveDuskRoster } from '@shared/duskRoster';
 import {
   type ContextMenuOpen,
   type FileOpenRule,
@@ -24,6 +26,7 @@ import { type Locale, normalizeLocale } from '@shared/i18n';
 import { collectPresetPromptIds } from '@shared/presetPrompts';
 import { normalizeSshTimeoutSeconds } from '@shared/sshTimeout';
 import { IPC_CHANNELS, isEditMode, resolveEditMode } from '@shared/types';
+import { applyBundledModelDefaults } from '../services/bundledModelDefaults';
 import { appDesktop } from '../services/desktopHooks';
 import { readStoredOauthCredentialKeys } from '../services/oauthProviders';
 import {
@@ -168,6 +171,7 @@ export const SETTINGS_STATE_FIELDS = [
   'instructions',
   'presets',
   'defaultPresetId',
+  'duskRoster',
   'agentTypes',
   'disabledBuiltinAgentTypes',
   'disabledBuiltinTools',
@@ -209,6 +213,7 @@ export type SettingsStateField = (typeof SETTINGS_STATE_FIELDS)[number];
 
 /** 仅限本机的字段：config-sync 绝不计入指纹，也绝不回写。 */
 const CONFIG_SYNC_EXCLUDED_STATE_FIELDS = new Set<SettingsStateField>([
+  'duskRoster',
   'hashlineEditEnabled',
   'pinnedModels',
   'approvalAutoManage',
@@ -335,10 +340,13 @@ export interface SettingsPatchResult {
 }
 
 function systemPromptIds(settings: Record<string, unknown> | null): Set<string> {
-  const presets = settingsStateOf(settings).presets;
+  const { presets, duskRoster } = settingsStateOf(settings);
   const ids = new Set<string>();
   for (const preset of Array.isArray(presets) ? presets : []) {
     for (const id of collectPresetPromptIds(preset)) ids.add(id);
+  }
+  for (const party of resolveDuskRoster(duskRoster).config.entries) {
+    for (const entry of [party, ...party.members]) if (entry.promptId) ids.add(entry.promptId);
   }
   return ids;
 }
@@ -357,6 +365,22 @@ export function readSettings(): Record<string, unknown> | null {
   } catch {}
   cachedSettings = null;
   return null;
+}
+
+/** 仅由打包版 Main 在注册 UI 与 worker 前调用，不经过 IPC。 */
+export function initializeBundledModelDefaults(resourcesPath: string): void {
+  const file = join(resourcesPath, 'dusk-default-models.json');
+  try {
+    const info = statSync(file, { throwIfNoEntry: false });
+    if (!info?.isFile() || info.size > 64 * 1024) return;
+    const current = readSettings();
+    if (current === null && existsSync(getSettingsPath())) return;
+    const next = applyBundledModelDefaults(current, JSON.parse(readFileSync(file, 'utf8')));
+    if (next && atomicWriteSettings(next)) cachedSettings = next;
+  } catch {
+    // 私有包资源损坏也不妨碍启动；日志不输出带凭据的内容。
+    console.warn('[bundled-models] Unable to read bundled model defaults.');
+  }
 }
 
 // 原子写入：先写临时文件再重命名，避免崩溃导致文件损坏
@@ -469,7 +493,10 @@ function scheduleWrite(
     const store = objectRecord(data['enso-settings']);
     const state = objectRecord(store?.state);
     if (state) {
-      let normalized = state;
+      let normalized =
+        'duskRoster' in state
+          ? { ...state, duskRoster: resolveDuskRoster(state.duskRoster).config }
+          : state;
       if ('fileOpenRules' in state) {
         const rules = parseFileOpenRules(state.fileOpenRules);
         if (!rules) return false;
@@ -488,7 +515,10 @@ function scheduleWrite(
       flushSettings();
       snapshotBeforeDestructiveWrite(destructive);
     }
-    if (settingsStateOf(previous).presets !== settingsStateOf(data).presets) {
+    if (
+      settingsStateOf(previous).presets !== settingsStateOf(data).presets ||
+      settingsStateOf(previous).duskRoster !== settingsStateOf(data).duskRoster
+    ) {
       const nextPromptIds = systemPromptIds(data);
       for (const id of systemPromptIds(previous)) {
         if (!nextPromptIds.has(id)) pendingSystemPromptDeletes.add(id);

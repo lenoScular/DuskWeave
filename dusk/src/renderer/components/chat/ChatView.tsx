@@ -1,6 +1,13 @@
 import { agentTypeDisplayName } from '@shared/builtinAgents';
 import { conversationDotTone } from '@shared/conversationDotTone';
 import { resolveChatModel, scopedDefaultModels } from '@shared/defaultModel';
+import {
+  duskActor,
+  legacyDuskLeader,
+  parseDuskAddress,
+  resolveDuskRoster,
+  resolveDuskTeam,
+} from '@shared/duskRoster';
 import { presetOverlay } from '@shared/extensionPlugins/preset';
 import { planPhase } from '@shared/planMode';
 import { projectDisplayName } from '@shared/projectName';
@@ -14,6 +21,7 @@ import {
   type DuskConversationActions,
   DuskConversationEmpty,
 } from '@/components/app/DuskConversation';
+import { parseVettaOpenIntent } from '@/components/app/DuskVettaDesign';
 import { ChromeRow, useShellChrome } from '@/components/app/WindowChrome';
 import { SecretaryReturnButton } from '@/components/secretary/SecretaryReturnButton';
 import { SecretaryTakeoverControl } from '@/components/secretary/SecretaryTakeover';
@@ -23,14 +31,12 @@ import { useMemberName } from '@/hooks/useMemberName';
 import { toChatMentionCandidates } from '@/hooks/useMentionSearch';
 import { useIsMobile } from '@/hooks/useViewport';
 import { useI18n } from '@/i18n';
-import { prepareDuskLegend } from '@/lib/duskLegends';
 import { useMaterializedProviders, useUsableProviders } from '@/stores/modelDirectory/useProviders';
 import { oauthCredentialContext, useOauthCredentialStore } from '@/stores/oauthCredentials';
 import { useSessionsStore } from '@/stores/sessions';
 import { selectChatChrome, selectEmptyChatState } from '@/stores/sessions/chatChrome';
 import { selectChatCandidateConversations } from '@/stores/sessions/sidebarDirectory';
 import { useSettingsStore } from '@/stores/settings';
-import { flushElectronPersist } from '@/stores/settings/storage';
 import { usePluginSlashCommands } from '../../plugins/commands';
 import { ElevationBar } from '../elevation/ElevationPrompt';
 import { ApprovalBar } from './ApprovalBar';
@@ -43,11 +49,15 @@ import { ConversationStatusIndicator } from './ConversationStatusIndicator';
 import { CoworkerTabs } from './CoworkerTabs';
 import { insertComposerText, requestFocusComposer } from './composerMentionBridge';
 import { routeComposerPayload } from './composerRouting';
+import { DuskContextAnalysis } from './DuskContextAnalysis';
+import { DuskMemberActivity } from './DuskMemberActivity';
+import { showDuskConversationCover } from './duskChatPresentation';
 import { GoalBar } from './GoalBar';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageQueue } from './MessageQueue';
 import { CHAT_COL, type MessageTimelineHandle } from './MessageTimeline';
 import { ModelPicker } from './ModelPicker';
+import type { ComposerPayload } from './mentionComposer';
 import { PlanBar } from './PlanBar';
 import { PlanModeToggle } from './PlanModeToggle';
 import { PresetPicker } from './PresetPicker';
@@ -83,6 +93,13 @@ const pickSuggestion = (prompt: string) => {
 
 export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   const { t } = useI18n();
+  const [invitationFor, setInvitationFor] = useState<string>();
+  const [designRequest, setDesignRequest] = useState<{
+    id: string;
+    target: string;
+    sequence: number;
+  }>();
+  const designSequence = useRef(0);
   const isMobile = useIsMobile();
   const shellChrome = useShellChrome();
   const providers = useMaterializedProviders();
@@ -97,11 +114,54 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     () => useSessionsStore.persist?.hasHydrated?.() ?? true
   );
   const chrome = useSessionsStore(useShallow(selectChatChrome));
+  const showCover = useSessionsStore((state) =>
+    showDuskConversationCover(state.conversations[chrome?.parentId ?? ''])
+  );
+  const taskSpeakerName = useSessionsStore(
+    (state) => state.conversations[chrome?.id ?? '']?.coworkerName
+  );
   const parentTitle = useSessionsStore(
     (state) => state.conversations[chrome?.parentId ?? '']?.title
   );
   const coworkerIds = useSessionsStore(
     (state) => state.conversations[chrome?.parentId ?? '']?.coworkerIds
+  );
+  const rosterConfig = useSettingsStore((state) => state.duskRoster);
+  const parentTeam = useSessionsStore(
+    (state) => state.conversations[chrome?.parentId ?? '']?.duskTeam
+  );
+  const parentPreset = useSessionsStore(
+    (state) => state.conversations[chrome?.parentId ?? '']?.presetId
+  );
+  const { parties } = useMemo(() => resolveDuskRoster(rosterConfig), [rosterConfig]);
+  const team = useMemo(
+    () => resolveDuskTeam(parentTeam, parties, legacyDuskLeader(parentPreset, presets)),
+    [parentTeam, parties, parentPreset, presets]
+  );
+  const leader = parties.find((party) => party.id === team.leaderId);
+  const roleModel = dusk && !team.modelExplicit ? leader?.model : undefined;
+  const present = useMemo(
+    () => parties.filter((party) => team.invitedIds.includes(party.id)),
+    [parties, team.invitedIds]
+  );
+  const agentCandidates = useMemo(
+    () =>
+      present.filter(duskActor).map((party) => {
+        const typeKey = `dusk:${party.id}` as const;
+        return {
+          kind: 'agent-type' as const,
+          id: typeKey,
+          typeKey,
+          label: party.name,
+          displayName: party.name,
+          description: party.role,
+          source: 'custom' as const,
+          locked: true,
+          canDisable: false,
+          canEdit: false,
+        };
+      }),
+    [present]
   );
   const pluginPresetId =
     presetOverlay(chrome?.presetId, (id) => presets.find((preset) => preset.id === id))
@@ -143,6 +203,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       resolveChatModel({
         defaultModel,
         ...conversationDefaults,
+        ...(roleModel && !chrome?.displayedParentId ? { projectDefaultModel: roleModel } : {}),
         lastProviderId: chrome?.lastProviderId,
         lastModelId: chrome?.lastModelId,
         providers,
@@ -153,6 +214,8 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       chrome?.lastModelId,
       chrome?.lastProviderId,
       conversationDefaults,
+      roleModel,
+      chrome?.displayedParentId,
       defaultModel,
       oauthSnapshot,
       providers,
@@ -164,6 +227,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       resolveChatModel({
         defaultModel,
         ...parentDefaults,
+        ...(roleModel ? { projectDefaultModel: roleModel } : {}),
         lastProviderId: chrome?.parentLastProviderId,
         lastModelId: chrome?.parentLastModelId,
         providers,
@@ -176,6 +240,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       chrome?.parentLastModelId,
       chrome?.parentLastProviderId,
       parentDefaults,
+      roleModel,
       providers,
       virtualModels,
     ]
@@ -352,7 +417,74 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   }
 
   const title = parentTitle || '新会话';
-  const legend = presets.find((entry) => entry.id === chrome.presetId)?.name;
+  const legend =
+    leader?.name ??
+    (!parentTeam ? presets.find((entry) => entry.id === parentPreset)?.name : undefined);
+  const duskTask = Boolean(dusk && chrome.displayedParentId);
+  function submitDuskRequest(payload: ComposerPayload): Promise<boolean> | undefined {
+    if (parentId && !duskTask && !payload.recipient && !payload.images.length) {
+      const target = parseVettaOpenIntent(payload.text);
+      if (target !== null) {
+        setDesignRequest({ id: parentId, target, sequence: ++designSequence.current });
+        return Promise.resolve(true);
+      }
+    }
+
+    const address = parseDuskAddress(payload.text, present);
+    if (!payload.recipient && !address.addressed) return;
+    const typeKey = payload.recipient?.typeKey;
+    const party = typeKey
+      ? present.find((entry) => `dusk:${entry.id}` === typeKey)
+      : present.find((entry) => entry.id === (address.addressed ? address.id : null));
+    const text = payload.recipient ? payload.text : address.text;
+    if (!party || !duskActor(party)) {
+      addToast({
+        type: 'error',
+        title: '未发送',
+        description: '请先邀请该智能体或集群，再用 @ 点名。',
+      });
+      return Promise.resolve(false);
+    }
+    if (!text.trim() && !payload.images.length) {
+      addToast({ type: 'error', title: '未发送', description: '请填写要交给对方的内容。' });
+      return Promise.resolve(false);
+    }
+    if (useSessionsStore.getState().activeId !== parentId) return Promise.resolve(false);
+    if (party.kind === 'cluster') {
+      if (!project || !selectedProviderId || !effectiveModelId || !parentId) {
+        addToast({ type: 'error', title: '未发送', description: '请先选择可用的对话模型。' });
+        return Promise.resolve(false);
+      }
+      timelineRef.current?.scrollToBottom();
+      return useSessionsStore
+        .getState()
+        .send(
+          `@${party.name}：${text.trim() || '请查看附件。'}`,
+          { providerId: selectedProviderId, modelId: effectiveModelId, cwd: project.path },
+          payload.images,
+          parentId
+        )
+        .then((error) => !error);
+    }
+    return useSessionsStore
+      .getState()
+      .dispatchAgent(
+        `dusk:${party.id}`,
+        {
+          text: text.trim() || '请查看附件。',
+          images: payload.images,
+          fileMentions: payload.mentions.flatMap((mention) =>
+            mention.kind === 'file' ? [{ id: mention.id, relativePath: mention.relativePath }] : []
+          ),
+        },
+        parentSelectedModel
+      )
+      .then((result) => {
+        if (!result.accepted)
+          addToast({ type: 'error', title: '任务没有发送', description: result.message });
+        return result.accepted;
+      });
+  }
   const statusDot = (
     <StatusDot
       status={chrome.spawning ? 'running' : chrome.status}
@@ -360,6 +492,35 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       hasRunningChild={chrome.id === chrome.parentId && chrome.parentHasRunningChild}
     />
   );
+
+  const modelPicker =
+    dusk && !effectiveModelId && enabledProviders.length === 0 ? (
+      <button type="button" className="dusk-model-link" onClick={dusk.onModels}>
+        选择对话模型
+      </button>
+    ) : (
+      <ModelPicker
+        listenHotkey
+        refreshAllModels
+        compact={isMobile}
+        providers={enabledProviders}
+        virtualModels={virtualModels}
+        routedModelLabel={routedModelLabel}
+        activeAccount={activeAccount}
+        providerId={selectedProviderId}
+        modelId={effectiveModelId}
+        requireThinkingLevel={Boolean(dusk)}
+        reasoningEnabled={chrome.reasoningEnabled ?? false}
+        thinkingLevel={chrome.thinkingLevel ?? 'medium'}
+        onSelect={(pid, mid) =>
+          useSessionsStore.getState().setModel(chrome.id, pid, mid, Boolean(dusk))
+        }
+        onReasoningChange={(enabled) =>
+          useSessionsStore.getState().setReasoning(chrome.id, enabled)
+        }
+        onThinkingChange={(level) => useSessionsStore.getState().setThinking(chrome.id, level)}
+      />
+    );
 
   const body = (
     <>
@@ -391,9 +552,44 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
           }
         />
       )}
+      {dusk && Boolean(coworkerIds?.length) && (
+        <nav className="dusk-roster-tasks" aria-label="会话和任务记录">
+          <button
+            type="button"
+            aria-pressed={!duskTask}
+            onClick={() => useSessionsStore.getState().selectTab(chrome.parentId)}
+          >
+            会话
+          </button>
+          {coworkerIds?.map((id) => (
+            <DuskTaskTab key={id} id={id} parentId={chrome.parentId} active={chrome.id === id} />
+          ))}
+        </nav>
+      )}
+      {dusk && !duskTask && <DuskMemberActivity parentId={chrome.parentId} />}
       <ChatSessionTimeline
         conversationId={chrome.id}
         cwd={toolCwd}
+        duskAuthors={
+          dusk
+            ? {
+                parties,
+                fallback: chrome.displayedParentId
+                  ? chrome.agentType?.startsWith('dusk:') && taskSpeakerName
+                    ? {
+                        id: chrome.agentType.slice(5),
+                        name: taskSpeakerName
+                          .replace(/-[0-9a-f]{8}$/u, '')
+                          .replace(/（[^）]+）$/u, ''),
+                      }
+                    : undefined
+                  : leader,
+                legacy: chrome.displayedParentId
+                  ? undefined
+                  : parties.find((party) => party.id === legacyDuskLeader(parentPreset, presets)),
+              }
+            : undefined
+        }
         emptyTitle={
           project?.kind === 'scratch'
             ? t('Temporary chats')
@@ -402,7 +598,17 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               : '暮色'
         }
         onSuggestion={project && !dusk ? pickSuggestion : undefined}
-        emptyContent={dusk && <DuskConversationEmpty legend={legend} onInvite={dusk.onInvite} />}
+        emptyContent={
+          dusk &&
+          (duskTask ? (
+            <p className="dusk-conversation-empty">此任务尚无回复。</p>
+          ) : (
+            <DuskConversationEmpty
+              legend={legend}
+              onInvite={() => setInvitationFor(chrome.parentId)}
+            />
+          ))
+        }
         timelineRef={timelineRef}
       />
 
@@ -487,173 +693,184 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               {modelBlockMessage}
             </div>
           )}
-          <Composer
-            dusk={Boolean(dusk)}
-            sendDisabled={Boolean(dusk && !chrome.displayedParentId && modelBlockMessage)}
-            cwd={project?.path}
-            chatCandidates={chatCandidates}
-            commands={slashCommands}
-            running={running}
-            busy={busy}
-            locked={
-              (chrome.pendingApprovals ?? []).length > 0 ||
-              Boolean(chrome.rewinding || chrome.restoringFiles)
-            }
-            focusKey={chrome.id}
-            pluginPresetId={pluginPresetId}
-            planMode={planning}
-            savePastedText={
-              project?.kind === 'ssh'
-                ? undefined
-                : (text) =>
-                    window.electronAPI.files.savePastedText({ conversationId: chrome.id, text })
-            }
-            placeholder={
-              dusk
-                ? legend
-                  ? `和${legend}说点什么，或用 @ 点名…`
-                  : '写消息，或用 @ 点名伙伴…'
-                : planning
-                  ? t('Describe the task — a plan comes first')
-                  : undefined
-            }
-            injectedDraft={chrome.draftText}
-            injectedImages={chrome.draftImages}
-            injectedDraftAppend={chrome.draftAppend}
-            onDraftConsumed={() => useSessionsStore.getState().clearDraft(chrome.id)}
-            queuedCount={chrome.queuedMessages?.length ?? 0}
-            onSteerQueued={() => useSessionsStore.getState().steerQueued(chrome.id)}
-            toolbar={
-              <>
-                {!chrome.displayedParentId && (
+          {duskTask ? (
+            <div className="dusk-roster-inline">
+              <span className="dusk-roster-muted">任务回复记录</span>
+              {running && (
+                <button
+                  type="button"
+                  className="dusk-roster-secondary"
+                  onClick={() => void useSessionsStore.getState().abort(chrome.id)}
+                >
+                  停止任务
+                </button>
+              )}
+            </div>
+          ) : (
+            <Composer
+              dusk={Boolean(dusk)}
+              agentCandidates={dusk ? agentCandidates : undefined}
+              onSubmitRequest={dusk ? submitDuskRequest : undefined}
+              sendDisabled={Boolean(dusk && !chrome.displayedParentId && modelBlockMessage)}
+              cwd={project?.path}
+              chatCandidates={chatCandidates}
+              commands={slashCommands}
+              running={running}
+              busy={busy}
+              locked={
+                (chrome.pendingApprovals ?? []).length > 0 ||
+                Boolean(chrome.rewinding || chrome.restoringFiles)
+              }
+              focusKey={chrome.id}
+              pluginPresetId={pluginPresetId}
+              planMode={planning}
+              savePastedText={
+                project?.kind === 'ssh'
+                  ? undefined
+                  : (text) =>
+                      window.electronAPI.files.savePastedText({ conversationId: chrome.id, text })
+              }
+              placeholder={
+                dusk
+                  ? legend
+                    ? `和${legend}说点什么，或用 @ 点名…`
+                    : '写消息，或用 @ 点名伙伴…'
+                  : planning
+                    ? t('Describe the task — a plan comes first')
+                    : undefined
+              }
+              injectedDraft={chrome.draftText}
+              injectedImages={chrome.draftImages}
+              injectedDraftAppend={chrome.draftAppend}
+              onDraftConsumed={() => useSessionsStore.getState().clearDraft(chrome.id)}
+              queuedCount={chrome.queuedMessages?.length ?? 0}
+              onSteerQueued={() => useSessionsStore.getState().steerQueued(chrome.id)}
+              rightToolbar={
+                dusk && !chrome.displayedParentId ? (
                   <>
-                    {!dusk && (
-                      <>
-                        <PresetPicker
-                          presetId={chrome.presetId ?? 'default'}
-                          disabled={chrome.started}
-                          onSelect={(presetId) =>
-                            useSessionsStore.getState().setPreset(chrome.id, presetId)
-                          }
-                          onModel={(model) =>
-                            useSessionsStore
-                              .getState()
-                              .setModel(chrome.id, model.providerId, model.modelId)
-                          }
-                        />
-                        <WorktreePicker
-                          conversationId={chrome.id}
-                          onBranchChange={handleBranchChange}
-                        />
-                        {(planAvailable || chrome.planState?.active) && (
-                          <PlanModeToggle
-                            active={chrome.planState?.active ?? false}
-                            onToggle={(active) =>
-                              useSessionsStore.getState().setPlanMode(chrome.id, active)
+                    {modelPicker}
+                    <DuskContextAnalysis key={chrome.id} conversationId={chrome.id} />
+                  </>
+                ) : undefined
+              }
+              toolbar={
+                <>
+                  {!chrome.displayedParentId && (
+                    <>
+                      {!dusk && (
+                        <>
+                          <PresetPicker
+                            presetId={chrome.presetId ?? 'default'}
+                            disabled={chrome.started}
+                            onSelect={(presetId) =>
+                              useSessionsStore.getState().setPreset(chrome.id, presetId)
+                            }
+                            onModel={(model) =>
+                              useSessionsStore
+                                .getState()
+                                .setModel(chrome.id, model.providerId, model.modelId)
                             }
                           />
-                        )}
-                        <ApprovalModePicker
-                          mode={chrome.approvalMode ?? 'full'}
-                          autoReject={chrome.autoRejectApprovals === true}
-                          onSelect={(mode) =>
-                            useSessionsStore.getState().setApprovalMode(chrome.id, mode)
-                          }
-                          onToggleAutoReject={(value) =>
-                            useSessionsStore.getState().setAutoRejectApprovals(chrome.id, value)
-                          }
-                        />
-                      </>
-                    )}
-                    {dusk && !effectiveModelId && enabledProviders.length === 0 ? (
-                      <button type="button" className="dusk-model-link" onClick={dusk.onModels}>
-                        选择对话模型
-                      </button>
-                    ) : (
-                      <ModelPicker
-                        listenHotkey
-                        refreshAllModels
-                        compact={isMobile}
-                        providers={enabledProviders}
-                        virtualModels={virtualModels}
-                        routedModelLabel={routedModelLabel}
-                        activeAccount={activeAccount}
-                        providerId={selectedProviderId}
-                        modelId={effectiveModelId}
-                        reasoningEnabled={chrome.reasoningEnabled ?? false}
-                        thinkingLevel={chrome.thinkingLevel ?? 'medium'}
-                        onSelect={(pid, mid) =>
-                          useSessionsStore.getState().setModel(chrome.id, pid, mid)
-                        }
-                        onReasoningChange={(enabled) =>
-                          useSessionsStore.getState().setReasoning(chrome.id, enabled)
-                        }
-                        onThinkingChange={(level) =>
-                          useSessionsStore.getState().setThinking(chrome.id, level)
-                        }
-                      />
-                    )}
-                  </>
-                )}
-                {chrome.displayedParentId && (
-                  <span className="text-[11px] text-muted-foreground">
-                    {memberName ??
-                      (chrome.agentType
-                        ? agentTypeDisplayName(chrome.agentType, customAgentTypes)
-                        : 'coworker')}
-                    {chrome.lastModelId
-                      ? ` · ${modelDisplayName(virtualModels, chrome.lastModelId)}`
-                      : ''}
-                  </span>
-                )}
-              </>
-            }
-            onActivate={activateParent}
-            onSend={(payload) => {
-              if (!payload.recipient && !project) return false;
-              if (
-                !payload.recipient &&
-                !chrome.displayedParentId &&
-                (!selectedProviderId || !effectiveModelId)
-              ) {
-                return false;
+                          <WorktreePicker
+                            conversationId={chrome.id}
+                            onBranchChange={handleBranchChange}
+                          />
+                          {(planAvailable || chrome.planState?.active) && (
+                            <PlanModeToggle
+                              active={chrome.planState?.active ?? false}
+                              onToggle={(active) =>
+                                useSessionsStore.getState().setPlanMode(chrome.id, active)
+                              }
+                            />
+                          )}
+                          <ApprovalModePicker
+                            mode={chrome.approvalMode ?? 'full'}
+                            autoReject={chrome.autoRejectApprovals === true}
+                            onSelect={(mode) =>
+                              useSessionsStore.getState().setApprovalMode(chrome.id, mode)
+                            }
+                            onToggleAutoReject={(value) =>
+                              useSessionsStore.getState().setAutoRejectApprovals(chrome.id, value)
+                            }
+                          />
+                        </>
+                      )}
+                      {!dusk && modelPicker}
+                    </>
+                  )}
+                  {chrome.displayedParentId && (
+                    <span className="text-[11px] text-muted-foreground">
+                      {memberName ??
+                        (chrome.agentType
+                          ? agentTypeDisplayName(chrome.agentType, customAgentTypes)
+                          : 'coworker')}
+                      {chrome.lastModelId
+                        ? ` · ${modelDisplayName(virtualModels, chrome.lastModelId)}`
+                        : ''}
+                    </span>
+                  )}
+                </>
               }
-              // 秘书会话里用户点名的会话先授权（独立 IPC，不改提示词）；失败不阻断发送
-              if (project?.kind === 'secretary' && !payload.recipient) {
-                const named = payload.mentions
-                  .filter((mention) => mention.kind === 'chat')
-                  .map((mention) => mention.id);
-                if (named.length > 0) {
-                  void window.electronAPI.secretary
-                    .referenceConversations(chrome.id, named)
-                    .catch(() => undefined);
+              onActivate={activateParent}
+              onSend={(payload) => {
+                if (
+                  dusk &&
+                  (payload.recipient || parseDuskAddress(payload.text, present).addressed)
+                )
+                  return false;
+                if (dusk && parentTeam && !team.leaderId) {
+                  addToast({
+                    type: 'error',
+                    title: '未发送',
+                    description: '请设置会话主控，或用 @ 点名在场伙伴。',
+                  });
+                  return false;
                 }
-              }
-              routeComposerPayload(payload, {
-                dispatchAgent: (typeKey, task) => {
-                  void useSessionsStore
-                    .getState()
-                    .dispatchAgent(typeKey, task, parentSelectedModel);
-                },
-                sendCoding: (text, images) => {
-                  if (!project) return;
-                  // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
-                  timelineRef.current?.scrollToBottom();
-                  void useSessionsStore.getState().send(
-                    text,
-                    {
-                      providerId: selectedProviderId,
-                      modelId: effectiveModelId,
-                      cwd: project.path,
-                    },
-                    images
-                  );
-                },
-              });
-              return true;
-            }}
-            onAbort={() => void useSessionsStore.getState().abort()}
-          />
+                if (!payload.recipient && !project) return false;
+                if (
+                  !payload.recipient &&
+                  !chrome.displayedParentId &&
+                  (!selectedProviderId || !effectiveModelId)
+                ) {
+                  return false;
+                }
+                // 秘书会话里用户点名的会话先授权（独立 IPC，不改提示词）；失败不阻断发送
+                if (project?.kind === 'secretary' && !payload.recipient) {
+                  const named = payload.mentions
+                    .filter((mention) => mention.kind === 'chat')
+                    .map((mention) => mention.id);
+                  if (named.length > 0) {
+                    void window.electronAPI.secretary
+                      .referenceConversations(chrome.id, named)
+                      .catch(() => undefined);
+                  }
+                }
+                routeComposerPayload(payload, {
+                  dispatchAgent: (typeKey, task) => {
+                    void useSessionsStore
+                      .getState()
+                      .dispatchAgent(typeKey, task, parentSelectedModel);
+                  },
+                  sendCoding: (text, images) => {
+                    if (!project) return;
+                    // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
+                    timelineRef.current?.scrollToBottom();
+                    void useSessionsStore.getState().send(
+                      text,
+                      {
+                        providerId: selectedProviderId,
+                        modelId: effectiveModelId,
+                        cwd: project.path,
+                      },
+                      images
+                    );
+                  },
+                });
+                return true;
+              }}
+              onAbort={() => void useSessionsStore.getState().abort()}
+            />
+          )}
           {!dusk && <StatsLine conversationId={chrome.id} cwd={toolCwd} />}
         </div>
       </div>
@@ -665,31 +882,69 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     return (
       <DuskConversation
         key={id}
+        sessionId={id}
+        openDesignRequest={designRequest?.id === id ? designRequest : undefined}
         scope={project && project.kind !== 'scratch' ? projectDisplayName(project) : undefined}
+        projectId={project?.id}
+        scratch={project?.kind === 'scratch'}
+        working={chrome.spawning || running || chrome.parentHasRunningChild}
         title={title}
-        legend={legend}
-        locked={chrome.parentStarted || chrome.spawning}
+        showCover={showCover}
+        parties={parties}
+        team={team}
+        inviting={invitationFor === id}
+        onInviteOpen={(open) => setInvitationFor(open ? id : undefined)}
+        locked={chrome.spawning || running || chrome.parentHasRunningChild}
         actions={dusk}
+        canvasModel={
+          selectedProviderId && effectiveModelId
+            ? { providerId: selectedProviderId, modelId: effectiveModelId }
+            : undefined
+        }
         onRename={(name) => useSessionsStore.getState().renameConversation(id, name)}
-        onLegend={async (name) => {
-          if (name !== '云深' && name !== '不知') return;
-          const preset = await prepareDuskLegend(name === '云深' ? 'yunshen' : 'buzhi', {
-            getPresets: () => useSettingsStore.getState().presets,
-            writePrompt: (promptId, content) =>
-              window.electronAPI.presets.writeSystemPrompt(promptId, content),
-            addPreset: (value) => useSettingsStore.getState().addPreset(value),
-          });
-          await flushElectronPersist();
-          const sessions = useSessionsStore.getState();
-          const current = sessions.conversations[id];
-          if (current && !current.started && !current.spawning) sessions.setPreset(id, preset);
-        }}
+        onTeam={(next) => useSessionsStore.getState().setDuskTeam(id, next)}
       >
         {body}
       </DuskConversation>
     );
   }
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>;
+}
+
+function DuskTaskTab({ id, parentId, active }: { id: string; parentId: string; active: boolean }) {
+  const { name, running, task, title } = useSessionsStore(
+    useShallow((state) => {
+      const row = state.conversations[id];
+      return {
+        name: row?.coworkerName,
+        running: row?.spawning || row?.status === 'running',
+        task: row?.agentType?.startsWith('dusk:'),
+        title: row?.title,
+      };
+    })
+  );
+  if (!name) return null;
+  const label = task ? name.replace(/-[0-9a-f]{8}$/u, '') : name;
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      data-running={running}
+      title={title || label}
+      onClick={() => useSessionsStore.getState().selectTab(parentId, id)}
+    >
+      {running && (
+        <Loader2
+          size={12}
+          className="mr-1 inline-block text-primary motion-safe:animate-spin"
+          aria-hidden="false"
+          role="img"
+          aria-label="工作中"
+        />
+      )}
+      {label}
+    </button>
+  );
 }
 
 function StatusDot({

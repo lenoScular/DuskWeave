@@ -71,6 +71,7 @@ export function ContextInspector({
   conversationId,
   cwd,
   onNavigate,
+  readOnly = false,
 }: {
   occupancy?: ContextOccupancy;
   conversationId?: string;
@@ -78,6 +79,7 @@ export function ContextInspector({
   cwd?: string;
   /** 打开文件或跳设置后收起面板 */
   onNavigate?: () => void;
+  readOnly?: boolean;
 }) {
   const { t } = useI18n();
   const [highlight, setHighlight] = useState<ContextPartKind | undefined>();
@@ -95,6 +97,14 @@ export function ContextInspector({
   }
   const contextWindow = occupancy.contextWindow;
   const segments = contextBarSegments(occupancy);
+  // 分类来自本地估算，不能直接拿可能由服务商回报的 used 做分母。
+  const shareBase = readOnly
+    ? segments.reduce((sum, segment) => sum + segment.tokens, 0)
+    : occupancy.used;
+  const barSegments =
+    readOnly && shareBase > 0
+      ? segments.map((segment) => ({ ...segment, width: (100 * segment.tokens) / shareBase }))
+      : segments;
   const warn = (occupancy.percent ?? 0) >= CONTEXT_BAR_WARN_PERCENT;
   const largest = [...segments]
     .filter((segment) => contextPartItems(occupancy.parts, segment.kind).length > 0)
@@ -113,7 +123,10 @@ export function ContextInspector({
         <span className="text-muted-foreground">{t('Estimate')}</span>
       </div>
       {segments.length > 0 && (
-        <ContextBar segments={segments} highlight={highlight} className="h-1.5 w-full" />
+        <ContextBar segments={barSegments} highlight={highlight} className="h-1.5 w-full" />
+      )}
+      {readOnly && segments.length > 0 && (
+        <p className="text-xs text-muted-foreground">分类占比按各项估算合计计算。</p>
       )}
       {warn && contextWindow !== undefined && (
         <p className="text-[11px] text-warning">
@@ -134,7 +147,7 @@ export function ContextInspector({
               count: occupancy.compactedMessageCount,
             })}
           </p>
-          {conversationId && occupancy.compactionEntryId && canFork && (
+          {!readOnly && conversationId && occupancy.compactionEntryId && canFork && (
             <button
               type="button"
               className="shrink-0 text-foreground/80 hover:underline"
@@ -151,7 +164,7 @@ export function ContextInspector({
       )}
       <ul className="flex flex-col gap-1" onMouseLeave={() => setHighlight(undefined)}>
         {segments.map(({ kind, tokens }) => {
-          const share = occupancy.used > 0 ? Math.round((tokens / occupancy.used) * 100) : 0;
+          const share = shareBase > 0 ? Math.round((tokens / shareBase) * 100) : 0;
           const items = contextPartItems(occupancy.parts, kind);
           const isOpen = expanded === kind && items.length > 0;
           return (
@@ -192,7 +205,7 @@ export function ContextInspector({
                 <ul className="mt-0.5 ml-1.5 flex flex-col gap-0.5 border-l border-border pl-2">
                   {items.map((item) => {
                     const label = contextItemLabel(item);
-                    const target = contextItemTarget(kind, item, cwd);
+                    const target = readOnly ? null : contextItemTarget(kind, item, cwd);
                     const go = (to: ContextItemTarget) => {
                       if (to.type === 'file') {
                         if (!conversationId) return;
@@ -242,7 +255,7 @@ export function ContextInspector({
           );
         })}
       </ul>
-      {conversationId && <CompactButton conversationId={conversationId} />}
+      {!readOnly && conversationId && <CompactButton conversationId={conversationId} />}
     </div>
   );
 }

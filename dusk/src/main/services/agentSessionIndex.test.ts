@@ -363,6 +363,36 @@ describe('AgentSessionIndex generation and reservation authority', () => {
     ).toMatchObject({ ok: true });
   });
 
+  it('集群成员能预留十个名额，但普通子会话保留原上限', () => {
+    const sessions = index();
+    sessions.prepareParent(parent);
+    const reserve = (i: number) =>
+      sessions.reserveChild(
+        parent,
+        'dusk:00000000-0000-4000-8000-000000000001',
+        `成员 ${i}`,
+        `cluster-${i}`,
+        'typed-mention',
+        'task',
+        undefined,
+        'dusk-cluster'
+      );
+    const slots = Array.from({ length: 10 }, (_, i) => reserve(i));
+    expect(slots.every((entry) => entry.ok)).toBe(true);
+    expect(reserve(10)).toMatchObject({ ok: false, code: 'capacity-reached' });
+    const ordinary = index();
+    ordinary.prepareParent(parent);
+    const extra = Array.from({ length: 6 }, (_, i) =>
+      ordinary.reserveChild(
+        parent,
+        'dusk:00000000-0000-4000-8000-000000000001',
+        `传奇 ${i}`,
+        `ordinary-${i}`
+      )
+    );
+    expect(extra.map((entry) => entry.ok)).toEqual([true, true, true, true, true, false]);
+  });
+
   it('读取 settings 的 maxActiveCoworkers，脏值回落默认 5', () => {
     const withLimit = (value: unknown) =>
       new AgentSessionIndex({

@@ -38,6 +38,14 @@ const oauthError: ModelCredentialContext = {
 };
 
 describe('modelUsability detailed reasons', () => {
+  it('不把暮色专用生图服务当成对话服务', () => {
+    const image = provider('dusk-bundled-image', ['image-1'], {
+      models: [{ id: 'image-1', imageGeneration: true }],
+    });
+    expect(modelUsability({ providerId: image.id, modelId: 'image-1' }, [image], ready())).toBe(
+      'image-only'
+    );
+  });
   it('区分 provider/model 缺失或 disabled、API key 缺失与 OAuth ready-missing', () => {
     expect(modelUsability({ providerId: 'x', modelId: 'm' }, [], ready())).toBe('provider-missing');
     expect(

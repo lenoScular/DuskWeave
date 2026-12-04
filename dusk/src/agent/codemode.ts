@@ -379,16 +379,25 @@ export class CodemodeHost {
 
     pi.on('tool_result', (event) => {
       if (!event.parentToolCallId) this.nestedCounts.delete(event.toolCallId);
-      if (event.parentToolCallId && event.toolName === 'ImageGen') {
+      if (
+        event.parentToolCallId &&
+        (event.toolName === 'ImageGen' || event.toolName === 'dusk_cluster')
+      ) {
         const images = event.content.filter((part): part is ImageContent => part.type === 'image');
         if (images.length)
           this.generatedImageAttachments.set(event.parentToolCallId, [
             ...(this.generatedImageAttachments.get(event.parentToolCallId) ?? []),
             ...images,
           ]);
-        const paths = imageGenerationPreviewPaths(
-          event.content.flatMap((part) => (part.type === 'text' ? [part.text] : [])).join('\n')
-        );
+        // 集群产物由成员回执展示；这里仅把验收预览传给传奇，不重记产物。
+        const paths =
+          event.toolName === 'ImageGen'
+            ? imageGenerationPreviewPaths(
+                event.content
+                  .flatMap((part) => (part.type === 'text' ? [part.text] : []))
+                  .join('\n')
+              )
+            : [];
         if (paths.length)
           this.generatedImages.set(event.parentToolCallId, [
             ...(this.generatedImages.get(event.parentToolCallId) ?? []),

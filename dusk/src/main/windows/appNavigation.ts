@@ -1,4 +1,5 @@
 import { shell, type WebContents } from 'electron';
+import { isVettaPreviewUrl } from '../desktop/vettaPreview';
 
 function decodePath(pathname: string): string | null {
   try {
@@ -50,13 +51,14 @@ export function openExternalWebUrl(url: string): void {
  * 目标仍是本页，照常放行。
  */
 export function attachAppNavigationGuard(contents: WebContents, appUrl: string): void {
-  attachNavigationGuard(contents, (url) => isAppNavigationAllowed(url, appUrl));
+  attachNavigationGuard(contents, (url) => isAppNavigationAllowed(url, appUrl), isVettaPreviewUrl);
 }
 
 /** 主 frame 只许去 allowed 放行的页面；子 frame 另外放行 srcdoc / 空白页（插件页面与产物预览靠 srcdoc iframe 承载） */
 export function attachNavigationGuard(
   contents: WebContents,
-  allowed: (url: string) => boolean
+  allowed: (url: string) => boolean,
+  allowedPreview?: (url: string) => boolean
 ): void {
   contents.on('will-navigate', (event) => {
     if (allowed(event.url)) return;
@@ -73,7 +75,13 @@ export function attachNavigationGuard(
   contents.on('will-frame-navigate', (event) => {
     // 主 frame 交给 will-navigate；子 frame 的内容可能是插件脚本，拦下但不替它打开浏览器
     if (event.isMainFrame) return;
-    if (event.url === 'about:srcdoc' || event.url === 'about:blank' || allowed(event.url)) return;
+    if (
+      event.url === 'about:srcdoc' ||
+      event.url === 'about:blank' ||
+      allowed(event.url) ||
+      allowedPreview?.(event.url)
+    )
+      return;
     event.preventDefault();
   });
 }

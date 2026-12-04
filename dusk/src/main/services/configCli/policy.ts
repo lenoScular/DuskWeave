@@ -33,6 +33,7 @@ const WRITE_DENIED = new Set([
   'windowsLocalShell',
   'fileOpenRules',
   'contextMenuOpen',
+  'duskRoster',
 ]);
 /** 整体替换或增删条目等同安装/卸载；条目内字段（如 enabled）仍可写 */
 const ENTRY_LEVEL_DENIED = new Set(['skills', 'instructions']);

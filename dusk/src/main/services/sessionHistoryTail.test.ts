@@ -2,6 +2,8 @@ import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import * as projection from '../../agent/projection';
 import {
+  projectDuskClusterEntries,
+  projectDuskMemberReply,
   projectParentHistoryAll,
   projectParentHistoryPage,
   projectParentHistoryTail,
@@ -9,6 +11,131 @@ import {
 } from './sessionHistoryTail';
 
 const sessionDir = '/tmp/agent/sessions';
+
+it('冷历史仍保留暮色作者与成员的真实回复，其他自定义条目不混入', () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const marker = { kind: 'dusk-chat-speaker', speaker: { id, name: '云深' }, at: 10 };
+  const reply = {
+    kind: 'agent-completed',
+    child: {
+      typeKey: `dusk:${id}`,
+      instanceId: id,
+      sessionId: 'child',
+      instanceName: '拾径',
+      generation: id,
+    },
+    receiptSummary: '成员原文',
+    duskReceiptStatus: 'ready_for_review',
+    receiptImages: [
+      path.resolve('scratch/session-id/imagegen-00000000-0000-4000-8000-000000000001.png'),
+    ],
+    at: 30,
+  };
+  const unrelated = { ...reply, child: { ...reply.child, typeKey: 'builtin:scout' } };
+  const custom = (data: unknown) => ({
+    type: 'custom' as const,
+    customType: 'enso-agent-session',
+    data,
+    id: 'entry',
+    parentId: null,
+    timestamp: '2026-01-01T00:00:00Z',
+  });
+  const report = {
+    kind: 'dusk-cluster-note',
+    id,
+    speaker: '银梢',
+    speakerId: id,
+    cluster: '设计集群',
+    text: '验收通过，提请传奇复核',
+    at: 40,
+  };
+  const oldSummary = { ...report, stage: 'summary' };
+  const review = { ...report, stage: 'review' };
+  expect(
+    projectDuskClusterEntries([
+      custom(marker),
+      custom(unrelated),
+      custom(reply),
+      custom(oldSummary),
+      custom(review),
+    ])
+  ).toEqual([marker, reply, oldSummary, review]);
+});
+
+it('成员产物只来自当前轮内置生图回执，不采用正文或任意其他工具路径', () => {
+  const scratch = path.resolve('scratch');
+  const image = path.join(
+    scratch,
+    'session-id',
+    'imagegen-00000000-0000-4000-8000-000000000001.png'
+  );
+  const previous = path.join(
+    scratch,
+    'old-session',
+    'imagegen-00000000-0000-4000-8000-000000000002.png'
+  );
+  expect(
+    projectDuskMemberReply(
+      [
+        { role: 'toolResult', toolName: 'ImageGen', generatedImages: [previous], content: [] },
+        { role: 'user', content: [] },
+        { role: 'toolResult', toolName: 'other', generatedImages: [previous], content: [] },
+        {
+          role: 'toolResult',
+          toolName: 'ImageGen',
+          generatedImages: [image, image, '/outside.png'],
+          content: [],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: '验收回执' }] },
+      ],
+      scratch
+    )
+  ).toEqual({ text: '验收回执', images: [image] });
+});
+
+it('成员交付仅收集成功调用确认的工作区文件，不采信模型自述或越界路径', () => {
+  const tool = (id: string, name: string, file: string) => ({
+    type: 'toolCall' as const,
+    id,
+    name,
+    arguments: { path: file },
+  });
+  const result = (id: string, name: string, isError = false) => ({
+    role: 'toolResult',
+    toolName: name,
+    toolCallId: id,
+    content: [],
+    isError,
+  });
+  const cwd = path.resolve('work');
+  expect(
+    projectDuskMemberReply(
+      [
+        { role: 'user', content: [] },
+        {
+          role: 'assistant',
+          content: [
+            tool('good', 'write', '稿件/notes.md'),
+            tool('bad', 'write', '../outside.md'),
+            tool('failed', 'edit', 'no.txt'),
+          ],
+        },
+        result('good', 'write'),
+        result('bad', 'write'),
+        result('failed', 'edit', true),
+        {
+          ...result('patch', 'apply_patch', true),
+          fileChanges: [
+            { path: path.join(cwd, 'image.png'), type: 'add', oldText: '', newText: '' },
+          ],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: '也修改了 claim.ts' }] },
+      ],
+      path.resolve('scratch'),
+      cwd
+    )
+  ).toMatchObject({ files: ['稿件/notes.md', 'image.png'] });
+});
 
 describe('resolveParentHistoryFile', () => {
   it('accepts a file inside the sessions directory', () => {

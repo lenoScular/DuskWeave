@@ -1,11 +1,21 @@
-import { statSync } from 'node:fs';
+import { realpathSync, statSync } from 'node:fs';
 import { open, stat as statAsync } from 'node:fs/promises';
+import path from 'node:path';
 import { sessionTitleFrom } from '@shared/bots/threads';
-import type { ProjectedMessage } from '@shared/types/agent';
-import { projectParentHistoryAll, resolveParentHistoryFile } from '../sessionHistoryTail';
+import type { AgentSessionCustomEntry, ProjectedMessage } from '@shared/types/agent';
+import {
+  projectDuskClusterEntries,
+  projectParentHistoryAll,
+  resolveParentHistoryFile,
+} from '../sessionHistoryTail';
+
+interface SessionHistory {
+  messages: readonly ProjectedMessage[];
+  duskEntries: readonly AgentSessionCustomEntry[];
+}
 
 const CACHE_LIMIT = 16;
-const cache = new Map<string, { stamp: string; messages: readonly ProjectedMessage[] }>();
+const cache = new Map<string, SessionHistory & { stamp: string }>();
 
 /**
  * bot 会话 jsonl 的全量投影（下标与历史分页同一编号），按 mtime+size 缓存；
@@ -17,20 +27,43 @@ export async function readBotSessionMessages(
 ): Promise<readonly ProjectedMessage[]> {
   const resolved = resolveParentHistoryFile(sessionDir, sessionFile);
   if (!resolved) throw new Error('session file outside sessions directory');
+  return (await readSessionHistory(sessionDir, resolved)).messages;
+}
+
+/** 只用于 Main 已确认归属的会话；拒绝日志通过链接改指向另一场会话。 */
+export async function readDuskSessionHistory(
+  sessionDir: string,
+  sessionFile: string
+): Promise<SessionHistory> {
+  const resolved = resolveParentHistoryFile(sessionDir, sessionFile);
+  if (!resolved) throw new Error('session file outside sessions directory');
+  const realDir = realpathSync(sessionDir);
+  const real = realpathSync(resolved);
+  if (real !== path.join(realDir, path.relative(sessionDir, resolved)) || !statSync(real).isFile())
+    throw new Error('session file is not a direct file in the sessions directory');
+  return readSessionHistory(realDir, real);
+}
+
+async function readSessionHistory(sessionDir: string, resolved: string): Promise<SessionHistory> {
   const stat = statSync(resolved);
   const stamp = `${stat.mtimeMs}:${stat.size}`;
   const hit = cache.get(resolved);
   if (hit?.stamp === stamp) {
     cache.delete(resolved);
     cache.set(resolved, hit);
-    return hit.messages;
+    return hit;
   }
   const { SessionManager } = await import('@earendil-works/pi-coding-agent');
-  const messages = projectParentHistoryAll(SessionManager.open(resolved, sessionDir).getBranch());
+  const branch = SessionManager.open(resolved, sessionDir).getBranch();
+  const history = {
+    stamp,
+    messages: projectParentHistoryAll(branch),
+    duskEntries: projectDuskClusterEntries(branch),
+  };
   cache.delete(resolved);
-  cache.set(resolved, { stamp, messages });
+  cache.set(resolved, history);
   while (cache.size > CACHE_LIMIT) cache.delete(cache.keys().next().value as string);
-  return messages;
+  return history;
 }
 
 export interface BranchEntry {

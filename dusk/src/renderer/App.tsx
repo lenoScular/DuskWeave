@@ -29,7 +29,11 @@ import {
 } from 'react';
 import { BackgroundLayer } from '@/components/app/BackgroundLayer';
 import { ChatAreaFrame } from '@/components/app/ChatAreaFrame';
-import { DuskWelcome, OPEN_DUSK_MODELS } from '@/components/app/DuskWelcome';
+import {
+  DuskWelcome,
+  OPEN_DUSK_MODELS,
+  OPEN_DUSK_NEW_CONVERSATION,
+} from '@/components/app/DuskWelcome';
 import { HeaderSessionTabs } from '@/components/app/HeaderSessionTabs';
 import { ProjectDropOverlay } from '@/components/app/ProjectDropOverlay';
 import { RestartWaitDialog, RestartWaitStrip } from '@/components/app/RestartWaitDialog';
@@ -129,6 +133,10 @@ const WIDTH_KEY = 'enso-sidebar-width';
 const COLLAPSED_KEY = 'enso-sidebar-collapsed';
 
 function startNewConversation() {
+  if (!window.electronAPI.remote) {
+    window.dispatchEvent(new Event(OPEN_DUSK_NEW_CONVERSATION));
+    return;
+  }
   const sessions = useSessionsStore.getState();
   const active = sessions.activeId ? sessions.conversations[sessions.activeId] : null;
   const { projects, scratchSessionsEnabled } = useSettingsStore.getState();

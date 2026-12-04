@@ -25,7 +25,16 @@ import {
   Square,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -103,6 +112,8 @@ interface ComposerProps {
   enterToSend?: boolean;
   /** 底部工具行左侧插槽（模型选择器等） */
   toolbar?: React.ReactNode;
+  /** 发送按钮之前的右侧工具。 */
+  rightToolbar?: React.ReactNode;
   dusk?: boolean;
   sendDisabled?: boolean;
   locked?: boolean;
@@ -112,9 +123,12 @@ interface ComposerProps {
   onDraftConsumed?: () => void;
   /** @ 弹窗的过去会话候选（宿主从 sessions store 算好传入，保持本组件与 store 解耦） */
   chatCandidates?: ChatMentionCandidate[];
+  agentCandidates?: readonly AgentTypeMentionCandidate[];
   /** 浏览不自动 spawn：用户开始打字/聚焦输入框时再拉 worker */
   onActivate?: () => void;
   onSend: (payload: ComposerPayload) => boolean | undefined;
+  /** 明确指派有受理回执；undefined 表示仍走普通消息。 */
+  onSubmitRequest?: (payload: ComposerPayload) => Promise<boolean> | undefined;
   onAbort: () => void;
   /** 排队消息数；运行中且输入为空时，发送快捷键改为 steer 队首一条 */
   queuedCount?: number;
@@ -158,6 +172,7 @@ export function Composer({
   autoFocus = !window.electronAPI?.remote,
   enterToSend = !isTouchRemote(),
   toolbar,
+  rightToolbar,
   dusk = false,
   sendDisabled = false,
   locked = false,
@@ -166,8 +181,10 @@ export function Composer({
   injectedDraftAppend,
   onDraftConsumed,
   chatCandidates,
+  agentCandidates,
   onActivate,
   onSend,
+  onSubmitRequest,
   onAbort,
   queuedCount = 0,
   onSteerQueued,
@@ -184,8 +201,10 @@ export function Composer({
   const mentionPickerId = useId();
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [slashes, setSlashes] = useState<string[]>([]);
+  const requestInFlight = useRef<ComposerDraft | null>(null);
+  const [submittingRequest, setSubmittingRequest] = useState(false);
   const [recipient, setRecipient] = useState<AgentTypeMentionCandidate | undefined>();
-  const prevFocusKeyRef = useRef(focusKey);
+  const prevFocusKeyRef = useRef<string | undefined>(undefined);
   const [dragging, setDragging] = useState(false);
 
   // 侧栏拖入(dnd-kit):会话/项目行落到输入区插 mention chip。
@@ -273,7 +292,7 @@ export function Composer({
   useEffect(() => setUnsentDraft(draftHolder.current, hasDraft), [hasDraft]);
   useEffect(() => () => setUnsentDraft(draftHolder.current, false), []);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
-  const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates);
+  const mentionGroups = useMentionSearch(cwd, mentionQuery, chatCandidates, { agentCandidates });
   const mentionItems = useMemo(
     () => flattenMentionRoot(mentionGroups, mentionQuery ?? ''),
     [mentionGroups, mentionQuery]
@@ -319,6 +338,26 @@ export function Composer({
     [onActivate]
   );
 
+  const rememberUnmount = useEffectEvent(() => {
+    // 切回名册或正式模型设置会卸载输入区；用组件最后一版草稿回表。
+    const key = prevFocusKeyRef.current;
+    if (!key || requestInFlight.current) return;
+    const saved = lastDraft.current;
+    if (draftHasContent(saved)) drafts.set(key, saved);
+    else drafts.delete(key);
+    setUnsentDraft(`draft:${key}`, draftHasContent(saved));
+  });
+  const lastDraft = useRef<ComposerDraft>({ segments: [], images: [], slashes: [] });
+  useLayoutEffect(() => {
+    lastDraft.current = {
+      segments: editorRef.current?.getSegments() ?? [],
+      images,
+      slashes,
+      recipient,
+    };
+  });
+  useEffect(() => () => rememberUnmount(), []);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: focusKey is a switch signal; values are captured at switch time.
   useEffect(() => {
     const previous = prevFocusKeyRef.current;
@@ -330,7 +369,8 @@ export function Composer({
           slashes,
           recipient,
         };
-        drafts.set(previous, saved);
+        const current = drafts.get(previous);
+        if (!current || current !== requestInFlight.current) drafts.set(previous, saved);
         setUnsentDraft(`draft:${previous}`, draftHasContent(saved));
       }
       const draft = focusKey ? drafts.get(focusKey) : undefined;
@@ -566,13 +606,14 @@ export function Composer({
   );
 
   const handleSend = () => {
-    if (!hasContent) return;
-    const payload = createEditorPayload({
+    if (!hasContent || locked || requestInFlight.current) return;
+    const snapshot = {
       segments: editorRef.current?.getSegments() ?? [],
       slashes,
       images,
       recipient,
-    });
+    };
+    const payload = createEditorPayload(snapshot);
     // 拦截类在乐观回显之前拒绝：不会发给 worker，草稿保留
     const blocked = privacyMasking.enabled
       ? scanUserInput(payload.text, privacyMasking).blocked
@@ -588,14 +629,43 @@ export function Composer({
       });
       return;
     }
-    if (onSend(payload) === false) return;
-    editorRef.current?.clear();
-    setImages([]);
-    setSlashes([]);
-    setRecipient(undefined);
-    setMentionQuery(null);
-    setSlashQuery(null);
-    setSkillQuery(null);
+    const clear = () => {
+      lastDraft.current = { segments: [], images: [], slashes: [] };
+      editorRef.current?.clear();
+      setImages([]);
+      setSlashes([]);
+      setRecipient(undefined);
+      setMentionQuery(null);
+      setSlashQuery(null);
+      setSkillQuery(null);
+    };
+    const request = onSubmitRequest?.(payload);
+    if (!request) {
+      if (onSend(payload) !== false) clear();
+      return;
+    }
+    requestInFlight.current = snapshot;
+    setSubmittingRequest(true);
+    if (focusKey) drafts.set(focusKey, snapshot);
+    void request
+      .then((accepted) => {
+        if (!accepted) return;
+        if (focusKey && drafts.get(focusKey) === snapshot) {
+          drafts.delete(focusKey);
+          setUnsentDraft(`draft:${focusKey}`, false);
+        }
+        if (prevFocusKeyRef.current === focusKey && editorRef.current) {
+          lastDraft.current = { segments: [], images: [], slashes: [] };
+          clear();
+        }
+      })
+      .catch(() => {
+        addToast({ type: 'error', title: '暂未发送', description: '任务未受理，请重试。' });
+      })
+      .finally(() => {
+        requestInFlight.current = null;
+        setSubmittingRequest(false);
+      });
   };
 
   const ingestFiles = useCallback((files: File[]) => {
@@ -931,7 +1001,7 @@ export function Composer({
                           ? t('Message will queue until this round finishes…')
                           : t('Type @ to choose a file or Agent')
             }
-            disabled={locked}
+            disabled={locked || submittingRequest}
             onStateChange={handleEditorState}
             onChipActivate={(segment) => {
               if (segment.type === 'ui-element') {
@@ -1049,6 +1119,9 @@ export function Composer({
               </span>
             )}
           </div>
+          {rightToolbar && (
+            <div className="flex min-w-0 shrink items-center justify-end gap-1">{rightToolbar}</div>
+          )}
           {/* 生成中且输入为空才显示停止；有草稿则保持发送，方便手机点按钮入队 */}
           {effectiveBusy && (dusk || !hasContent) ? (
             <Button
@@ -1071,7 +1144,7 @@ export function Composer({
                 dusk && 'dusk-composer-submit'
               )}
               onClick={handleSend}
-              disabled={!hasContent || locked || sendDisabled}
+              disabled={!hasContent || locked || sendDisabled || submittingRequest}
               aria-label={agentRecipient ? t('Send only to the selected Agent') : t('Send')}
               title={
                 agentRecipient

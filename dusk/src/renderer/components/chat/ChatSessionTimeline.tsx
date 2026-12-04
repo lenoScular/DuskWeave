@@ -1,5 +1,6 @@
+import type { DuskParty } from '@shared/duskRoster';
 import { secretaryAvatarUrl } from '@shared/localImage';
-import type { AgentSessionCustomEntry, ProjectedMessage } from '@shared/types/agent';
+import type { AgentSessionCustomEntry, DuskSpeaker, ProjectedMessage } from '@shared/types/agent';
 import {
   type ReactNode,
   type RefObject,
@@ -24,6 +25,7 @@ import {
 import { useSettingsStore } from '@/stores/settings';
 import { ChatFindBar, consumePendingFindQuery, OPEN_CHAT_FIND_EVENT } from './ChatFindBar';
 import { timelineSearchHits } from './chatSearch';
+import { DuskChatSpeakers } from './DuskChatSpeaker';
 import { markFileLinksStale } from './fileLinkResolver';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageTimeline, type MessageTimelineHandle } from './MessageTimeline';
@@ -42,6 +44,7 @@ export function ChatSessionTimeline({
   cwd,
   emptyTitle,
   emptyContent,
+  duskAuthors,
   onSuggestion,
   timelineRef,
   peek = false,
@@ -51,6 +54,7 @@ export function ChatSessionTimeline({
   cwd?: string;
   emptyTitle: string;
   emptyContent?: ReactNode;
+  duskAuthors?: { parties: readonly DuskParty[]; fallback?: DuskSpeaker; legacy?: DuskSpeaker };
   onSuggestion?: (prompt: string) => void;
   timelineRef: RefObject<MessageTimelineHandle | null>;
   /** 弹窗旁观：不接全局查找、不因新编辑自动开 Changes */
@@ -92,6 +96,13 @@ export function ChatSessionTimeline({
   );
   const customEntries = useSessionsStore(
     (state) => state.conversations[conversationId]?.customEntries ?? EMPTY_CUSTOM
+  );
+  const speakerHistory = useMemo(
+    () =>
+      customEntries
+        .filter((entry) => entry.kind === 'dusk-chat-speaker')
+        .sort((a, b) => a.at - b.at),
+    [customEntries]
   );
   const running = useSessionsStore(
     (state) => state.conversations[conversationId]?.status === 'running'
@@ -318,39 +329,43 @@ export function ChatSessionTimeline({
           }}
         />
       )}
-      <MessageTimeline
-        key={conversationId}
-        virtualize={!REMOTE}
-        ref={timelineRef}
-        items={timeline}
-        busy={timelineActivity !== null}
-        loading={timelineActivity === 'loading'}
-        running={running}
-        runStartedAt={runStartedAt}
-        lastOutputAt={lastOutputAt}
-        error={terminalErrorText(messages, error)}
-        emptyTitle={emptyTitle}
-        emptyContent={emptyContent}
-        onSuggestion={onSuggestion}
-        onRetryResume={
-          !readOnly && !started && sessionFile && status === 'failed'
-            ? () => void useSessionsStore.getState().resumeConversation(conversationId)
-            : undefined
-        }
-        onRetrySync={
-          !readOnly && syncStalled && !running
-            ? () => useSessionsStore.getState().retrySessionSync(conversationId)
-            : undefined
-        }
-        historyLoading={historyLoading}
-        hasOlder={historyBaseIndex > 0}
-        olderCursor={historyBaseIndex}
-        onStartReached={historyBaseIndex > 0 ? loadOlder : undefined}
-        searchQuery={findOpen ? findQuery : ''}
-        activeHit={findOpen ? (findHits[findIndex] ?? null) : null}
-        secretarySession={secretarySession}
-        {...(secretaryFace ? { secretaryFace } : {})}
-      />
+      <DuskChatSpeakers.Provider
+        value={duskAuthors ? { ...duskAuthors, history: speakerHistory } : null}
+      >
+        <MessageTimeline
+          key={conversationId}
+          virtualize={!REMOTE}
+          ref={timelineRef}
+          items={timeline}
+          busy={timelineActivity !== null}
+          loading={timelineActivity === 'loading'}
+          running={running}
+          runStartedAt={runStartedAt}
+          lastOutputAt={lastOutputAt}
+          error={terminalErrorText(messages, error)}
+          emptyTitle={emptyTitle}
+          emptyContent={emptyContent}
+          onSuggestion={onSuggestion}
+          onRetryResume={
+            !readOnly && !started && sessionFile && status === 'failed'
+              ? () => void useSessionsStore.getState().resumeConversation(conversationId)
+              : undefined
+          }
+          onRetrySync={
+            !readOnly && syncStalled && !running
+              ? () => useSessionsStore.getState().retrySessionSync(conversationId)
+              : undefined
+          }
+          historyLoading={historyLoading}
+          hasOlder={historyBaseIndex > 0}
+          olderCursor={historyBaseIndex}
+          onStartReached={historyBaseIndex > 0 ? loadOlder : undefined}
+          searchQuery={findOpen ? findQuery : ''}
+          activeHit={findOpen ? (findHits[findIndex] ?? null) : null}
+          secretarySession={secretarySession}
+          {...(secretaryFace ? { secretaryFace } : {})}
+        />
+      </DuskChatSpeakers.Provider>
     </MarkdownLinkContext.Provider>
   );
 }

@@ -1,46 +1,54 @@
+import { defaultDuskTeam, resolveDuskRoster } from '@shared/duskRoster';
 import { projectDisplayName } from '@shared/projectName';
 import {
-  ArrowRight,
+  Archive,
   ChevronDown,
   ChevronRight,
   Folder,
   FolderOpen,
   FolderPlus,
   LibraryBig,
+  Loader2,
   MessageSquare,
   MessageSquareDashed,
   MessagesSquare,
-  PanelsTopLeft,
+  Moon,
   Plus,
   Search,
   SlidersHorizontal,
+  Sun,
   Trees,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import forest from '@/assets/dusk/dusk-forest.svg';
 import { ChatView } from '@/components/chat/ChatView';
-import { prepareDuskLegend } from '@/lib/duskLegends';
+import {
+  ContextMenu,
+  ContextMenuItem,
+  ContextMenuPopup,
+  ContextMenuTrigger,
+} from '@/components/ui/context-menu';
+import { useColorScheme } from '@/hooks/useColorScheme';
 import { addLocalProject } from '@/lib/importLocalProject';
 import { useSessionsStore } from '@/stores/sessions';
-import { projectConversationIds } from '@/stores/sessions/pinned';
+import { archivedConversationIds, projectConversationIds } from '@/stores/sessions/pinned';
 import { useSettingsStore } from '@/stores/settings';
-import { ARCHIVED_PROJECTS_KEY, readSidebarOrder } from '@/stores/settings/sidebarOrderStorage';
-import { flushElectronPersist } from '@/stores/settings/storage';
-import prototypeUrl from '../../../../design/暮色-历史会话交互预览.html?url';
-import { DuskModels } from './DuskModels';
+import {
+  ARCHIVED_PROJECTS_KEY,
+  readSidebarOrder,
+  subscribeSidebarOrder,
+  writeSidebarOrder,
+} from '@/stores/settings/sidebarOrderStorage';
+import { DuskActivityToggle } from './DuskConversationActivity';
+import { type DuskConfigTab, DuskModels } from './DuskModels';
+import { DuskRosterPage } from './DuskRosterPage';
+import { DuskSessionActions } from './DuskSessionActions';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskWelcome.css';
+import './duskLightTheme.css';
 
+export const OPEN_DUSK_NEW_CONVERSATION = 'dusk:new-conversation';
 export const OPEN_DUSK_MODELS = 'dusk:open-models';
-
-type Preview = '/roster' | '/design' | '/session-preview' | '/invite' | '/image-models';
-const previewTitle: Record<Preview, string> = {
-  '/roster': '智能体名册',
-  '/design': '设计画布',
-  '/session-preview': '桥边初会',
-  '/invite': '邀请参与者',
-  '/image-models': '生图模型',
-};
 
 interface DuskWelcomeProps {
   chromeKind: WindowChromeKind;
@@ -49,6 +57,8 @@ interface DuskWelcomeProps {
 
 export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
   const projects = useSettingsStore((s) => s.projects);
+  const theme = useColorScheme();
+  const setTheme = useSettingsStore((s) => s.setTheme);
   const scratchEnabled = useSettingsStore((s) => s.scratchSessionsEnabled);
   const defaultModel = useSettingsStore((s) => s.defaultModel);
   const order = useSessionsStore((s) => s.order);
@@ -57,22 +67,33 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
   const [folderId, setFolderId] = useState<string>();
   const [showHome, setShowHome] = useState(false);
   const [showModels, setShowModels] = useState(false);
+  const [showRoster, setShowRoster] = useState(false);
 
   useEffect(() => {
-    const open = () => setShowModels(true);
+    const open = () => {
+      setShowRoster(false);
+      setShowModels(true);
+    };
     window.addEventListener(OPEN_DUSK_MODELS, open);
     return () => window.removeEventListener(OPEN_DUSK_MODELS, open);
   }, []);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const active = !showHome && !folderId && activeId ? conversations[activeId] : undefined;
-  const [preview, setPreview] = useState<Preview>();
+  const [modelTab, setModelTab] = useState<DuskConfigTab>('chat');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
   const scratch = projects.find((p) => p.kind === 'scratch');
-  const archived = new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY));
+  const [archived, setArchived] = useState(() => new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY)));
+  useEffect(
+    () =>
+      subscribeSidebarOrder(() => setArchived(new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY)))),
+    []
+  );
+  const selected = activeId ? conversations[activeId] : undefined;
+  const active =
+    !showHome && !folderId && selected && !archived.has(selected.projectId) ? selected : undefined;
   const folders = projects.filter(
     (p) => p.kind !== 'scratch' && p.kind !== 'secretary' && !archived.has(p.id)
   );
@@ -95,6 +116,21 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
     }
   }
 
+  function removeProjectFromList(id: string) {
+    setError('');
+    try {
+      const ids = new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY));
+      ids.add(id);
+      writeSidebarOrder(ARCHIVED_PROJECTS_KEY, [...ids]);
+      if (id === folderId || id === active?.projectId) {
+        setFolderId(undefined);
+        setShowHome(true);
+      }
+    } catch {
+      setError('无法保存项目列表，请重试。');
+    }
+  }
+
   function openDirectory() {
     void perform(async () => {
       const path = await window.electronAPI.dialog.selectDirectory();
@@ -102,6 +138,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
       const imported = await addLocalProject(path);
       if (!imported) throw new Error('项目目录不可用');
       const { project, focus } = imported;
+      setShowRoster(false);
       if (focus.kind === 'select') {
         await useSessionsStore.getState().selectConversation(focus.conversationId);
         setFolderId(undefined);
@@ -119,40 +156,73 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
     if (!projectId) return;
     void perform(async () => {
       const settings = useSettingsStore.getState();
-      const presetId =
-        settings.defaultPresetId !== 'default'
-          ? settings.defaultPresetId
-          : await prepareDuskLegend('yunshen', {
-              getPresets: () => useSettingsStore.getState().presets,
-              writePrompt: (id, content) =>
-                window.electronAPI.presets.writeSystemPrompt(id, content),
-              addPreset: (preset) => useSettingsStore.getState().addPreset(preset),
-            });
-      await flushElectronPersist();
-      if (!(await useSessionsStore.getState().newConversation(projectId, { presetId }))) {
+      const duskTeam = defaultDuskTeam(resolveDuskRoster(settings.duskRoster));
+      if (!(await useSessionsStore.getState().newConversation(projectId, { duskTeam }))) {
         throw new Error('暂时无法创建会话，请重试');
       }
       setFolderId(undefined);
       setShowHome(false);
       setShowModels(false);
+      setShowRoster(false);
     }, '新建会话失败');
   }
 
+  const startFromKeyboard = useEffectEvent(() => {
+    if (ready)
+      start(
+        folder?.id ??
+          active?.projectId ??
+          (scratchEnabled ? scratch?.id : undefined) ??
+          folders[0]?.id
+      );
+  });
+  useEffect(() => {
+    const create = () => startFromKeyboard();
+    window.addEventListener(OPEN_DUSK_NEW_CONVERSATION, create);
+    return () => window.removeEventListener(OPEN_DUSK_NEW_CONVERSATION, create);
+  }, []);
+
   function openModelSettings() {
+    setShowRoster(false);
+    setModelTab('chat');
     setShowModels(true);
   }
 
-  function sessionRows(projectId: string, projectMatches = false) {
-    const ids = projectConversationIds(order, conversations, projectId).filter(
+  function matchingIds(projectId: string, projectMatches = false) {
+    return projectConversationIds(order, conversations, projectId).filter(
       (id) =>
         !term ||
         projectMatches ||
         (conversations[id]?.title ?? '新会话').toLocaleLowerCase().includes(term)
     );
+  }
+
+  function sessionRows(ids: string[]) {
     return ids.map((id) => {
-      const title = conversations[id]?.title || '新会话';
+      const conversation = conversations[id];
+      const project = projects.find((entry) => entry.id === conversation?.projectId);
+      const temporary = project?.kind === 'scratch';
+      const label = temporary
+        ? '临时会话 · 不绑定项目'
+        : project
+          ? projectDisplayName(project)
+          : '会话历史';
+      const title = conversation?.title || '新会话';
+      const working =
+        conversation?.spawning ||
+        conversation?.status === 'running' ||
+        conversation?.coworkerIds?.some((childId) => {
+          const child = conversations[childId];
+          return (
+            child &&
+            !child.ended &&
+            (child.spawning ||
+              child.status === 'running' ||
+              child.backgroundTasks?.some((task) => task.status === 'running'))
+          );
+        });
       return (
-        <li key={id}>
+        <li key={id} className="dusk-session-entry">
           <button
             type="button"
             className="dusk-session-row"
@@ -164,46 +234,93 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
                 setFolderId(undefined);
                 setShowHome(false);
                 setShowModels(false);
+                setShowRoster(false);
               }, '打开会话失败')
             }
           >
-            <MessageSquare size={14} aria-hidden="true" />
+            {working ? (
+              <Loader2
+                size={14}
+                aria-hidden="false"
+                role="img"
+                aria-label="工作中"
+                className="shrink-0 text-primary motion-safe:animate-spin"
+              />
+            ) : (
+              <MessageSquare size={14} aria-hidden="true" />
+            )}
             <span>{title}</span>
           </button>
+          <DuskSessionActions
+            id={id}
+            title={title}
+            scope={label}
+            scratch={temporary}
+            worktree={Boolean(conversation?.worktree)}
+            archived={conversation?.archived === true}
+            onDeleted={() => {
+              if (
+                !project ||
+                temporary ||
+                archived.has(project.id) ||
+                useSessionsStore.getState().activeId
+              )
+                return;
+              setExpanded((ids) => ({ ...ids, [project.id]: true }));
+              setFolderId(project.id);
+            }}
+          />
         </li>
       );
     });
   }
 
-  const temporary = scratch && scratchEnabled ? sessionRows(scratch.id) : [];
+  const temporary = scratch && scratchEnabled ? sessionRows(matchingIds(scratch.id)) : [];
+  const archivedRows = sessionRows(
+    archivedConversationIds(order, conversations).filter((id) => {
+      const row = conversations[id];
+      return (
+        row &&
+        !archived.has(row.projectId) &&
+        (!term || (row.title || '新会话').toLocaleLowerCase().includes(term))
+      );
+    })
+  );
+  const projectRows = folders
+    .map((project) => {
+      const name = projectDisplayName(project);
+      const projectMatches = `${name} ${project.path}`.toLocaleLowerCase().includes(term);
+      return { project, name, projectMatches, ids: matchingIds(project.id, projectMatches) };
+    })
+    .filter(({ projectMatches, ids }) => !term || projectMatches || ids.length > 0);
 
   return (
-    <div className="dusk-start">
-      <aside className="dusk-start-sidebar" inert={Boolean(preview)}>
-        <div className="dusk-start-brand drag-region">
-          <span className="dusk-start-mark">
-            <Trees size={20} aria-hidden="true" />
-          </span>
-          <div>
-            <div className="dusk-start-name">暮色</div>
-            <div className="dusk-start-subtitle">智能体工作台</div>
-          </div>
-        </div>
+    <div className="dusk-start" data-theme={theme}>
+      <aside className="dusk-start-sidebar">
+        <div className="dusk-window-clearance drag-region" aria-hidden="true" />
         <nav className="dusk-start-nav" aria-label="工作台导航">
           <button
             type="button"
-            aria-current={showModels ? undefined : 'page'}
+            aria-current={showModels || showRoster ? undefined : 'page'}
             onClick={() => {
-              if (!showModels) {
+              if (!showModels && !showRoster) {
                 setFolderId(undefined);
                 setShowHome(true);
               }
               setShowModels(false);
+              setShowRoster(false);
             }}
           >
             <MessagesSquare {...icons} /> 会话
           </button>
-          <button type="button" onClick={() => setPreview('/roster')}>
+          <button
+            type="button"
+            aria-current={showRoster ? 'page' : undefined}
+            onClick={() => {
+              setShowModels(false);
+              setShowRoster(true);
+            }}
+          >
             <LibraryBig {...icons} /> 智能体名册
           </button>
           <button
@@ -211,10 +328,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             aria-current={showModels ? 'page' : undefined}
             onClick={openModelSettings}
           >
-            <SlidersHorizontal {...icons} /> 模型设置
-          </button>
-          <button type="button" onClick={() => setPreview('/design')}>
-            <PanelsTopLeft {...icons} /> 设计画布
+            <SlidersHorizontal {...icons} /> 基础配置
           </button>
         </nav>
         <nav className="dusk-start-history" aria-label="项目与会话">
@@ -227,6 +341,14 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
               onChange={(event) => setQuery(event.target.value)}
             />
           </label>
+          {term &&
+            temporary.length === 0 &&
+            projectRows.length === 0 &&
+            archivedRows.length === 0 && (
+              <p className="dusk-history-empty" role="status">
+                没有找到匹配的项目或会话
+              </p>
+            )}
           <section aria-label="临时会话">
             <div className="dusk-history-heading">
               <h2>
@@ -245,9 +367,9 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             </div>
             {temporary.length ? (
               <ul>{temporary}</ul>
-            ) : (
+            ) : !term ? (
               <p className="dusk-history-empty">还没有临时会话</p>
-            )}
+            ) : null}
           </section>
           <section className="dusk-start-projects" aria-label="项目列表">
             <div className="dusk-history-heading">
@@ -265,39 +387,52 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             </div>
             {!folders.length && <p className="dusk-history-empty">还没有打开项目</p>}
             <ul>
-              {folders.map((project) => {
+              {projectRows.map(({ project, name, ids }) => {
                 const open =
                   Boolean(term) || (expanded[project.id] ?? project.id === active?.projectId);
-                const name = projectDisplayName(project);
-                const projectMatches = `${name} ${project.path}`.toLocaleLowerCase().includes(term);
-                const rows = open ? sessionRows(project.id, projectMatches) : [];
-                if (term && !projectMatches && rows.length === 0) return null;
+                const rows = open ? sessionRows(ids) : [];
                 const Chevron = open ? ChevronDown : ChevronRight;
                 const FolderIcon = open ? FolderOpen : Folder;
                 return (
                   <li key={project.id}>
-                    <div className="dusk-project-item">
-                      <button
-                        type="button"
-                        className="dusk-session-row"
-                        aria-expanded={open}
-                        title={project.path}
-                        onClick={() => setExpanded((ids) => ({ ...ids, [project.id]: !open }))}
-                      >
-                        <Chevron size={14} aria-hidden="true" />
-                        <FolderIcon {...icons} /> <span>{name}</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="dusk-history-tool"
-                        aria-label={`在${name}新建会话`}
-                        title={`在${name}新建会话`}
-                        disabled={pending}
-                        onClick={() => start(project.id)}
-                      >
-                        <Plus {...icons} />
-                      </button>
-                    </div>
+                    <ContextMenu>
+                      <ContextMenuTrigger
+                        render={
+                          <div className="dusk-project-item">
+                            <button
+                              type="button"
+                              className="dusk-session-row"
+                              aria-expanded={open}
+                              title={project.path}
+                              onClick={() =>
+                                setExpanded((ids) => ({ ...ids, [project.id]: !open }))
+                              }
+                            >
+                              <Chevron size={14} aria-hidden="true" />
+                              <FolderIcon {...icons} /> <span>{name}</span>
+                            </button>
+                            <button
+                              type="button"
+                              className="dusk-history-tool"
+                              aria-label={`在${name}新建会话`}
+                              title={`在${name}新建会话`}
+                              disabled={pending}
+                              onClick={() => start(project.id)}
+                            >
+                              <Plus {...icons} />
+                            </button>
+                          </div>
+                        }
+                      />
+                      <ContextMenuPopup className="min-w-36">
+                        <ContextMenuItem
+                          disabled={pending}
+                          onClick={() => removeProjectFromList(project.id)}
+                        >
+                          <Archive {...icons} /> 移除项目
+                        </ContextMenuItem>
+                      </ContextMenuPopup>
+                    </ContextMenu>
                     {open && (
                       <ul className="dusk-project-sessions">
                         {rows.length ? rows : <li className="dusk-history-empty">还没有会话</li>}
@@ -308,28 +443,52 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
               })}
             </ul>
           </section>
+          {archivedRows.length > 0 && (
+            <section aria-label="已归档" className="dusk-start-projects">
+              <div className="dusk-history-heading">
+                <h2>已归档</h2>
+              </div>
+              <ul>{archivedRows}</ul>
+            </section>
+          )}
         </nav>
+        <div className="dusk-theme-picker" role="group" aria-label="界面主题">
+          <button type="button" aria-pressed={theme === 'light'} onClick={() => setTheme('light')}>
+            <Sun {...icons} />
+            浅色
+          </button>
+          <button type="button" aria-pressed={theme === 'dark'} onClick={() => setTheme('dark')}>
+            <Moon {...icons} />
+            深色
+          </button>
+        </div>
         <div className="dusk-start-footer">
           <span aria-hidden="true">暮</span>
-          <div>
-            本地工作区<div className="dusk-start-subtitle">桌面原型</div>
-          </div>
+          <div>本地工作区</div>
         </div>
       </aside>
-      <main className="dusk-start-main" inert={Boolean(preview)}>
-        {showModels ? (
+      <main className="dusk-start-main">
+        {error && (
+          <p role="alert" className="dusk-start-error px-8">
+            {error}
+          </p>
+        )}
+        {ready && showRoster ? (
+          <DuskRosterPage chromeKind={chromeKind} onBack={() => setShowRoster(false)} />
+        ) : showModels ? (
           <DuskModels
             chromeKind={chromeKind}
             onBack={() => setShowModels(false)}
-            onImages={() => setPreview('/image-models')}
+            key={modelTab}
+            mode={modelTab}
+            onTabChange={setModelTab}
           />
         ) : ready && active ? (
           <ChatView
             dusk={{
               chromeKind,
-              onInvite: () => setPreview('/invite'),
-              onRoster: () => setPreview('/roster'),
               onModels: openModelSettings,
+              onRoster: () => setShowRoster(true),
             }}
           />
         ) : ready ? (
@@ -337,6 +496,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             <header className="dusk-start-header drag-region" data-enso="title-bar">
               {folder ? <FolderOpen {...icons} /> : <Trees {...icons} />}
               <span>{scope}</span>
+              <DuskActivityToggle />
               <WindowControls kind={chromeKind} />
             </header>
             {folder ? (
@@ -347,7 +507,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
                 </section>
                 <section className="dusk-folder-empty" aria-label="尚未创建会话">
                   <h2>这里还没有会话</h2>
-                  <p>可以围绕同一个目录开多个会话，每场分别邀请伙伴、设置首领。</p>
+                  <p>可以围绕同一个目录开多个会话，并分别设置会话主控。</p>
                   <button
                     type="button"
                     className="dusk-welcome-primary"
@@ -357,11 +517,57 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
                     <Plus {...icons} /> 在本目录新建会话
                   </button>
                 </section>
-                {error && (
-                  <p role="alert" className="dusk-start-error">
-                    {error}
+              </div>
+            ) : theme === 'light' ? (
+              <div className="dusk-light-welcome">
+                <div className="dusk-light-home-grid">
+                  <section aria-labelledby="dusk-welcome-title">
+                    <h1 id="dusk-welcome-title">欢迎来到暮色</h1>
+                    <p>
+                      打开一个项目，或者先聊一件事。
+                      <br />
+                      需要时，再邀请传奇和集群一起参与。
+                    </p>
+                    <div className="dusk-welcome-actions">
+                      {scratchEnabled && (
+                        <button
+                          type="button"
+                          className="dusk-welcome-primary"
+                          disabled={!scratch || pending}
+                          onClick={() => start(scratch?.id)}
+                        >
+                          <MessageSquareDashed {...icons} />
+                          新建临时会话
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className={scratchEnabled ? 'dusk-welcome-quiet' : 'dusk-welcome-primary'}
+                        disabled={pending}
+                        onClick={openDirectory}
+                      >
+                        <FolderOpen {...icons} />
+                        打开项目目录
+                      </button>
+                    </div>
+                    <p className="dusk-light-home-hint">临时会话不使用项目文件。</p>
+                  </section>
+                  <figure className="dusk-mist-window">
+                    <div>
+                      <img src={forest} alt="暮色森林里横跨水面的桥" />
+                    </div>
+                    <figcaption>暮色森林 · 桥边</figcaption>
+                  </figure>
+                </div>
+                <footer>
+                  <p>项目会话和历史按目录归在一起。</p>
+                  <p>
+                    {defaultModel ? '可在设置中调整默认模型。' : '还没配置对话模型，可以稍后设置。'}{' '}
+                    <button type="button" onClick={openModelSettings}>
+                      基础配置
+                    </button>
                   </p>
-                )}
+                </footer>
               </div>
             ) : (
               <div className="dusk-start-content">
@@ -412,49 +618,16 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
                         ? '可在设置中调整默认模型。'
                         : '还没配置对话模型。先建项目或会话，之后再配置也可以。'}
                       <button type="button" onClick={openModelSettings}>
-                        模型设置
+                        基础配置
                       </button>
                     </p>
-                    <button
-                      type="button"
-                      className="dusk-welcome-example"
-                      onClick={() => setPreview('/session-preview')}
-                    >
-                      体验示例：桥边初会 <ArrowRight {...icons} />
-                    </button>
                   </div>
-                  {error && (
-                    <p role="alert" className="dusk-start-error">
-                      {error}
-                    </p>
-                  )}
                 </div>
               </div>
             )}
           </>
         ) : null}
       </main>
-      {preview && (
-        <div
-          className="dusk-start-preview"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`${previewTitle[preview]} · 交互原型`}
-          onKeyDown={(event) => event.key === 'Escape' && setPreview(undefined)}
-        >
-          <div className="dusk-preview-strip">
-            <span>交互原型 · 仅供预览</span>
-            <button type="button" onClick={() => setPreview(undefined)}>
-              返回工作台
-            </button>
-          </div>
-          <iframe
-            title={previewTitle[preview]}
-            sandbox="allow-scripts"
-            src={`${prototypeUrl}#${preview}`}
-          />
-        </div>
-      )}
     </div>
   );
 }

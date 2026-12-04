@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 let dir: string;
 vi.mock('electron', () => ({
   app: { getPath: () => dir },
-  safeStorage: { isAsyncEncryptionAvailable: async () => false },
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (text: string) => Buffer.from(`fixture:${text}`, 'utf-8'),
+    decryptStringAsync: async (data: Buffer) => {
+      const text = data.toString('utf-8');
+      if (!text.startsWith('fixture:')) throw new Error('invalid fixture');
+      return { result: text.slice('fixture:'.length), shouldReEncrypt: false };
+    },
+  },
 }));
 
 beforeEach(() => {

@@ -1,3 +1,4 @@
+import { isDuskImageProvider } from './imageGeneration';
 import { eligibleOauthPoolAccountKeys, isOauthAccountPool } from './oauthAccountPool';
 import { isClassifierOnlyProvider } from './providerCatalog';
 import type { ModelProvider } from './types';
@@ -38,6 +39,7 @@ export type DeterministicModelUnavailability =
   | 'provider-missing'
   | 'provider-disabled'
   | 'classifier-only'
+  | 'image-only'
   | 'model-missing'
   | 'model-disabled'
   | 'api-key-missing'
@@ -145,6 +147,7 @@ export function modelUsability(
   if (!provider) return 'provider-missing';
   if (!provider.enabled) return 'provider-disabled';
   if (isClassifierOnlyProvider(provider)) return 'classifier-only';
+  if (isDuskImageProvider(provider.id)) return 'image-only';
   const model = provider.models.find((entry) => entry.id === selection.modelId);
   if (!model) return 'model-missing';
   if (model.enabled === false) return 'model-disabled';

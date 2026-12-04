@@ -67,6 +67,25 @@ export interface FilesWorkspaceRequest {
   rel?: string;
 }
 
+export interface DuskSessionArtifact {
+  id: string;
+  name: string;
+  kind: 'file' | 'image';
+}
+
+/** 临时会话的目录外产物；renderer 不提交绝对路径。 */
+export type DuskSessionArtifactsRequest = Pick<
+  FilesWorkspaceRequest,
+  'conversationId' | 'projectId'
+> &
+  ({ operation: 'list' } | { operation: 'read-image' | 'reveal'; id: string });
+
+export type DuskSessionArtifactsResult =
+  | { ok: true; kind: 'list'; items: DuskSessionArtifact[] }
+  | { ok: true; kind: 'image'; dataUrl: string }
+  | { ok: true; kind: 'revealed' }
+  | { ok: false; error: string };
+
 export type FilesSearchMode = 'names' | 'content';
 
 export interface FilesSearchRequest {

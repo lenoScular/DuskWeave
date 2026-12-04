@@ -1,4 +1,4 @@
-import type { RendererContents } from '@platform';
+import { ipcMain, type RendererContents } from '@platform';
 import { IPC_CHANNELS } from '@shared/types';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => {
     uiContents,
     mainWindow,
     statusListener: null as ((status: unknown) => void) | null,
+    openCredentials: vi.fn(async () => {}),
   };
 });
 
@@ -43,12 +44,26 @@ vi.mock('../services/pairGuest', () => ({
   }),
 }));
 
+vi.mock('../services/secureStores', () => ({ openPairGuestCredentials: mocks.openCredentials }));
+
 describe('registerNodesHandlers → renderer 推送目标', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     mocks.statusListener = null;
     const { registerNodesHandlers } = await import('./nodes');
     registerNodesHandlers();
+  });
+
+  it('仅可信窗口主动查看节点时解锁，启动状态订阅不解锁', async () => {
+    const handler = vi
+      .mocked(ipcMain.handle)
+      .mock.calls.find(([channel]) => channel === IPC_CHANNELS.NODES_LIST)?.[1];
+    expect(handler).toBeDefined();
+    await handler!({ sender: mocks.uiContents } as never);
+    await handler!({ sender: mocks.shellContents } as never, true);
+    expect(mocks.openCredentials).not.toHaveBeenCalled();
+    await handler!({ sender: mocks.uiContents } as never, true);
+    expect(mocks.openCredentials).toHaveBeenCalledOnce();
   });
 
   it('NODES_STATUS_CHANGED 发到 UI webContents，而不是 BrowserWindow 的空壳', () => {

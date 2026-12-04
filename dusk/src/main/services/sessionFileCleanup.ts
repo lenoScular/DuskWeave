@@ -2,7 +2,13 @@ import { readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { conversationCwd } from '@shared/conversationCwd';
 import { removeChildRuns } from './childRunCatalog';
+import { DuskCanvasStore } from './duskCanvas';
 import { removePastedTextFiles } from './pastedTextFiles';
+
+let removeAndroidSession: ((id: string) => Promise<void>) | undefined;
+export function setAndroidSessionCleanup(cleanup: (id: string) => Promise<void>): void {
+  removeAndroidSession = cleanup;
+}
 
 export interface RemoveConversationSessionFilesOptions {
   sessionDir: string;
@@ -62,6 +68,8 @@ export function removeConversationSessionFiles(
   }
   removePastedTextFiles(root, id);
   removeChildRuns(root, id);
+  new DuskCanvasStore(root).remove(id);
+  void removeAndroidSession?.(id).catch(() => {});
   // 未投递的完成通知：pending-notifications/<encodeURIComponent(sessionId)>.json
   const pendingRoot = path.join(root, 'pending-notifications');
   let pendingEntries: string[] = [];

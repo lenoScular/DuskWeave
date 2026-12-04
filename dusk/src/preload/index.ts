@@ -1,3 +1,8 @@
+import type {
+  AndroidEmulatorEvent,
+  AndroidEmulatorRequest,
+  AndroidEmulatorResult,
+} from '@shared/androidEmulator';
 import type { BotTemplateLibrary } from '@shared/bots/templateLibrary';
 import type {
   BtwAbortRequest,
@@ -9,6 +14,7 @@ import type {
 import type { AgentTypeRegistrySnapshot } from '@shared/builtinAgents';
 import type { CaCertStatus } from '@shared/caCert';
 import type { DropShelfDelivery } from '@shared/dropShelf';
+import type { DuskCanvasRequest, DuskCanvasResponse } from '@shared/duskCanvas';
 import type { ElevationRequestView } from '@shared/elevation';
 import type { InterruptedTurn } from '@shared/exitInterrupt';
 import type {
@@ -85,6 +91,8 @@ import type {
   ConfigSyncOpenResult,
   ConfigSyncPreviewOptions,
   ConfigSyncPreviewResult,
+  DuskSessionArtifactsRequest,
+  DuskSessionArtifactsResult,
   FilesAbsResult,
   FilesFetchRemoteImageResult,
   FilesListResult,
@@ -288,6 +296,11 @@ import type { UpdateChannel } from '@shared/updater/channel';
 import type { AutoRestartMode } from '@shared/updater/idleRestart';
 import type { BotUsageOverviewResult, BotUsageSummaryResult } from '@shared/usage/botUsage';
 import type { UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
+import {
+  VETTA_DESIGN_CHANNEL,
+  type VettaDesignCommand,
+  type VettaDesignResult,
+} from '@shared/vettaDesign';
 import type { TitleBarAppearance } from '@shared/windowControls';
 import type {
   WorkspaceSearchQueryRequest,
@@ -309,6 +322,10 @@ function parseRestartOverlay(value: unknown): RestartOverlayState | null {
 }
 
 const electronAPI = {
+  vettaDesign: (request: VettaDesignCommand): Promise<VettaDesignResult> =>
+    ipcRenderer.invoke(VETTA_DESIGN_CHANNEL, request),
+  duskCanvas: (request: DuskCanvasRequest): Promise<DuskCanvasResponse> =>
+    ipcRenderer.invoke(IPC_CHANNELS.DUSK_CANVAS, request),
   env: {
     platform: process.platform,
   },
@@ -1142,6 +1159,10 @@ const electronAPI = {
       path: string;
     }): Promise<FilesMutateResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.FILES_REVEAL_EXTERNAL, request),
+    duskSessionArtifacts: (
+      request: DuskSessionArtifactsRequest
+    ): Promise<DuskSessionArtifactsResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.FILES_DUSK_SESSION_ARTIFACTS, request),
     search: (request: FilesSearchRequest): Promise<FilesSearchResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.FILES_SEARCH_WORKSPACE, request),
     /** 聊天文件链接批量判定能否打开（单批 ≤ 200） */
@@ -1650,7 +1671,10 @@ const electronAPI = {
 
   /** 连接到节点：本机作为 guest 连别的 EnsoCode 桌面（密钥与连接在 main） */
   nodes: {
-    list: (): Promise<NodesStatus> => ipcRenderer.invoke(IPC_CHANNELS.NODES_LIST),
+    list: (activate = false): Promise<NodesStatus> =>
+      activate
+        ? ipcRenderer.invoke(IPC_CHANNELS.NODES_LIST, true)
+        : ipcRenderer.invoke(IPC_CHANNELS.NODES_LIST),
     /** 粘贴对方的配对链接（https 或 enso://） */
     pair: (inviteUri: string): Promise<NodePairResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.NODES_PAIR, inviteUri),
@@ -1961,6 +1985,15 @@ const electronAPI = {
       return () => ipcRenderer.removeListener(IPC_CHANNELS.TERMINAL_EXIT, listener);
     },
   },
+  androidEmulator: {
+    request: (input: AndroidEmulatorRequest): Promise<AndroidEmulatorResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.ANDROID_EMULATOR_REQUEST, input),
+    onEvent: (callback: (event: AndroidEmulatorEvent) => void): (() => void) => {
+      const listener = (_: unknown, event: AndroidEmulatorEvent) => callback(event);
+      ipcRenderer.on(IPC_CHANNELS.ANDROID_EMULATOR_EVENT, listener);
+      return () => ipcRenderer.removeListener(IPC_CHANNELS.ANDROID_EMULATOR_EVENT, listener);
+    },
+  },
   browser: {
     /** 面板可见时报矩形（CSS px）；不可见传 null。covered：有 HTML 浮层压在网页上 */
     setViewport: (
@@ -1992,6 +2025,12 @@ const electronAPI = {
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_GO_FORWARD, tabId),
     reload: (tabId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_RELOAD, tabId),
+    userControl: (
+      tabId: string,
+      conversationId: string,
+      action: 'stop' | 'open-external'
+    ): Promise<{ ok: boolean }> =>
+      ipcRenderer.invoke(IPC_CHANNELS.BROWSER_USER_CONTROL, tabId, conversationId, action),
     closeTab: (tabId: string): Promise<void> =>
       ipcRenderer.invoke(IPC_CHANNELS.BROWSER_CLOSE_TAB, tabId),
     closeSession: (conversationId: string): Promise<void> =>

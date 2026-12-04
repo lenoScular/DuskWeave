@@ -10,7 +10,7 @@ function appKey(app: ComputerAllowedApp): string {
 }
 
 /** computer 的「始终允许」名单；首次操作某个 app 时由系统弹窗询问，这里只查看与撤销 */
-export function ComputerAllowedApps() {
+export function ComputerAllowedApps({ dusk = false }: { dusk?: boolean }) {
   const { t } = useI18n();
   const [apps, setApps] = useState<ComputerAllowedApp[] | null>(null);
   const allowAll = useSettingsStore((state) => state.computerAllowAllApps);
@@ -35,9 +35,11 @@ export function ComputerAllowedApps() {
     <div className="space-y-2" data-settings-row="tools.computerApps">
       <p className="font-medium text-sm">{t('Apps the AI may control')}</p>
       <p className="text-muted-foreground text-xs">
-        {t(
-          'The first time the AI clicks or types in an app, EnsoCode asks you. Apps you always allow are listed here; it can then read everything in their windows.'
-        )}
+        {dusk
+          ? '智能体首次在某个应用内点击或输入时，暮色会询问你。你可以在下方查看并撤销「始终允许」的应用。'
+          : t(
+              'The first time the AI clicks or types in an app, EnsoCode asks you. Apps you always allow are listed here; it can then read everything in their windows.'
+            )}
       </p>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">

@@ -142,6 +142,39 @@ describe('SecureJsonFile', () => {
     warn.mockRestore();
   });
 
+  it.skipIf(process.platform !== 'darwin')('macOS 钥匙串不可用时不新建明文凭据文件', async () => {
+    const store = new SecureJsonFile(
+      file,
+      () => [] as string[],
+      (raw) => (Array.isArray(raw) ? raw : [])
+    );
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await store.set(['should-not-write']);
+      expect(() => statSync(file())).toThrow();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('系统拒绝解密时不覆盖旧档，即使可用性检查成功', async () => {
+    writeFileSync(file(), 'enc:["preserved"]');
+    const store = open({
+      ...codec(),
+      decrypt: vi.fn(async () => {
+        throw new Error('access denied');
+      }),
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      await store.ready();
+      await store.set(['retry']);
+      expect(readFileSync(file(), 'utf-8')).toBe('enc:["preserved"]');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
   it('钥匙串不可用时不拿明文覆盖读不出的旧加密文件', async () => {
     writeFileSync(file(), 'enc:["paired"]');
     const store = open(codec(false));

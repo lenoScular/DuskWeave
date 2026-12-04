@@ -1,6 +1,7 @@
 import { type AccentColor, resolveAccentColor } from '@shared/accentColor';
 import { normalizeChatTypography } from '@shared/chatTypography';
 import { resolveCompactStrategy } from '@shared/compactStrategy';
+import { resolveDuskRoster } from '@shared/duskRoster';
 import { normalizeContextMenuOpen, normalizeFileOpenRules } from '@shared/fileOpening';
 import { extractModelOverrides, referencedModelIds } from '@shared/modelDirectory';
 import { STATUS_LINE_PRESETS, STATUS_LINE_SEGMENT_IDS } from '@shared/statusLine';
@@ -84,6 +85,7 @@ export function mergeSettingsState<T extends { editMode: EditMode; accentColor: 
     ...fileOpening,
     ...contextMenuOpening,
     ...chatTypography,
+    ...('duskRoster' in source ? { duskRoster: resolveDuskRoster(source.duskRoster).config } : {}),
     ...theme,
     ...('borderOpacity' in source
       ? {

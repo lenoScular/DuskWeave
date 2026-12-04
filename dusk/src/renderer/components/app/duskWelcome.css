@@ -40,41 +40,12 @@
   display: flex;
   min-height: 0;
   flex-direction: column;
-  padding: 24px 16px 16px;
+  padding: 0 16px 16px;
   border-right: 1px solid color-mix(in srgb, var(--dusk-line) 65%, transparent);
   background: var(--dusk-rail);
 }
 
-.dusk-start-brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 32px;
-  padding: 0 8px;
-}
-
-.dusk-start-mark {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  place-items: center;
-  border: 1px solid color-mix(in srgb, var(--dusk-primary) 30%, transparent);
-  border-radius: var(--dusk-radius);
-  background: var(--dusk-stamp);
-  color: var(--dusk-primary);
-}
-
-.dusk-start-name {
-  font: 26px/1 var(--dusk-display);
-}
-
-.dusk-start-subtitle {
-  margin-top: 4px;
-  color: var(--dusk-quiet);
-  font-size: 12px;
-  line-height: 16px;
-}
+.dusk-window-clearance { height: 56px; flex: none; }
 
 .dusk-start-nav { display: grid; gap: 4px; }
 
@@ -149,6 +120,12 @@
 .dusk-project-item .dusk-session-row { font-weight: 600; }
 .dusk-project-item .dusk-session-row svg:nth-child(2) { color: var(--dusk-primary); }
 .dusk-project-sessions { margin: 2px 0 0 14px; padding-left: 8px; border-left: 1px solid var(--dusk-line); }
+
+.dusk-session-entry { display: flex; min-width: 0; align-items: center; border-radius: var(--dusk-radius); }
+.dusk-session-entry:hover, .dusk-session-entry:focus-within { background: var(--dusk-panel); }
+.dusk-session-entry:has(.dusk-session-row[aria-current='true']) { background: var(--dusk-raised); }
+.dusk-session-entry > .dusk-session-row { flex: 1; }
+.dusk-session-entry > .dusk-history-tool { width: 24px; height: 24px; margin-right: 2px; }
 
 .dusk-session-row {
   display: flex;
@@ -268,7 +245,6 @@
 .dusk-welcome-links p { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; color: var(--dusk-muted); font-size: 12px; line-height: 16px; }
 .dusk-welcome-links p svg { color: var(--dusk-quiet); }
 .dusk-welcome-links p button { color: var(--dusk-primary); }
-.dusk-welcome-example { display: inline-flex; align-items: center; gap: 6px; color: var(--dusk-iris); white-space: nowrap; }
 .dusk-welcome-links button:hover { text-decoration: underline; }
 .dusk-start-error { margin-top: 12px; color: #f1aebd; overflow-wrap: anywhere; }
 
@@ -279,18 +255,6 @@
 .dusk-folder-empty h2 { font-size: 18px; font-weight: 600; }
 .dusk-folder-empty p { margin-top: 8px; color: var(--dusk-muted); }
 .dusk-folder-empty button { height: 36px; margin-top: 16px; padding: 0 14px; }
-
-.dusk-start-preview {
-  position: absolute;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  background: var(--dusk-surface);
-}
-.dusk-preview-strip { display: flex; height: 44px; flex: none; align-items: center; justify-content: space-between; padding: 0 24px 0 96px; border-bottom: 1px solid var(--dusk-line); color: var(--dusk-muted); font-size: 12px; }
-.dusk-preview-strip button { color: var(--dusk-primary); }
-.dusk-start-preview iframe { width: 100%; min-height: 0; flex: 1; border: 0; }
 
 @media (max-width: 940px) {
   .dusk-start-content { padding: 24px; }

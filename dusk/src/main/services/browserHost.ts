@@ -650,6 +650,26 @@ export class BrowserHost {
     tab.view.webContents.reload();
   }
 
+  stopUserNavigation(tabId: string, sessionId: string): boolean {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.ownerSessionId !== sessionId || tab.locked) return false;
+    this.tabClaims.userTookOver(tabId);
+    tab.view.webContents.stop();
+    return true;
+  }
+
+  externalUrlForTab(tabId: string, sessionId: string): string | null {
+    const tab = this.tabs.get(tabId);
+    if (!tab || tab.ownerSessionId !== sessionId || tab.locked) return null;
+    const raw = tab.view.webContents.getURL();
+    if (!/^https?:\/\//iu.test(raw)) return null;
+    try {
+      return assertAllowedUrl(raw).href;
+    } catch {
+      return null;
+    }
+  }
+
   async closeTab(tabId: string): Promise<void> {
     const tab = this.tabs.get(tabId);
     if (!tab) return;
