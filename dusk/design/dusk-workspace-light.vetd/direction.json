@@ -1,0 +1,155 @@
+{
+	"version": 1,
+	"mode": "app",
+	"input": {
+		"brief": "Light-theme variant of the existing DuskWeave macOS multi-agent workbench, using luminous white-to-blue-violet frosted glass while preserving all original navigation, roles, data and interactions.",
+		"screens": [
+			"空白主页",
+			"会话与邀请",
+			"智能体名册和角色档案",
+			"模型与生图设置",
+			"设计画布"
+		],
+		"keep": [],
+		"avoid": [],
+		"product": "desktop"
+	},
+	"seed": 461432792,
+	"at": "2026-12-01T03:37:55.898Z",
+	"options": [
+		"bridge-window",
+		"role-index",
+		"shared-table"
+	],
+	"choice": {
+		"proposalId": "bridge-window"
+	},
+	"allow": [
+		"tell-glass",
+		"tell-gradient",
+		"tell-gradient-text"
+	],
+	"intent": {
+		"stated": {
+			"mood": "高级清爽，白色主题，毛玻璃质感，白色到蓝紫渐变；保留暮色原有功能，空白主页可重排",
+			"colour": "白为主，淡蓝至蓝紫",
+			"emphasis": "未开启聊天的空白主页重新设计排版；其余页面保留功能与布局",
+			"brand": "暮色",
+			"boldness": "restrained"
+		},
+		"questions": [],
+		"answers": null
+	},
+	"obvious": "A generic lavender dashboard with a grid of translucent feature tiles, small system headings and purple buttons everywhere.",
+	"proposals": [
+		{
+			"id": "bridge-window",
+			"name": "桥边雾窗",
+			"idea": "On these screens, DuskWeave's original forest bridge becomes a luminous frosted window, with the conversation and project entry points beside it.",
+			"departs": "The original illustration anchors the home, not a grid of unrelated glass cards. Working screens retain calm readable surfaces and their original arrangements.",
+			"theme": "light",
+			"colours": {
+				"ground": "#f8faff",
+				"panel": "#ffffff",
+				"text": "#212840",
+				"muted": "#52607a",
+				"accent": "#3d4c99",
+				"onAccent": "#ffffff",
+				"extra": {
+					"ice": "#e8f1ff",
+					"lavender": "#e8dffb"
+				}
+			},
+			"type": {
+				"display": "EB Garamond",
+				"text": "Albert Sans",
+				"class": "serif-display"
+			},
+			"layout": "A large two-line serif headline on the left, one tall picture window on the right. Open folder and new conversation sit together. Persistent sidebar moves between chat, roster and settings.",
+			"radius": 12,
+			"shell": "sidebar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "glass",
+					"reason": "White frosted surfaces catch reflected riverside light."
+				},
+				{
+					"device": "gradient",
+					"reason": "The river blue and the illustrated iris-violet form a single soft field."
+				}
+			]
+		},
+		{
+			"id": "role-index",
+			"name": "白釉名册",
+			"idea": "On these screens, the two DuskWeave legends and two initial collectives become an index spine that carries the two ways of starting a session.",
+			"departs": "Detailed role labels form a typographic grid and glass is restricted to an index surface rather than generic cards.",
+			"theme": "light",
+			"colours": {
+				"ground": "#f9fcff",
+				"panel": "#ffffff",
+				"text": "#1d293b",
+				"muted": "#4f6174",
+				"accent": "#285947",
+				"onAccent": "#ffffff",
+				"extra": {}
+			},
+			"type": {
+				"display": "Hanken Grotesk",
+				"text": "Albert Sans",
+				"class": "grotesk-tight"
+			},
+			"layout": "A large title and the first actions read downward along one left-aligned spine; a role index occupies the right. Existing navigation keeps chat, settings and profiles available.",
+			"radius": 8,
+			"shell": "sidebar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "glass",
+					"reason": "The index is made of thin porcelain-like frosted glass."
+				},
+				{
+					"device": "gradient",
+					"reason": "A narrow blue-to-violet reflection travels along the edge of the porcelain."
+				}
+			]
+		},
+		{
+			"id": "shared-table",
+			"name": "会话白台",
+			"idea": "On these screens, the invitation ritual and named speakers of DuskWeave become one long conversation table, with its two routes to begin arranged along a shared baseline.",
+			"departs": "A quiet horizontal surface replaces the feature grid, and type encourages starting a task rather than scanning metrics.",
+			"theme": "light",
+			"colours": {
+				"ground": "#fcfaff",
+				"panel": "#ffffff",
+				"text": "#292239",
+				"muted": "#5e516f",
+				"accent": "#633782",
+				"onAccent": "#ffffff",
+				"extra": {}
+			},
+			"type": {
+				"display": "Newsreader",
+				"text": "Public Sans",
+				"class": "serif-light-large"
+			},
+			"layout": "A large serif headline is centered on a wide frosted top surface. Under it sit the existing project and conversation actions on a single baseline, and the sidebar links to all original tools.",
+			"radius": 16,
+			"shell": "sidebar",
+			"breaks": "",
+			"devices": [
+				{
+					"device": "glass",
+					"reason": "The start surface reads as one piece of polished frost rather than separate widgets."
+				},
+				{
+					"device": "gradient",
+					"reason": "White light falls toward ice blue and lavender at the far edge of the table."
+				}
+			]
+		}
+	],
+	"redraws": []
+}
