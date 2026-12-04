@@ -1,6 +1,6 @@
 {
   "name": "duskweave",
-  "version": "0.3.12",
+  "version": "0.3.37",
   "description": "暮色：本地多智能体工作台，基于 EnsoCode",
   "main": "./out/main/index.js",
   "bin": {
@@ -27,6 +27,7 @@
     "harbor:eval": "node scripts/harbor-eval.mjs",
     "generate:themes": "npx tsx scripts/generate-themes.ts",
     "rtk:prepare": "node scripts/prepare-rtk.mjs",
+    "vetta:prepare": "node scripts/prepare-vetta-design.mjs",
     "knowledge:check": "npx tsx scripts/knowledge.ts check",
     "knowledge:clean": "npx tsx scripts/knowledge.ts clean",
     "knowledge:compact": "npx tsx scripts/knowledge.ts compact",

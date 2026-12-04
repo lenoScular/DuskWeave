@@ -67,6 +67,7 @@
       "!.hce",
       "!local-plugins",
       "!temp",
+      "!!vendor/open-vetta-design",
       "!docs/project-history/**/*.html",
       "!!design",
       "!packages/relay-go/frontend/assets",
@@ -102,6 +103,7 @@
       "includes": [
         "src/main/**/*.test.ts",
         "src/main/ipc/desktop.ts",
+        "src/main/ipc/vettaDesign.desktop.ts",
         "src/main/ipc/window.ts",
         "src/main/ipc/extensionPlugins.desktop.ts",
         "src/main/ipc/browser.ts",

@@ -3,6 +3,16 @@ productName: 暮色
 directories:
   buildResources: build
 extraResources:
+  - from: resources/android-emulator
+    to: android-emulator
+  - from: vendor/open-vetta-design
+    to: open-vetta-design
+    filter:
+      - LICENSE
+      - NOTICE
+      - PORT.md
+      - engine/**
+      - history-runner/dist/runner.mjs
   # 配合 files 里的 sqlite-vec-windows-x64：from/to 拷进来的文件不吃 asarUnpack，
   # 而 loadExtension 读不了 asar 内的 dll，真实文件放到 app.asar.unpacked
   - from: node_modules/.pnpm/sqlite-vec-windows-x64@0.1.9/node_modules/sqlite-vec-windows-x64

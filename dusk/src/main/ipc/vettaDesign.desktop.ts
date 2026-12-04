@@ -1,0 +1,372 @@
+import { execFile } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { canvasId } from '@shared/duskCanvas';
+import {
+  isVettaDesignId,
+  isVettaEntryKey,
+  isVettaLease,
+  VETTA_DESIGN_CHANNEL,
+  VETTA_DESIGN_SCHEME,
+  type VettaDesignResult,
+} from '@shared/vettaDesign';
+import { app, BrowserWindow, dialog, ipcMain, protocol } from 'electron';
+import {
+  buildVettaPreview,
+  previewSites,
+  serveVettaPreview,
+  vendorRoot,
+} from '../desktop/vettaPreview';
+import { isMainRenderer } from '../services/renderers';
+import { scanVettaDesigns } from '../services/vettaDesignCatalog';
+import { getSourceAuthorityRegistry, pluginProjectRoot } from './agent';
+
+interface Lease {
+  token: string;
+  root: string;
+  sessionId: string;
+  owner: number;
+  work?: string;
+  building?: boolean;
+}
+const leases = new Map<string, Lease>();
+const watchedOwners = new Set<number>();
+const maxBytes = 16 * 1024 * 1024;
+class DesignError extends Error {}
+const fail = (error: string): VettaDesignResult => ({ ok: false, error });
+const ok = (value?: unknown): VettaDesignResult => ({ ok: true, value });
+
+function scope(sessionId: unknown): string {
+  if (!canvasId(sessionId)) throw new DesignError('请先开启一个项目会话。');
+  const registry = getSourceAuthorityRegistry();
+  const row = registry?.conversation(sessionId);
+  const project = row && registry?.project(row.projectId);
+  const root =
+    row &&
+    project?.state === 'active' &&
+    row.lifecycle !== 'ended' &&
+    !row.bot &&
+    project.kind !== 'ssh' &&
+    project.kind !== 'secretary' &&
+    pluginProjectRoot(sessionId);
+  if (!root) throw new DesignError('当前会话没有可访问的本地目录。');
+  return root;
+}
+
+async function inspect(root: string, key: string) {
+  const resolved = path.join(root, key);
+  const info = await lstat(resolved);
+  if ((await realpath(resolved)) !== resolved || (!info.isFile() && !info.isDirectory()))
+    throw new DesignError('设计稿不允许链接到其他位置。');
+  return { resolved, info };
+}
+
+async function entries(root: string, key: string, deep = false) {
+  const output: {
+    name: string;
+    path: string;
+    relPath: string;
+    kind: 'file' | 'directory';
+    isDirectory: boolean;
+  }[] = [];
+  let seen = 0;
+  async function visit(current: string, depth: number) {
+    const { resolved } = await inspect(root, current);
+    for (const entry of await readdir(resolved, { withFileTypes: true })) {
+      if (++seen > 5000) throw new DesignError('设计稿文件过多。');
+      const relPath = current ? `${current}/${entry.name}` : entry.name;
+      if (
+        !isVettaEntryKey(relPath) ||
+        entry.name === 'node_modules' ||
+        (deep && entry.name.startsWith('.'))
+      )
+        continue;
+      if (entry.isDirectory() || entry.isFile()) {
+        if (!deep || entry.isFile())
+          output.push({
+            name: entry.name,
+            path: relPath,
+            relPath,
+            kind: entry.isDirectory() ? 'directory' : 'file',
+            isDirectory: entry.isDirectory(),
+          });
+        if (deep && entry.isDirectory() && depth < 12) await visit(relPath, depth + 1);
+      }
+    }
+  }
+  await visit(key, 0);
+  return output;
+}
+
+function editable(key: string) {
+  return (
+    key === 'design.json' ||
+    key === '.notes.json' ||
+    key === 'theme.css' ||
+    key === 'DESIGN.md' ||
+    key === '.history/peek.json' ||
+    /^(?:frames|components|assets)\/.+/.test(key)
+  );
+}
+
+async function ensureFolder(root: string, key: string) {
+  let directory = root;
+  for (const part of key ? key.split('/') : []) {
+    directory = path.join(directory, part);
+    try {
+      await mkdir(directory, { mode: 0o700 });
+    } catch (error) {
+      if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error;
+    }
+    if ((await realpath(directory)) !== directory) throw new DesignError('设计目录链接不可写。');
+  }
+}
+
+async function runHistory(lease: Lease, raw: unknown) {
+  if (!raw || typeof raw !== 'object' || !('cmd' in raw) || typeof raw.cmd !== 'string')
+    throw new DesignError('历史参数错误。');
+  const row = Object.fromEntries(Object.entries(raw));
+  const cmd = raw.cmd;
+  if (!['init', 'commit', 'log', 'restore', 'status', 'checkout', 'show'].includes(cmd))
+    throw new DesignError('不支持此历史操作。');
+  const request: Record<string, unknown> = { cmd, dir: lease.root };
+  if (cmd === 'log') request.limit = 100;
+  if (typeof row.title === 'string') request.title = row.title.slice(0, 200);
+  if (row.skipManifestOnly === true) request.skipManifestOnly = true;
+  if (['restore', 'checkout', 'show'].includes(cmd)) {
+    if (typeof row.sha !== 'string' || !/^[a-f0-9]{40}$/.test(row.sha))
+      throw new DesignError('版本标识无效。');
+    request.sha = row.sha;
+  }
+  if (cmd === 'show') {
+    if (!isVettaEntryKey(row.filepath) || !row.filepath)
+      throw new DesignError('历史条目标识无效。');
+    request.filepath = row.filepath;
+  }
+  // The runner receives a validated command and a Main-derived root, never arbitrary argv.
+  const runner = path.join(vendorRoot(), 'history-runner', 'dist', 'runner.mjs');
+  if (process.platform !== 'darwin') throw new DesignError('此版本的设计历史隔离器需要 macOS。');
+  const exec = await realpath(process.execPath);
+  const appRoot = `${exec.split('.app/Contents/')[0]}.app`;
+  const sandbox =
+    '(version 1) (allow default) (deny network*) (deny file-write*) (allow file-write* (subpath (param "DESIGN")))';
+  const { stdout } = await promisify(execFile)(
+    '/usr/bin/sandbox-exec',
+    [
+      '-D',
+      `DESIGN=${lease.root}`,
+      '-p',
+      sandbox,
+      exec,
+      '--permission',
+      `--allow-fs-read=${appRoot}`,
+      `--allow-fs-read=${runner}`,
+      `--allow-fs-read=${lease.root}`,
+      `--allow-fs-write=${lease.root}`,
+      runner,
+      JSON.stringify(request),
+    ],
+    {
+      env: { ELECTRON_RUN_AS_NODE: '1', PATH: '/usr/bin:/bin' },
+      cwd: lease.root,
+      timeout: 30_000,
+      maxBuffer: 4 * 1024 * 1024,
+    }
+  );
+  const result: unknown = JSON.parse(stdout.trim());
+  if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
+    throw new DesignError('无法读取或保存设计版本。');
+  return result;
+}
+
+function dispose(lease: Lease) {
+  leases.delete(lease.token);
+  previewSites.delete(lease.token);
+  if (lease.work && !lease.building)
+    void rm(lease.work, { recursive: true, force: true }).catch(() => undefined);
+}
+
+export function registerVettaDesignHandlers(): void {
+  protocol.handle(VETTA_DESIGN_SCHEME, serveVettaPreview);
+  app.on('before-quit', () => {
+    for (const lease of leases.values()) dispose(lease);
+  });
+  ipcMain.handle(VETTA_DESIGN_CHANNEL, async (event, raw: unknown): Promise<VettaDesignResult> => {
+    if (
+      !event.senderFrame ||
+      event.senderFrame !== event.sender.mainFrame ||
+      !isMainRenderer(event.sender.id) ||
+      !raw ||
+      typeof raw !== 'object' ||
+      Array.isArray(raw)
+    )
+      return fail('画布请求不可用。');
+    const row = Object.fromEntries(Object.entries(raw));
+    try {
+      if (row.action === 'list' || row.action === 'open') {
+        const root = await realpath(scope(row.sessionId));
+        const catalog = await scanVettaDesigns(root);
+        if (row.action === 'list') return ok(catalog);
+        if (!canvasId(row.sessionId) || !isVettaDesignId(row.designId))
+          return fail('请从当前项目选择设计稿。');
+        const design = catalog.find((item) => item.id === row.designId);
+        if (!design) return fail('这份设计不在当前项目中。');
+        const { resolved } = await inspect(root, design.relativePath);
+        const owner = event.sender.id;
+        if (event.sender.isDestroyed()) return fail('会话已关闭。');
+        if ([...leases.values()].filter((lease) => lease.owner === owner).length >= 4)
+          return fail('同时打开的设计稿过多。');
+        const token = randomBytes(16).toString('hex');
+        const lease: Lease = { token, owner, root: resolved, sessionId: row.sessionId };
+        leases.set(token, lease);
+        if (!watchedOwners.has(owner)) {
+          watchedOwners.add(owner);
+          event.sender.once('destroyed', () => {
+            watchedOwners.delete(owner);
+            for (const openLease of leases.values())
+              if (openLease.owner === owner) dispose(openLease);
+          });
+        }
+        return ok({ lease: token, design });
+      }
+      const lease = isVettaLease(row.lease) ? leases.get(row.lease) : undefined;
+      if (!lease || lease.owner !== event.sender.id) return fail('设计稿已关闭。');
+      if (row.action === 'close') {
+        dispose(lease);
+        return ok();
+      }
+      const scoped = await realpath(scope(lease.sessionId));
+      const relative = path.relative(scoped, lease.root).split(path.sep).join('/');
+      if (!relative || !isVettaEntryKey(relative) || (await realpath(lease.root)) !== lease.root)
+        return fail('设计稿已离开当前项目。');
+      if (row.action === 'build') {
+        if (lease.building) return fail('画板正在构建。');
+        const root = path.join(app.getPath('userData'), 'vetta-preview');
+        await mkdir(root, { recursive: true, mode: 0o700 });
+        lease.building = true;
+        let work: string | undefined;
+        try {
+          work = await realpath(await mkdtemp(path.join(root, 'build-')));
+          const site = await buildVettaPreview(lease.root, work);
+          if (leases.get(lease.token) !== lease) return fail('设计稿已关闭。');
+          if (lease.work)
+            void rm(lease.work, { recursive: true, force: true }).catch(() => undefined);
+          lease.work = work;
+          work = undefined;
+          previewSites.set(lease.token, site);
+          return ok();
+        } catch (error) {
+          console.warn('[设计画布] 编译失败', error instanceof Error ? error.message : error);
+          return fail('无法编译这份 .vetd，请检查设计源码及随包引擎。');
+        } finally {
+          lease.building = false;
+          if (work) await rm(work, { recursive: true, force: true });
+          if (!leases.has(lease.token) && lease.work)
+            await rm(lease.work, { recursive: true, force: true });
+        }
+      }
+      if (row.action === 'history') return ok(await runHistory(lease, row.request));
+      if (row.action === 'save') {
+        if (
+          typeof row.name !== 'string' ||
+          row.name !== path.basename(row.name) ||
+          row.name.length > 180 ||
+          typeof row.content !== 'string' ||
+          row.content.length > maxBytes
+        )
+          return fail('导出数据无效。');
+        const win = BrowserWindow.fromWebContents(event.sender);
+        const options = { defaultPath: row.name };
+        const result = await (win
+          ? dialog.showSaveDialog(win, options)
+          : dialog.showSaveDialog(options));
+        if (result.canceled || !result.filePath) return ok(null);
+        await writeFile(result.filePath, Buffer.from(row.content, 'base64'));
+        return ok(result.filePath);
+      }
+      if (!isVettaEntryKey(row.key)) return fail('设计条目标识无效。');
+      const key = row.key;
+      if (row.action === 'directory' || row.action === 'scan')
+        return ok(await entries(lease.root, key, row.action === 'scan'));
+      if (row.action === 'mkdir' || row.action === 'remove' || row.action === 'write') {
+        if (!key || !editable(key)) return fail('不允许修改这个设计条目。');
+        const folder = path.posix.dirname(key);
+        if (row.action === 'mkdir') {
+          await ensureFolder(lease.root, key);
+          return ok();
+        }
+        if (row.action === 'remove') {
+          const { resolved, info } = await inspect(lease.root, key);
+          if (!info.isFile()) return fail('不可删除目录。');
+          await rm(resolved);
+          return ok();
+        }
+        if (
+          typeof row.content !== 'string' ||
+          Buffer.byteLength(row.content) > maxBytes ||
+          (row.encoding !== undefined && row.encoding !== 'base64')
+        )
+          return fail('设计内容无效或过大。');
+        await ensureFolder(lease.root, folder === '.' ? '' : folder);
+        const dest = path.join(lease.root, key);
+        const temp = `${dest}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(temp, Buffer.from(row.content, row.encoding ?? 'utf8'), {
+            flag: 'wx',
+            mode: 0o600,
+          });
+          await rename(temp, dest);
+          return ok();
+        } finally {
+          await rm(temp, { force: true });
+        }
+      }
+      if (!['stat', 'read', 'binary'].includes(row.action)) return fail('不支持此画布请求。');
+      try {
+        const { resolved, info } = await inspect(lease.root, key);
+        if (row.action === 'stat')
+          return ok({
+            kind: info.isDirectory() ? 'directory' : 'file',
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          });
+        if (!info.isFile() || info.size > maxBytes) return fail('设计文件过大或不可读。');
+        const file = await open(
+          resolved,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+        );
+        try {
+          return ok({
+            content: (await file.readFile()).toString(row.action === 'binary' ? 'base64' : 'utf8'),
+          });
+        } finally {
+          await file.close();
+        }
+      } catch (error) {
+        if (
+          row.action === 'stat' &&
+          error instanceof Error &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        )
+          return ok(null);
+        throw error;
+      }
+    } catch (error) {
+      return fail(error instanceof DesignError ? error.message : '无法访问设计稿或预览。');
+    }
+  });
+}

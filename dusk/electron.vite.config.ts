@@ -66,12 +66,15 @@ export default defineConfig({
   },
   renderer: {
     plugins: [react(), tailwindcss()],
+    optimizeDeps: { exclude: ['@vetta-org/plugin-sdk'] },
     define: {
       'import.meta.env.VITE_APP_VERSION': JSON.stringify(pkg.version),
     },
     resolve: {
+      dedupe: ['react', 'react-dom'],
       alias: {
         '@': path.resolve(__dirname, 'src/renderer'),
+        '@vetta-org/plugin-sdk': path.resolve(__dirname, 'vendor/open-vetta-design/host-sdk.jsx'),
         '@shared': path.resolve(__dirname, 'src/shared'),
         '@enso/pair': pairAlias,
       },
