@@ -7,13 +7,13 @@ import path from 'node:path';
  */
 export const UPDATE_FEED = {
   provider: 'github',
-  owner: 'J3n5en',
-  repo: 'EnsoCode',
+  owner: 'lenoScular',
+  repo: 'DuskWeave',
   releaseType: 'draft',
 } as const;
 
 /** electron-builder 生成值：`${package.json name}-updater` */
-const UPDATER_CACHE_DIR_NAME = 'enso-code-updater';
+const UPDATER_CACHE_DIR_NAME = 'duskweave-updater';
 const APP_UPDATE_CONFIG_FILE = 'app-update.yml';
 
 export const releasesBaseUrl = `https://github.com/${UPDATE_FEED.owner}/${UPDATE_FEED.repo}/releases`;

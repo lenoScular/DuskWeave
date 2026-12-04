@@ -18,9 +18,13 @@ afterEach(() => {
 });
 
 describe('缺 app-update.yml 时退回内置 feed', () => {
-  it('暮色安装包未配置发布源', () => {
+  it('安装包发布源与内置 feed 一致', () => {
     const builder = parse(readFileSync(path.join(ROOT, 'electron-builder.yml'), 'utf8'));
-    expect(builder.publish).toBeNull();
+    expect(builder.publish).toMatchObject({
+      provider: UPDATE_FEED.provider,
+      owner: UPDATE_FEED.owner,
+      repo: UPDATE_FEED.repo,
+    });
   });
 
   it('正式包带 app-update.yml：返回 null，不写任何文件', () => {
@@ -39,7 +43,7 @@ describe('缺 app-update.yml 时退回内置 feed', () => {
     // 兼容层仍可解析归档的上游格式；暮色桌面不调用它。
     expect(parse(readFileSync(file as string, 'utf8'))).toEqual({
       ...UPDATE_FEED,
-      updaterCacheDirName: 'enso-code-updater',
+      updaterCacheDirName: 'duskweave-updater',
     });
   });
 

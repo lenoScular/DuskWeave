@@ -62,6 +62,7 @@ import {
 import type * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { UpdateButton } from '@/components/app/UpdateButton';
 import { useWindowChromeKind } from '@/components/app/WindowChrome';
 import { BackgroundTaskMarker } from '@/components/backgroundTasks/BackgroundTaskMarker';
 import { BackgroundTasksButton } from '@/components/backgroundTasks/BackgroundTasksButton';
@@ -1095,6 +1096,7 @@ export function Sidebar({
               <Smartphone className="h-4 w-4" />
             </button>
           )}
+          <UpdateButton className={ICON_BUTTON_CLASS} />
           <button
             type="button"
             data-enso="settings-button"
@@ -2014,6 +2016,7 @@ export function Sidebar({
               <Smartphone className="h-4 w-4" />
             </button>
           )}
+          <UpdateButton className={ICON_BUTTON_CLASS} />
           <button
             type="button"
             data-enso="settings-button"

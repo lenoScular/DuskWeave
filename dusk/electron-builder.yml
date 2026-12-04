@@ -104,6 +104,9 @@ asarUnpack:
   - node_modules/@vscode/ripgrep/bin/**
 mac:
   category: public.app-category.developer-tools
+  # 产物名固定 ASCII：latest-mac.yml 用 package.json 的 name 生成下载地址，
+  # 默认模板却用中文 productName，两边对不上会让一键更新找不到文件。
+  artifactName: ${name}-${version}-${arch}.${ext}
   extraResources:
     - from: build/bin/enso
       to: bin/enso
@@ -143,5 +146,10 @@ npmRebuild: false
 # 聚合 hook 仍会先调用 src/tooling/stripPackagedNatives.mjs，再放入目标架构 RTK。
 afterPack: ./scripts/after-pack.mjs
 afterSign: ./scripts/after-sign.mjs
-# 暮色首版不关联 EnsoCode 的正式更新和发布渠道。
-publish: null
+# 与 src/main/services/updater/updateFeed.ts 的 UPDATE_FEED 保持一致（单测守护）：
+# 打出的安装包才会带 app-update.yml，左下角一键更新据此读取 GitHub Releases。
+publish:
+  provider: github
+  owner: lenoScular
+  repo: DuskWeave
+  releaseType: draft

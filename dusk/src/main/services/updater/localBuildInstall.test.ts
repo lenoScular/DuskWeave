@@ -69,7 +69,7 @@ describe('手动安装入口', () => {
       { url: 'EnsoCode-0.3.12.dmg' },
     ],
   };
-  const base = 'https://github.com/J3n5en/EnsoCode/releases';
+  const base = 'https://github.com/lenoScular/DuskWeave/releases';
 
   it('Release 页面 + 对应架构的 DMG', () => {
     expect(manualInstallFor(info, 'arm64')).toEqual({

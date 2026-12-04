@@ -120,9 +120,9 @@ describe('本地 --dir 构建的自动更新', () => {
     expect(m.sent.at(-1)).toMatchObject({
       status: 'available',
       manualInstall: {
-        releaseUrl: 'https://github.com/J3n5en/EnsoCode/releases/tag/v0.3.12',
+        releaseUrl: 'https://github.com/lenoScular/DuskWeave/releases/tag/v0.3.12',
         downloadUrl:
-          'https://github.com/J3n5en/EnsoCode/releases/download/v0.3.12/EnsoCode-0.3.12-arm64.dmg',
+          'https://github.com/lenoScular/DuskWeave/releases/download/v0.3.12/EnsoCode-0.3.12-arm64.dmg',
       },
     });
     await service.downloadUpdate();
@@ -150,14 +150,18 @@ describe('本地 --dir 构建的自动更新', () => {
     expect(m.sent.at(-1)).toEqual({ status: 'error', error: 'net::ERR_INTERNET_DISCONNECTED' });
   });
 
-  it('正式包（有 app-update.yml）：不改 feed、不查签名，错误原样上报', async () => {
+  it('正式包（有 app-update.yml）：不改 feed；未签名仍只给手动入口', async () => {
     m.signature = 'adhoc';
     await initService(true);
     expect(m.updater.updateConfigPath).toBeUndefined();
-    expect(m.inspect).not.toHaveBeenCalled();
-    expect(m.updater.autoDownload).toBe(true);
+    expect(m.inspect).toHaveBeenCalled();
+    expect(m.updater.autoDownload).toBe(false);
     m.handlers.get('update-available')?.(INFO);
-    expect(m.sent.at(-1)).toEqual({ status: 'available', info: { version: '0.3.12' } });
+    expect(m.sent.at(-1)).toMatchObject({
+      status: 'available',
+      info: { version: '0.3.12' },
+      manualInstall: { version: '0.3.12' },
+    });
     m.handlers.get('update-downloaded')?.(INFO);
     m.handlers.get('error')?.(new Error(SIGNATURE_ERROR));
     // 下载完成后不再发别的状态（原行为）

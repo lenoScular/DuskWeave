@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { electronApp, optimizer } from '@electron-toolkit/utils';
 import type { AppExitReason } from '@shared/types/ipc';
+import { isUpdateChannel } from '@shared/updater/channel';
 import { app, BrowserWindow, crashReporter, dialog } from 'electron';
 import { syncDropShelf } from './desktop/dropShelf';
 import {
@@ -322,12 +323,14 @@ if (!gotTheLock) {
         confirmRevealExternal,
       },
       app: {
-        updaterAvailable: () => false,
+        updaterAvailable: () => true,
         async checkForUpdates() {
-          throw new Error('暮色尚未配置更新源');
+          const { autoUpdaterService } = await import('./services/updater/AutoUpdater');
+          await autoUpdaterService.checkForUpdates();
         },
         async downloadUpdate() {
-          throw new Error('暮色尚未配置更新源');
+          const { autoUpdaterService } = await import('./services/updater/AutoUpdater');
+          await autoUpdaterService.downloadUpdate();
         },
         syncTrayToggleShortcut,
         syncAppLanguage: () => installAppMenu(readLocale()),
@@ -380,6 +383,21 @@ if (!gotTheLock) {
     scheduleMemoryServiceWarmup();
     // UI shell 必须先创建并发起加载；Agent worker 初始化变重时不得阻塞 renderer spawn。
     createMainWindow();
+    // 左下角一键更新：主窗口就绪后接入 GitHub Releases（feed 见 services/updater/updateFeed.ts）
+    {
+      const updaterWindow = getMainWindow();
+      const channel = persistedState.updateChannel;
+      if (updaterWindow) {
+        void import('./services/updater/AutoUpdater').then(({ autoUpdaterService }) => {
+          autoUpdaterService.init(
+            updaterWindow,
+            true,
+            'off',
+            isUpdateChannel(channel) ? channel : 'stable'
+          );
+        });
+      }
+    }
     ensureTray();
     // 内嵌浏览器 guest view 挂主窗口（无头也要 viewport）；窗口重建后 getMainWindow 自动指向新窗
     browserHost.setHostWindow(getMainWindow);

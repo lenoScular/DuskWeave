@@ -59,6 +59,7 @@ class AutoUpdaterService {
   private manualInstallOnly = false;
   private localBuildReady: Promise<void> | null = null;
   private availableInfo: electronUpdater.UpdateInfo | undefined;
+  private lastStatus: UpdateStatus | null = null;
 
   init(
     window: BrowserWindow,
@@ -155,7 +156,7 @@ class AutoUpdaterService {
   /** --dir 构建缺 app-update.yml：改用内置 feed；macOS 上再看签名能否通过 Squirrel.Mac 校验 */
   private setupLocalBuild(): void {
     if (!process.resourcesPath) return;
-    let configPath: string | null;
+    let configPath: string | null = null;
     try {
       configPath = ensureFallbackUpdateConfig(
         process.resourcesPath,
@@ -163,17 +164,19 @@ class AutoUpdaterService {
       );
     } catch (error) {
       console.error('Failed to write fallback update config:', error);
-      return;
     }
-    if (!configPath) return;
-    this.localBuild = true;
-    autoUpdater.updateConfigPath = configPath;
+    if (configPath) {
+      this.localBuild = true;
+      autoUpdater.updateConfigPath = configPath;
+    }
+    // 未签名的正式包同样装不上：Squirrel.Mac 用当前 app 的签名校验新包。
+    // 提前判掉并改给手动下载入口，免得用户下完、重启时才失败。
     if (process.platform !== 'darwin') return;
     this.localBuildReady = inspectAppSignature(
       path.resolve(process.resourcesPath, '..', '..')
     ).then((kind) => {
       if (canAutoInstall(kind)) return;
-      console.warn(`[updater] local build signature=${kind}: updates require manual install`);
+      console.warn(`[updater] app signature=${kind}: updates require manual install`);
       this.manualInstallOnly = true;
       this.applyAutoDownload();
     });
@@ -228,9 +231,15 @@ class AutoUpdaterService {
   private sendStatus(status: UpdateStatus): void {
     // 下载完成后不再发别的状态,避免更新提示被后续检查冲掉
     if (this.updateDownloaded && status.status !== 'downloaded') return;
+    this.lastStatus = status;
     for (const win of BrowserWindow.getAllWindows()) {
       sendToWindow(win, IPC_CHANNELS.UPDATER_STATUS, status);
     }
+  }
+
+  /** 后打开的窗口（设置页、左下角按钮）挂载时补一次当前状态，不用等下一次推送 */
+  getStatus(): UpdateStatus | null {
+    return this.lastStatus;
   }
 
   async checkForUpdates(): Promise<void> {

@@ -12,10 +12,11 @@ function isUpdaterEnabled(): boolean {
 }
 
 export function registerUpdaterHandlers(): void {
-  ipcMain.handle(
-    IPC_CHANNELS.UPDATER_GET_STATE,
-    (): UpdaterState => ({ host: 'desktop', status: null })
-  );
+  ipcMain.handle(IPC_CHANNELS.UPDATER_GET_STATE, async (): Promise<UpdaterState> => {
+    if (!isUpdaterEnabled()) return { host: 'desktop', status: null };
+    const { autoUpdaterService } = await import('../services/updater/AutoUpdater');
+    return { host: 'desktop', status: autoUpdaterService.getStatus() };
+  });
 
   try {
     discardLegacyInterruptedSessions(app.getPath('userData'));
