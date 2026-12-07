@@ -49,6 +49,8 @@ import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVe
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
+const ACTIVITY_MAX_WIDTH_PERCENT = 80;
+
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
   onModels: () => void;
@@ -197,8 +199,7 @@ export function DuskConversation({
 
   function resizeActivity(deltaX: number) {
     if (!conversation.current || deltaX === 0) return;
-    // 与 CSS 的上限一致，并为左侧会话保留至少 40% 的宽度。
-    const max = Math.min(720, conversation.current.clientWidth * 0.6);
+    const max = (conversation.current.clientWidth * ACTIVITY_MAX_WIDTH_PERCENT) / 100;
     const min = Math.min(260, max);
     dragWidth.current = Math.max(min, Math.min(max, dragWidth.current - deltaX));
     setActivityWidth(dragWidth.current);
@@ -235,9 +236,12 @@ export function DuskConversation({
       ref={conversation}
       className="dusk-conversation"
       style={
-        activityWidth === undefined
-          ? undefined
-          : ({ '--dusk-activity-custom-width': `${activityWidth}px` } as CSSProperties)
+        {
+          '--dusk-activity-max-width': `${ACTIVITY_MAX_WIDTH_PERCENT}%`,
+          ...(activityWidth === undefined
+            ? {}
+            : { '--dusk-activity-custom-width': `${activityWidth}px` }),
+        } as CSSProperties
       }
       data-dusk="conversation"
       data-activity-open={Boolean(activeTab) || undefined}

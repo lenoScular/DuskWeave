@@ -8,7 +8,7 @@
   transition: grid-template-columns var(--duration-medium) var(--ease-smooth-out);
   grid-template-rows: auto minmax(0, 1fr);
 }
-.dusk-conversation[data-activity-open] { grid-template-columns: minmax(0, 1fr) min(var(--dusk-activity-custom-width, var(--dusk-activity-width)), 720px, 60%); transition-duration: var(--duration-slow); }
+.dusk-conversation[data-activity-open] { grid-template-columns: minmax(0, 1fr) min(var(--dusk-activity-custom-width, var(--dusk-activity-width)), var(--dusk-activity-max-width)); transition-duration: var(--duration-slow); }
 .dusk-conversation[data-browser-open] { --dusk-activity-width: min(560px, 55%); }
 .dusk-conversation[data-android-open] { --dusk-activity-width: min(480px, 55%); }
 .dusk-conversation:has(> .dusk-activity-resize[data-resizing]) { transition: none; }

@@ -170,7 +170,7 @@ describe('会话面板', () => {
     await mouse(document, 'mousemove', 544);
     expect(width()).toBe('456px');
     await mouse(document, 'mousemove', 100);
-    expect(width()).toBe('600px');
+    expect(width()).toBe('800px');
     await mouse(document, 'mousemove', 900);
     expect(width()).toBe('260px');
     await mouse(document, 'mouseup', 900);
