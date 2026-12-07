@@ -34,9 +34,9 @@
 .dusk-update-progress::-webkit-progress-bar { background: var(--dusk-rail, var(--muted)); }
 .dusk-update-progress::-webkit-progress-value { border-radius: inherit; background: var(--dusk-primary, var(--primary)); transition: width 250ms linear; }
 .dusk-update-progress:indeterminate { background: var(--dusk-raised, var(--muted)); }
-.dusk-update-sidebar-percent { display: none; }
-.dusk-footer-update .dusk-update-trigger-with-progress { display: inline-flex; width: auto; gap: 4px; align-items: center; padding: 0 5px; }
-.dusk-footer-update .dusk-update-sidebar-percent { display: inline; font-size: 11px; font-variant-numeric: tabular-nums; }
+.dusk-update-sidebar-label { display: none; }
+.dusk-footer-update .dusk-update-trigger-with-label { display: inline-flex; width: auto; gap: 5px; align-items: center; padding: 0 7px; }
+.dusk-footer-update .dusk-update-sidebar-label { display: inline; font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (prefers-reduced-motion: reduce) {
   .dusk-update-popup[data-slot='dialog-popup'], .dusk-update-progress::-webkit-progress-value { transition: none; }
 }

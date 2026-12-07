@@ -246,6 +246,8 @@ export const zhTranslations: Record<string, string> = {
   'Checking for updates…': '正在检查更新…',
   'Software update': '软件更新',
   'New version available': '发现新版本',
+  'Update available': '有更新',
+  'Up to date': '已是最新',
   'New version': '新版本',
   'Read the release notes, then choose whether to download.':
     '先查看本次更新内容，再决定是否下载。',

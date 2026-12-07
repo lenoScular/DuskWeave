@@ -465,7 +465,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
         </div>
         <div className="dusk-start-footer">
           <span aria-hidden="true">暮</span>
-          <div>本地工作区</div>
+          <div className="min-w-0 truncate">本地工作区</div>
           <div className="dusk-footer-update">
             <UpdateButton className="dusk-history-tool" />
           </div>

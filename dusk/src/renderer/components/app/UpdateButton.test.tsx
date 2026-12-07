@@ -127,6 +127,30 @@ async function click(target: string) {
   await act(async () => button?.click());
 }
 
+it('发现新版时直接写出有更新，点击只看更新说明', async () => {
+  await act(async () => root.render(<UpdateButton />));
+  await act(async () => publish({ status: 'available', info }));
+  const trigger = container.querySelector('[data-enso="update-button"]');
+  expect(trigger?.textContent).toBe('Update available');
+  await click('Update available');
+  expect(container.querySelector('[role="dialog"]')?.textContent).toContain(info.releaseNotes);
+  expect(check).not.toHaveBeenCalled();
+  expect(download).not.toHaveBeenCalled();
+});
+
+it('确认已是最新后显示勾和文字，按钮仍能重新检查', async () => {
+  const latest = { status: 'not-available' as const, info };
+  check.mockImplementation(async () => publish(latest));
+  await act(async () => root.render(<UpdateButton />));
+  await act(async () => publish(latest));
+  const trigger = container.querySelector('[data-enso="update-button"]');
+  expect(trigger?.textContent).toBe('Up to date');
+  expect(trigger?.querySelector('svg.lucide-circle-check')).not.toBeNull();
+  await click('Up to date');
+  expect(check).toHaveBeenCalledOnce();
+  expect(download).not.toHaveBeenCalled();
+});
+
 it('打开入口只检查，确认后显示真实下载数据，收起再打开不重复请求', async () => {
   check.mockImplementation(async () => publish({ status: 'available', info }));
   download.mockImplementation(async () =>

@@ -135,6 +135,10 @@ export function UpdateButton({ className }: { className?: string }) {
   const failed = stage === 'manual' || stage === 'error';
   const complete = stage === 'ready' || stage === 'latest';
   const Icon = failed ? TriangleAlert : complete ? CircleCheck : busy ? Loader2 : ArrowUpCircle;
+  const statusLabel =
+    stage === 'available' ? t('Update available') : stage === 'latest' ? t('Up to date') : null;
+  const triggerText = active && percent !== undefined ? `${percent}%` : statusLabel;
+  const TriggerIcon = active ? Download : stage === 'latest' ? CircleCheck : ArrowUpCircle;
   const timeText =
     remainingSeconds === undefined
       ? undefined
@@ -180,31 +184,27 @@ export function UpdateButton({ className }: { className?: string }) {
           className,
           'relative',
           highlighted && 'text-primary',
-          percent !== undefined && active && 'dusk-update-trigger-with-progress'
+          triggerText !== null && 'dusk-update-trigger-with-label'
         )}
         aria-label={
           stage === 'verifying'
             ? t(titles.verifying)
             : active && percent !== undefined
               ? t('Downloading update… {{percent}}%', { percent })
-              : t('Software update')
+              : (statusLabel ?? t('Software update'))
         }
         title={stage === 'idle' ? t('Software update') : t(titles[stage])}
         data-enso="update-button"
         data-state={stage}
         data-highlighted={highlighted}
       >
-        {active ? (
-          <Download className="size-4 shrink-0" aria-hidden="true" />
-        ) : (
-          <ArrowUpCircle className="size-4 shrink-0" aria-hidden="true" />
-        )}
-        {active && percent !== undefined && (
-          <span className="dusk-update-sidebar-percent" aria-hidden="true">
-            {percent}%
+        <TriggerIcon className="size-4 shrink-0" aria-hidden="true" />
+        {triggerText !== null && (
+          <span className="dusk-update-sidebar-label" aria-hidden="true">
+            {triggerText}
           </span>
         )}
-        {!active && highlighted && (
+        {!active && highlighted && stage !== 'available' && (
           <span
             className="absolute right-1 top-1 size-1.5 rounded-full bg-current"
             aria-hidden="true"
