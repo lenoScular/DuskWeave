@@ -24,8 +24,17 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
-import { type ReactNode, Suspense, useEffect, useId, useRef, useState } from 'react';
+import {
+  type CSSProperties,
+  type ReactNode,
+  Suspense,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
 import forest from '@/assets/dusk/dusk-forest.svg';
+import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
@@ -88,6 +97,10 @@ export function DuskConversation({
   openDesignRequest?: { target: string; sequence: number };
 }) {
   const rename = useRef<HTMLDialogElement>(null);
+  const conversation = useRef<HTMLDivElement>(null);
+  const activity = useRef<HTMLElement>(null);
+  const dragWidth = useRef(0);
+  const [activityWidth, setActivityWidth] = useState<number>();
   const [name, setName] = useState(title);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
@@ -182,6 +195,15 @@ export function DuskConversation({
     toggle.current?.focus();
   }
 
+  function resizeActivity(deltaX: number) {
+    if (!conversation.current || deltaX === 0) return;
+    // 与 CSS 的上限一致，并为左侧会话保留至少 40% 的宽度。
+    const max = Math.min(720, conversation.current.clientWidth * 0.6);
+    const min = Math.min(260, max);
+    dragWidth.current = Math.max(min, Math.min(max, dragWidth.current - deltaX));
+    setActivityWidth(dragWidth.current);
+  }
+
   function openCanvas() {
     setCanvasMounted(true);
     setView('canvas');
@@ -210,7 +232,13 @@ export function DuskConversation({
 
   return (
     <div
+      ref={conversation}
       className="dusk-conversation"
+      style={
+        activityWidth === undefined
+          ? undefined
+          : ({ '--dusk-activity-custom-width': `${activityWidth}px` } as CSSProperties)
+      }
       data-dusk="conversation"
       data-activity-open={Boolean(activeTab) || undefined}
       data-browser-open={activeTab === 'browser' || undefined}
@@ -309,6 +337,7 @@ export function DuskConversation({
         {children}
       </section>
       <aside
+        ref={activity}
         id={activityId}
         aria-label="会话面板"
         className="dusk-activity"
@@ -546,6 +575,16 @@ export function DuskConversation({
           </TabsPanel>
         </Tabs>
       </aside>
+      {activeTab && (
+        <ResizeHandle
+          className="dusk-activity-resize no-drag"
+          onResize={resizeActivity}
+          onResizingChange={(resizing) => {
+            if (resizing) dragWidth.current = activity.current?.getBoundingClientRect().width ?? 0;
+          }}
+          onReset={() => setActivityWidth(undefined)}
+        />
+      )}
       {partner && (
         <DuskPartnerModelDialog
           key={partner.id}

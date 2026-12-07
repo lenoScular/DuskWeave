@@ -1,8 +1,9 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface ResizeHandleProps {
   onResize: (deltaX: number) => void;
+  className?: string;
   /** 拖拽开始/结束通知(消费方可借此暂停宽度动画,避免 spring 追赶抖动) */
   onResizingChange?: (resizing: boolean) => void;
   /** 双击复位到默认宽度 */
@@ -16,6 +17,7 @@ interface ResizeHandleProps {
 /** 侧边栏缘的拖拽手柄:视觉 1px。edge 命中区只向右扩进卡片，避免盖住侧栏滚动条。 */
 export function ResizeHandle({
   onResize,
+  className,
   onResizingChange,
   onReset,
   gap = false,
@@ -23,9 +25,13 @@ export function ResizeHandle({
 }: ResizeHandleProps) {
   const [resizing, setResizing] = useState(false);
   const lastX = useRef(0);
+  const removeListeners = useRef<() => void>(undefined);
+
+  useEffect(() => () => removeListeners.current?.(), []);
 
   const handleMouseDown = useCallback(
     (e: React.MouseEvent) => {
+      if (e.button !== 0 || removeListeners.current) return;
       e.preventDefault();
       setResizing(true);
       onResizingChange?.(true);
@@ -35,23 +41,31 @@ export function ResizeHandle({
         lastX.current = ev.clientX;
       };
       const handleUp = () => {
+        removeListeners.current?.();
         setResizing(false);
         onResizingChange?.(false);
+      };
+      removeListeners.current = () => {
         document.removeEventListener('mousemove', handleMove);
         document.removeEventListener('mouseup', handleUp);
+        window.removeEventListener('blur', handleUp);
+        removeListeners.current = undefined;
       };
       document.addEventListener('mousemove', handleMove);
       document.addEventListener('mouseup', handleUp);
+      window.addEventListener('blur', handleUp);
     },
     [onResize, onResizingChange]
   );
 
   return (
     <div
+      data-resizing={resizing || undefined}
       className={cn(
         // z-20：命中区伸进相邻卡片，否则后绘制的卡片会把指针吃掉
         'relative z-20 shrink-0',
-        edge ? 'w-0' : gap ? 'w-[8px]' : 'w-px bg-border'
+        edge ? 'w-0' : gap ? 'w-[8px]' : 'w-px bg-border',
+        className
       )}
     >
       <div
@@ -68,8 +82,8 @@ export function ResizeHandle({
           resizing && 'after:bg-ring'
         )}
       />
-      {/* 拖拽期间遮住 iframe（插件页等），否则鼠标进入 iframe 后父文档收不到 mousemove/mouseup */}
-      {resizing && <div className="fixed inset-0 z-50 cursor-col-resize" />}
+      {/* 拖动时遮住 iframe，并通知原生网页视图下沉，避免跨过网页时丢失鼠标事件。 */}
+      {resizing && <div data-enso-float className="fixed inset-0 z-50 cursor-col-resize" />}
     </div>
   );
 }

@@ -405,7 +405,10 @@ describe('FilesView 文件树宽度', () => {
     const el = handle();
     expect(el).not.toBeNull();
     const mouse = (type: string, clientX: number) =>
-      Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), { clientX });
+      Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+        button: 0,
+        clientX,
+      });
     await act(async () => {
       el?.dispatchEvent(mouse('mousedown', 100));
       document.dispatchEvent(mouse('mousemove', 100 + dx));

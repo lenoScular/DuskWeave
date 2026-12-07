@@ -145,7 +145,54 @@ async function render(id: string, showCover: boolean, projectId?: string, scratc
 const panel = () => container.querySelector<HTMLDivElement>('.dusk-companions');
 const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-controls]');
 
+async function mouse(target: EventTarget, type: string, clientX: number) {
+  const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+    button: 0,
+    clientX,
+  });
+  await act(async () => target.dispatchEvent(event));
+}
+
 describe('会话面板', () => {
+  it('分界线拖动右侧宽度，标签切换、收起重开均保留，双击恢复默认', async () => {
+    await render('拖动会话', false);
+    const conversation = container.querySelector<HTMLElement>('.dusk-conversation')!;
+    const aside = container.querySelector('aside')!;
+    const handle = () => container.querySelector<HTMLElement>('.dusk-activity-resize > div');
+    const width = () => conversation.style.getPropertyValue('--dusk-activity-custom-width');
+    Object.defineProperty(conversation, 'clientWidth', { value: 1000 });
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({ width: 356 } as DOMRect);
+    expect(handle()).toBeNull();
+    await act(async () => toggle()?.click());
+    expect(handle()).not.toBeNull();
+    await mouse(handle()!, 'mousedown', 644);
+    expect(container.querySelector('.dusk-activity-resize [data-enso-float]')).not.toBeNull();
+    await mouse(document, 'mousemove', 544);
+    expect(width()).toBe('456px');
+    await mouse(document, 'mousemove', 100);
+    expect(width()).toBe('600px');
+    await mouse(document, 'mousemove', 900);
+    expect(width()).toBe('260px');
+    await mouse(document, 'mouseup', 900);
+    await mouse(document, 'mousemove', 400);
+    expect(width()).toBe('260px');
+
+    const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+      (item) => item.textContent === '浏览器'
+    );
+    await act(async () => tab?.click());
+    expect(width()).toBe('260px');
+    await mouse(handle()!, 'mousedown', 740);
+    await act(async () => toggle()?.click());
+    expect(handle()).toBeNull();
+    await mouse(document, 'mousemove', 600);
+    expect(width()).toBe('260px');
+    await act(async () => toggle()?.click());
+    expect(width()).toBe('260px');
+    await mouse(handle()!, 'dblclick', 740);
+    expect(width() || '').toBe('');
+  });
+
   it('同一个入口切换五个标签；打开画布后返回原标签，聊天不卸载', async () => {
     await render('当前会话', false);
     const button = toggle()!;
