@@ -240,31 +240,41 @@ describe('会话面板', () => {
     expect(api.request).toHaveBeenCalledWith({ ...list, op: 'close' });
   });
 
-  it('浏览器只跟随当前会话的页面，收起后可恢复已打开的地址', async () => {
-    await render('浏览器会话', false);
-    const browser = () => container.querySelector('[aria-label="浏览器地址"]');
-    await act(async () => revealBrowser?.({ conversationId: '另一场会话', tabId: 'other-tab' }));
-    expect(browser()).toBeNull();
-    await act(async () => toggle()?.click());
-    const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
-      (item) => item.textContent === '浏览器'
-    );
-    await act(async () => tab?.click());
-    expect(browser()?.getAttribute('data-browser-tab')).toBe('saved-tab');
-    await act(async () =>
-      revealBrowser?.({ conversationId: '浏览器会话', tabId: 'active-agent-tab' })
-    );
-    expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
-    await act(async () => toggle()?.click());
-    expect(browser()).toBeNull();
-    await act(async () => toggle()?.click());
-    await act(async () =>
-      [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
-        .find((item) => item.textContent === '浏览器')
-        ?.click()
-    );
-    expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
-  });
+  it.each(['工具栏按钮', '关闭按钮', 'Escape'])(
+    '浏览器只跟随当前会话；用%s收起后，重开直接恢复浏览器标签和地址',
+    async (method) => {
+      await render('浏览器会话', false);
+      const browser = () => container.querySelector('[aria-label="浏览器地址"]');
+      await act(async () => revealBrowser?.({ conversationId: '另一场会话', tabId: 'other-tab' }));
+      expect(browser()).toBeNull();
+      await act(async () => toggle()?.click());
+      const tab = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+        (item) => item.textContent === '浏览器'
+      );
+      await act(async () => tab?.click());
+      expect(browser()?.getAttribute('data-browser-tab')).toBe('saved-tab');
+      await act(async () =>
+        revealBrowser?.({ conversationId: '浏览器会话', tabId: 'active-agent-tab' })
+      );
+      expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
+      await act(async () => {
+        if (method === '关闭按钮') {
+          container.querySelector<HTMLButtonElement>('.dusk-activity-close')!.click();
+        } else if (method === 'Escape') {
+          browser()!.dispatchEvent(
+            Object.assign(new window.Event('keydown', { bubbles: true }), { key: 'Escape' })
+          );
+        } else {
+          toggle()!.click();
+        }
+      });
+      expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+      expect(browser()).toBeNull();
+      await act(async () => toggle()?.click());
+      expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('浏览器');
+      expect(browser()?.getAttribute('data-browser-tab')).toBe('active-agent-tab');
+    }
+  );
 
   it('切到文件才读取目录，展开子目录使用当前会话和项目身份', async () => {
     await render('当前会话', false, 'project-id');
@@ -348,7 +358,14 @@ describe('会话面板', () => {
     expect(panel()?.hidden).toBe(true);
     expect(container.querySelector('textarea')).toBe(composer);
     await act(async () => control.click());
+    await act(async () =>
+      [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+        .find((item) => item.textContent === '浏览器')
+        ?.click()
+    );
     await render('另一个会话', false);
     expect(panel()?.hidden).toBe(true);
+    await act(async () => toggle()?.click());
+    expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('在场伙伴');
   });
 });

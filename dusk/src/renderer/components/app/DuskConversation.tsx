@@ -50,6 +50,7 @@ import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
+type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android';
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
@@ -109,9 +110,8 @@ export function DuskConversation({
   const [configuring, setConfiguring] = useState<string>();
   const [browserTab, setBrowserTab] = useState<string>();
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
-  const [view, setView] = useState<
-    'partners' | 'design' | 'files' | 'browser' | 'android' | 'canvas' | 'vetta' | null
-  >(null);
+  const [view, setView] = useState<ActivityTab | 'canvas' | 'vetta' | null>(null);
+  const lastActivityTab = useRef<ActivityTab>('partners');
   const [selectedDesign, setSelectedDesign] = useState<string>();
   const [requestError, setRequestError] = useState('');
   const [canvasMounted, setCanvasMounted] = useState(false);
@@ -193,6 +193,7 @@ export function DuskConversation({
   }, [activeTab, browserTab, emptyBrowserTab, sessionId]);
 
   function closeActivity() {
+    if (activeTab) lastActivityTab.current = activeTab;
     setView(null);
     toggle.current?.focus();
   }
@@ -283,7 +284,9 @@ export function DuskConversation({
           panelId={vettaOpen ? canvasId : legacyOpen ? `${canvasId}-legacy` : activityId}
           open={Boolean(activeTab) || canvasOpen}
           buttonRef={toggle}
-          onToggle={() => (activeTab || canvasOpen ? closeActivity() : setView('partners'))}
+          onToggle={() =>
+            activeTab || canvasOpen ? closeActivity() : setView(lastActivityTab.current)
+          }
         />
         <WindowControls kind={actions.chromeKind} />
       </header>
