@@ -422,7 +422,8 @@ describe('OAuth 凭证跨窗口失效通知', () => {
           ?.accounts.map((account) => account.key)
       ).toEqual(['anthropic']);
       expect(otherSend).toHaveBeenCalledWith(IPC_CHANNELS.OAUTH_CREDENTIALS_CHANGED);
-      expect(sourceSend).not.toHaveBeenCalled();
+      // 模型目录可以另行广播；本用例只检查 OAuth 凭证失效通知。
+      expect(sourceSend).not.toHaveBeenCalledWith(IPC_CHANNELS.OAUTH_CREDENTIALS_CHANGED);
     } finally {
       restore();
       electronMocks.windows.splice(0);
