@@ -1,6 +1,6 @@
 {
   "name": "duskweave",
-  "version": "0.3.42",
+  "version": "0.3.43",
   "description": "暮色：本地多智能体工作台，基于 EnsoCode",
   "main": "./out/main/index.js",
   "bin": {
