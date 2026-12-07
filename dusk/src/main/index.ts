@@ -391,7 +391,7 @@ if (!gotTheLock) {
         void import('./services/updater/AutoUpdater').then(({ autoUpdaterService }) => {
           autoUpdaterService.init(
             updaterWindow,
-            true,
+            persistedState.autoUpdate !== false,
             'off',
             isUpdateChannel(channel) ? channel : 'stable'
           );

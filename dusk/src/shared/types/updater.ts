@@ -1,11 +1,13 @@
 /** 自动更新状态(main → 全部窗口广播,渲染层订阅) */
 export interface UpdateStatus {
   status: 'checking' | 'available' | 'not-available' | 'downloading' | 'downloaded' | 'error';
-  /** available/downloaded 时携带的版本信息(白名单可序列化字段) */
+  /** 当前版本候选的展示信息；下载和失败状态也可携带。 */
   info?: {
     version: string;
     releaseNotes?: string;
     releaseName?: string;
+    /** 完整安装包的字节数（实际差分传输可能更小）。 */
+    downloadSize?: number;
   };
   /** downloading 时的进度 */
   progress?: {
@@ -15,6 +17,8 @@ export interface UpdateStatus {
     transferred: number;
   };
   error?: string;
+  /** 失败发生在哪一步，界面据此重试。 */
+  operation?: 'check' | 'download' | 'install';
   /** 本地构建签名与正式包不一致、无法自动安装时，改给手动下载入口 */
   manualInstall?: ManualInstall;
 }

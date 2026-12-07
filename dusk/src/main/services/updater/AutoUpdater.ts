@@ -53,13 +53,12 @@ class AutoUpdaterService {
   private installingIdleRestart = false;
   private downloadedInfo: UpdateStatus['info'];
   private autoUpdateEnabled = true;
-  /** 无 app-update.yml 的本地构建（electron-builder --dir） */
-  private localBuild = false;
   /** 本地构建签名装不上正式包：只检查，不下载 */
   private manualInstallOnly = false;
   private localBuildReady: Promise<void> | null = null;
   private availableInfo: electronUpdater.UpdateInfo | undefined;
   private lastStatus: UpdateStatus | null = null;
+  private downloadTask: Promise<void> | null = null;
 
   init(
     window: BrowserWindow,
@@ -76,7 +75,14 @@ class AutoUpdaterService {
     }
     this.setupLocalBuild();
 
-    autoUpdater.on('checking-for-update', () => this.sendStatus({ status: 'checking' }));
+    // 启动、周期和切回窗口只检查；下载由用户看完版本说明后发起。
+    autoUpdater.autoDownload = false;
+    autoUpdater.autoInstallOnAppQuit = false;
+
+    autoUpdater.on('checking-for-update', () => {
+      this.availableInfo = undefined;
+      this.sendStatus({ status: 'checking' });
+    });
     autoUpdater.on('update-available', (info) => {
       this.availableInfo = info;
       this.sendStatus({
@@ -91,6 +97,7 @@ class AutoUpdaterService {
     autoUpdater.on('download-progress', (progress) => {
       this.sendStatus({
         status: 'downloading',
+        info: this.projectAvailableInfo(),
         progress: {
           percent: progress.percent,
           bytesPerSecond: progress.bytesPerSecond,
@@ -113,12 +120,19 @@ class AutoUpdaterService {
     });
     autoUpdater.on('error', (error) => {
       const installing = this.quittingForUpdate;
+      const operation = installing
+        ? 'install'
+        : this.downloadTask || this.lastStatus?.status === 'downloading'
+          ? 'download'
+          : 'check';
       // 签名不匹配（换证书、装的是未签名包）时改给手动下载入口，不把用户卡在 error。
       const manualInstall = isCodeSignatureError(error.message)
         ? this.fallBackToManualInstall()
         : undefined;
       this.sendStatus({
         status: 'error',
+        operation,
+        info: this.projectAvailableInfo(),
         error: error.message,
         ...(manualInstall ? { manualInstall } : {}),
       });
@@ -128,8 +142,6 @@ class AutoUpdaterService {
     nativeAutoUpdater.on('before-quit-for-update', () =>
       quitWatchdog.step('安装更新：关闭所有窗口', { finishing: true })
     );
-
-    autoUpdater.autoDownload = autoUpdateEnabled;
 
     // focus 触发检查(30 分钟去抖)
     this.onFocusHandler = () => {
@@ -166,7 +178,6 @@ class AutoUpdaterService {
       console.error('Failed to write fallback update config:', error);
     }
     if (configPath) {
-      this.localBuild = true;
       autoUpdater.updateConfigPath = configPath;
     }
     // 未签名的正式包同样装不上：Squirrel.Mac 用当前 app 的签名校验新包。
@@ -178,14 +189,12 @@ class AutoUpdaterService {
       if (canAutoInstall(kind)) return;
       console.warn(`[updater] app signature=${kind}: updates require manual install`);
       this.manualInstallOnly = true;
-      this.applyAutoDownload();
     });
   }
 
   /** Squirrel.Mac 拒装本地构建：撤掉已下载/待重启状态，之后只给手动下载入口 */
   private fallBackToManualInstall(): ManualInstall {
     this.manualInstallOnly = true;
-    this.applyAutoDownload();
     this.updateDownloaded = false;
     this.downloadedInfo = undefined;
     this.idleGate.reset();
@@ -222,15 +231,14 @@ class AutoUpdaterService {
       .catch((error: unknown) => console.error('[updater] 恢复窗口失败:', error));
   }
 
-  private applyAutoDownload(): void {
-    const auto = this.autoUpdateEnabled && !this.manualInstallOnly;
-    autoUpdater.autoDownload = auto;
-    autoUpdater.autoInstallOnAppQuit = auto;
+  private projectAvailableInfo() {
+    return this.availableInfo ? projectInfo(this.availableInfo) : undefined;
   }
 
   private sendStatus(status: UpdateStatus): void {
     // 下载完成后不再发别的状态,避免更新提示被后续检查冲掉
-    if (this.updateDownloaded && status.status !== 'downloaded') return;
+    if (this.updateDownloaded && status.status !== 'downloaded' && status.operation !== 'install')
+      return;
     this.lastStatus = status;
     for (const win of BrowserWindow.getAllWindows()) {
       sendToWindow(win, IPC_CHANNELS.UPDATER_STATUS, status);
@@ -243,22 +251,50 @@ class AutoUpdaterService {
   }
 
   async checkForUpdates(): Promise<void> {
-    if (this.updateDownloaded) return;
+    if (this.updateDownloaded || this.downloadTask) return;
     try {
       this.lastCheckTime = Date.now();
       if (this.localBuildReady) await this.localBuildReady;
-      await autoUpdater.checkForUpdates();
+      if (this.updateDownloaded || this.downloadTask) return;
+      const result = await autoUpdater.checkForUpdates();
+      if (result === null) this.sendStatus({ status: 'error', operation: 'check' });
     } catch (error) {
       console.error('Failed to check for updates:', error);
+      if (this.lastStatus?.status !== 'error' && !this.downloadTask) {
+        this.sendStatus({ status: 'error', operation: 'check', error: String(error) });
+      }
     }
   }
 
-  async downloadUpdate(): Promise<void> {
-    if (this.manualInstallOnly) return;
+  downloadUpdate(): Promise<void> {
+    if (this.downloadTask) return this.downloadTask;
+    if (this.manualInstallOnly || this.updateDownloaded) return Promise.resolve();
+    if (
+      !this.availableInfo ||
+      (this.lastStatus?.status !== 'available' && this.lastStatus?.operation !== 'download')
+    ) {
+      return Promise.reject(new Error('No checked update to download'));
+    }
+    this.downloadTask = this.runDownload().finally(() => {
+      this.downloadTask = null;
+    });
+    return this.downloadTask;
+  }
+
+  private async runDownload(): Promise<void> {
+    this.sendStatus({ status: 'downloading', info: this.projectAvailableInfo() });
     try {
       await autoUpdater.downloadUpdate();
     } catch (error) {
       console.error('Failed to download update:', error);
+      if (this.lastStatus?.status !== 'error') {
+        this.sendStatus({
+          status: 'error',
+          operation: 'download',
+          info: this.projectAvailableInfo(),
+          error: String(error),
+        });
+      }
       throw error;
     }
   }
@@ -304,7 +340,6 @@ class AutoUpdaterService {
 
   setAutoUpdateEnabled(enabled: boolean): void {
     this.autoUpdateEnabled = enabled;
-    this.applyAutoDownload();
     if (enabled) {
       if (!this.checkIntervalId) {
         this.checkIntervalId = setInterval(() => void this.checkForUpdates(), CHECK_INTERVAL_MS);
@@ -344,7 +379,12 @@ class AutoUpdaterService {
       this.clearIdleTimer();
       return;
     }
-    if (this.idleGate.isFailed() || this.autoRestartMode === 'off' || !autoUpdater.autoDownload) {
+    if (
+      this.idleGate.isFailed() ||
+      this.autoRestartMode === 'off' ||
+      !this.autoUpdateEnabled ||
+      this.manualInstallOnly
+    ) {
       this.clearIdleTimer();
       return;
     }
@@ -423,10 +463,20 @@ async function flushWithin(flush: Promise<void>, ms: number): Promise<void> {
 /** electron-updater 的 UpdateInfo 收窄成可序列化的白名单形状 */
 function projectInfo(info: electronUpdater.UpdateInfo): UpdateStatus['info'] {
   const notes = normalizeReleaseNotes(info.releaseNotes);
+  const extension =
+    process.platform === 'darwin' ? '.zip' : process.platform === 'win32' ? '.exe' : '.appimage';
+  // 不猜多架构下库实际会选哪个包；无法唯一确定时，等实际下载数据。
+  const files = info.files?.filter(({ url }) =>
+    url.split(/[?#]/, 1)[0].toLowerCase().endsWith(extension)
+  );
+  const size = files?.length === 1 ? files[0].size : undefined;
   return {
     version: info.version,
     ...(notes ? { releaseNotes: notes } : {}),
     ...(info.releaseName ? { releaseName: info.releaseName } : {}),
+    ...(typeof size === 'number' && Number.isSafeInteger(size) && size > 0
+      ? { downloadSize: size }
+      : {}),
   };
 }
 

@@ -1,0 +1,42 @@
+[data-slot='dialog-viewport']:has(> .dusk-update-popup) {
+  grid-template-rows: minmax(0, 1fr);
+  align-items: center;
+}
+.dusk-update-popup[data-slot='dialog-popup'] {
+  --modal-open-dur: 250ms;
+  --modal-close-dur: 150ms;
+  --modal-scale: 0.96;
+  --modal-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  grid-row-start: 1;
+  max-width: 560px;
+  border-radius: 20px;
+  background: var(--dusk-panel, var(--popover));
+  border-color: var(--dusk-line, var(--border));
+  color: var(--dusk-ink, var(--popover-foreground));
+  transition-property: scale, opacity;
+  transition-duration: var(--modal-open-dur);
+  transition-timing-function: var(--modal-ease);
+}
+.dusk-update-popup[data-starting-style], .dusk-update-popup[data-ending-style] { scale: var(--modal-scale); }
+.dusk-update-popup[data-ending-style] { transition-duration: var(--modal-close-dur); }
+.dusk-update-popup .dusk-update-meta { color: var(--dusk-muted, var(--muted-foreground)); }
+.dusk-update-popup .dusk-update-accent { color: var(--dusk-primary, var(--primary)); }
+.dusk-update-icon, .dusk-update-version { background: var(--dusk-raised, var(--muted)); }
+.dusk-update-icon { display: grid; width: 44px; height: 44px; flex-shrink: 0; place-items: center; border-radius: 12px; }
+.dusk-update-icon:not(.text-destructive, .text-success), .dusk-update-version-new { color: var(--dusk-primary, var(--primary)); }
+.dusk-update-version { display: flex; gap: 8px; align-items: center; border-radius: 8px; padding: 6px 10px; }
+.dusk-update-card { border: 1px solid color-mix(in srgb, var(--dusk-line, var(--border)) 68%, transparent); border-radius: 12px; padding: 14px; }
+.dusk-update-progress-card, .dusk-update-popup .dusk-update-footer { background: color-mix(in srgb, var(--dusk-raised, var(--muted)) 48%, transparent); }
+.dusk-update-popup .dusk-update-footer { border-color: color-mix(in srgb, var(--dusk-line, var(--border)) 68%, transparent); border-radius: 0 0 19px 19px; }
+.dusk-update-primary { background: var(--dusk-primary, var(--primary)); color: var(--dusk-primary-ink, var(--primary-foreground)); }
+.dusk-update-primary:hover { background: color-mix(in srgb, var(--dusk-primary, var(--primary)) 88%, transparent); }
+.dusk-update-progress { display: block; width: 100%; height: 8px; margin: 8px 0; appearance: none; overflow: hidden; border: none; border-radius: 999px; background: var(--dusk-rail, var(--muted)); }
+.dusk-update-progress::-webkit-progress-bar { background: var(--dusk-rail, var(--muted)); }
+.dusk-update-progress::-webkit-progress-value { border-radius: inherit; background: var(--dusk-primary, var(--primary)); transition: width 250ms linear; }
+.dusk-update-progress:indeterminate { background: var(--dusk-raised, var(--muted)); }
+.dusk-update-sidebar-percent { display: none; }
+.dusk-footer-update .dusk-update-trigger-with-progress { display: inline-flex; width: auto; gap: 4px; align-items: center; padding: 0 5px; }
+.dusk-footer-update .dusk-update-sidebar-percent { display: inline; font-size: 11px; font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .dusk-update-popup[data-slot='dialog-popup'], .dusk-update-progress::-webkit-progress-value { transition: none; }
+}

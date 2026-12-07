@@ -1,48 +1,73 @@
 import type { UpdateStatus } from '@shared/types/updater';
 
-/** 左下角更新按钮点下去要做什么；wait 表示下载中，不重复触发 */
-export type UpdateButtonAction = 'check' | 'download' | 'restart' | 'open-manual' | 'wait';
+export type UpdateStage =
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'verifying'
+  | 'ready'
+  | 'latest'
+  | 'error'
+  | 'manual';
 
-export interface UpdateButtonView {
-  action: UpdateButtonAction;
-  /** 有新版本或已下载时高亮，平时保持安静 */
+interface UpdateButtonView {
+  stage: UpdateStage;
   highlighted: boolean;
-  /** 0–100 的整数，非下载态为 0 */
-  percent: number;
-  version?: string;
-  manualUrl?: string;
+  percent?: number;
+  total?: number;
+  transferred?: number;
+  bytesPerSecond?: number;
+  remainingSeconds?: number;
+  retry?: 'check' | 'download' | 'install';
 }
 
-/**
- * 更新状态 → 按钮动作。
- * 未配置签名、Squirrel 装不上的构建会带 manualInstall：此时「一键更新」退化为打开下载页。
- */
-export function updateButtonView(status: UpdateStatus | null): UpdateButtonView {
-  if (!status) return { action: 'check', highlighted: false, percent: 0 };
+function nonnegative(value: number | undefined) {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
 
-  switch (status.status) {
-    case 'available': {
-      const version = status.info?.version;
-      if (status.manualInstall) {
-        return {
-          action: 'open-manual',
-          highlighted: true,
-          percent: 0,
-          ...(version ? { version } : {}),
-          manualUrl: status.manualInstall.downloadUrl ?? status.manualInstall.releaseUrl,
-        };
-      }
-      return { action: 'download', highlighted: true, percent: 0, ...(version ? { version } : {}) };
-    }
+/** 只从实际传输事件派生进度，不以计时器或 Release 体积冒充已传输量。 */
+export function updateButtonView(status: UpdateStatus | null): UpdateButtonView {
+  if (status?.manualInstall) return { stage: 'manual', highlighted: true };
+  switch (status?.status) {
+    case 'available':
+      return { stage: 'available', highlighted: true };
+    case 'checking':
+      return { stage: 'checking', highlighted: false };
+    case 'not-available':
+      return { stage: 'latest', highlighted: false };
+    case 'error':
+      return { stage: 'error', highlighted: true, retry: status.operation ?? 'check' };
+    case 'downloaded':
+      return { stage: 'ready', highlighted: true, percent: 100 };
     case 'downloading': {
-      const percent = Math.min(100, Math.max(0, Math.round(status.progress?.percent ?? 0)));
-      return { action: 'wait', highlighted: true, percent };
-    }
-    case 'downloaded': {
-      const version = status.info?.version;
-      return { action: 'restart', highlighted: true, percent: 0, ...(version ? { version } : {}) };
+      const raw = nonnegative(status.progress?.percent);
+      const total = nonnegative(status.progress?.total) || undefined;
+      const bytes = nonnegative(status.progress?.transferred);
+      const transferred =
+        total !== undefined && bytes !== undefined ? Math.min(bytes, total) : bytes;
+      const bytesPerSecond = nonnegative(status.progress?.bytesPerSecond) || undefined;
+      const percent =
+        raw === undefined
+          ? undefined
+          : Math.floor(
+              Math.min(raw, total && transferred !== undefined && transferred < total ? 99 : 100)
+            );
+      const remainingSeconds =
+        total && transferred !== undefined && transferred < total && bytesPerSecond
+          ? Math.ceil((total - transferred) / bytesPerSecond)
+          : undefined;
+      return {
+        stage: percent === 100 ? 'verifying' : 'downloading',
+        highlighted: true,
+        percent,
+        total,
+        transferred,
+        bytesPerSecond,
+        remainingSeconds: nonnegative(remainingSeconds),
+      };
     }
     default:
-      return { action: 'check', highlighted: false, percent: 0 };
+      return { stage: 'idle', highlighted: false };
   }
 }

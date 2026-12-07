@@ -93,6 +93,30 @@
   background: rgb(45 57 96 / .24);
   backdrop-filter: blur(6px);
 }
+.dusk-update-dialog {
+  --modal-open-dur: 250ms;
+  --modal-close-dur: 150ms;
+  --modal-scale: .96;
+  --modal-ease: cubic-bezier(.22, 1, .36, 1);
+  opacity: 0;
+  transform: scale(var(--modal-scale));
+  transition: opacity var(--modal-close-dur) var(--modal-ease), transform var(--modal-close-dur) var(--modal-ease), display var(--modal-close-dur) allow-discrete, overlay var(--modal-close-dur) allow-discrete;
+}
+.dusk-update-dialog[open] {
+  opacity: 1;
+  transform: scale(1);
+  transition-duration: var(--modal-open-dur);
+}
+@starting-style {
+  .dusk-update-dialog[open] { opacity: 0; transform: scale(var(--modal-scale)); }
+}
+.dusk-update-progress { appearance: none; background: var(--color-line); }
+.dusk-update-progress::-webkit-progress-bar { background: var(--color-line); }
+.dusk-update-progress::-webkit-progress-value { border-radius: 999px; background: var(--color-primary); transition: width 250ms linear; }
+.dusk-update-progress::-moz-progress-bar { border-radius: 999px; background: var(--color-primary); }
+@media (prefers-reduced-motion: reduce) {
+  .dusk-update-dialog, .dusk-update-progress::-webkit-progress-value { transition: none; }
+}
 .light-workspace:where([data-theme='light']) .light-forest-banner {
   color: #f5f8ff;
   background: #293751;

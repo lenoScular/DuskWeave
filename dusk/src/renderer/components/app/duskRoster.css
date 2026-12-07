@@ -1,4 +1,4 @@
-.dusk-roster-popup {
+.dusk-roster-popup, .dusk-update-popup {
   --dusk-panel: #1e2926;
   --dusk-rail: #141b1a;
   --dusk-surface: #171f1e;
@@ -12,6 +12,8 @@
   --dusk-stamp: #34442c;
   --dusk-display: 'EB Garamond', 'Songti SC', SimSun, serif;
   --dusk-radius: 8px;
+}
+.dusk-roster-popup {
   background: var(--dusk-panel);
   border: 1px solid var(--dusk-line);
   border-radius: var(--dusk-radius);

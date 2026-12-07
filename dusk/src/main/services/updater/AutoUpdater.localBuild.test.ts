@@ -105,7 +105,7 @@ describe('本地 --dir 构建的自动更新', () => {
     m.signature = 'developer-id';
     await initService(false);
     expect(m.updater.updateConfigPath).toBe(path.join(m.userData, 'updater', 'app-update.yml'));
-    expect(m.updater.autoDownload).toBe(true);
+    expect(m.updater.autoDownload).toBe(false);
     m.handlers.get('update-available')?.(INFO);
     expect(m.sent.at(-1)).toEqual({ status: 'available', info: { version: '0.3.12' } });
   });
@@ -147,7 +147,10 @@ describe('本地 --dir 构建的自动更新', () => {
     expect(m.updater.autoDownload).toBe(false);
     // 网络错误照常显示为普通失败
     m.handlers.get('error')?.(new Error('net::ERR_INTERNET_DISCONNECTED'));
-    expect(m.sent.at(-1)).toEqual({ status: 'error', error: 'net::ERR_INTERNET_DISCONNECTED' });
+    expect(m.sent.at(-1)).toMatchObject({
+      status: 'error',
+      error: 'net::ERR_INTERNET_DISCONNECTED',
+    });
   });
 
   it('正式包（有 app-update.yml）：不改 feed；未签名仍只给手动入口', async () => {
@@ -169,6 +172,39 @@ describe('本地 --dir 构建的自动更新', () => {
       status: 'error',
       manualInstall: { version: '0.3.12' },
     });
+  });
+
+  it('检查只获知版本和安装包大小；确认下载后立即发布状态并保留说明，收起时能回读', async () => {
+    m.signature = 'developer-id';
+    const service = await initService(true);
+    const info = {
+      ...INFO,
+      releaseNotes: '发布说明',
+      files: [...INFO.files, { url: 'duskweave-0.3.12-arm64.zip', size: 10_000 }],
+    };
+    m.handlers.get('update-available')?.(info);
+    const summary = { version: info.version, releaseNotes: '发布说明', downloadSize: 10_000 };
+    expect(service.getStatus()).toMatchObject({ status: 'available', info: summary });
+    expect(m.download).not.toHaveBeenCalled();
+    let finish!: () => void;
+    m.download.mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        })
+    );
+    const task = service.downloadUpdate();
+    const repeated = service.downloadUpdate();
+    expect(m.download).toHaveBeenCalledOnce();
+    expect(service.getStatus()).toMatchObject({ status: 'downloading', info: summary });
+    const progress = { percent: 42, transferred: 4200, total: 10_000, bytesPerSecond: 600 };
+    m.handlers.get('download-progress')?.(progress);
+    await service.checkForUpdates();
+    expect(service.getStatus()).toMatchObject({ status: 'downloading', info: summary, progress });
+    m.handlers.get('update-downloaded')?.(info);
+    finish();
+    await Promise.all([task, repeated]);
+    expect(service.getStatus()).toMatchObject({ status: 'downloaded', info: summary });
   });
 
   it('本地构建同样遵守所选渠道，运行中可切换且不允许降级', async () => {

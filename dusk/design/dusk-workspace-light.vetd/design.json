@@ -260,6 +260,20 @@
 			}
 		},
 		{
+			"id": "software-update",
+			"file": "frames/software-update.tsx",
+			"x": 28880,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "软件更新 · 版本说明与下载进度",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "软件更新 · 版本说明与下载进度"
+			}
+		},
+		{
 			"id": "workspace-picker",
 			"file": "frames/workspace-picker.tsx",
 			"x": 22800,

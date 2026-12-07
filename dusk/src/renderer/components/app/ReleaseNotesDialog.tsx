@@ -24,6 +24,24 @@ const REMARK_PLUGINS = [remarkGfm];
 // GitHub release 的 releaseNotes 是 HTML，先 raw 解析再按默认白名单清洗
 const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitize];
 
+export function ReleaseNotesContent({ notes }: { notes?: string }) {
+  const { t } = useI18n();
+  if (!notes)
+    return <p className="text-sm text-muted-foreground">{t('No release notes provided.')}</p>;
+  return (
+    <div className="min-w-0 break-words text-sm">
+      <ReactMarkdown
+        remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
+        components={markdownComponents}
+        disallowedElements={['img']}
+      >
+        {notes}
+      </ReactMarkdown>
+    </div>
+  );
+}
+
 /** 升级前查看更新日志：available 可下载，downloaded 可重启安装，其余只读 */
 export function ReleaseNotesDialog({
   open,
@@ -84,19 +102,7 @@ export function ReleaseNotesDialog({
           )}
         </DialogHeader>
         <DialogPanel>
-          {notes ? (
-            <div className="text-sm">
-              <ReactMarkdown
-                remarkPlugins={REMARK_PLUGINS}
-                rehypePlugins={REHYPE_PLUGINS}
-                components={markdownComponents}
-              >
-                {notes}
-              </ReactMarkdown>
-            </div>
-          ) : (
-            <p className="text-sm text-muted-foreground">{t('No release notes provided.')}</p>
-          )}
+          <ReleaseNotesContent notes={notes} />
         </DialogPanel>
         <DialogFooter>
           {progress && (

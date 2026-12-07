@@ -9,6 +9,7 @@ import type { ImageAsset, ImageRequest } from '../components/mediaPreview';
 import type { WorkKind } from '../components/workPreview';
 import { SessionSidebar } from '../components/SessionSidebar';
 import { SessionHistoryDialog, type HistoryAction } from '../components/SessionHistoryActions';
+import { SoftwareUpdate } from '../components/SoftwareUpdate';
 import type { ChatChoice } from '../components/ComposerModel';
 import type { Reasoning } from '../components/chat-models';
 
@@ -129,7 +130,7 @@ export default function Layout() {
   const leader = invited.find((party) => party.id === leaders[session.id] && party.kind === 'legend');
   const defaultLegend = parties.find((party) => party.id === defaultLegendId && party.kind === 'legend');
   const chatOptions = models.flatMap((service) => service.enabled.map((entry) => ({ ...entry, service: service.id, serviceName: service.name, key: `${service.id}/${entry.identifier}` })));
-  const currentChat = ['/', '/session-preview', '/session-panel', '/session-model', '/invite', '/image-compose', '/workspace-picker', '/design', '/design-preview'].includes(pathname);
+  const currentChat = ['/', '/session-preview', '/session-panel', '/session-model', '/invite', '/image-compose', '/workspace-picker', '/design', '/design-preview', '/software-update'].includes(pathname);
   const rosterPage = ['/roster', '/legends', '/agent-editor', '/member-card', '/design-cluster', '/design-role', '/crew-portraits'].includes(pathname);
   const modelsPage = ['/models', '/image-models', '/computer-settings'].includes(pathname);
 
@@ -379,10 +380,11 @@ export default function Layout() {
           </div>
           <div className="flex shrink-0 items-center gap-3 px-2 pt-3">
             <span className="grid size-8 place-items-center rounded-full bg-raised text-xs text-muted" aria-hidden="true">{sessions.some((item) => item.id === 'bridge') ? '杨' : '暮'}</span>
-            <div>
+            <div className="min-w-0">
               <div>{sessions.some((item) => item.id === 'bridge') ? '杨杨杨' : '本地工作区'}</div>
               <div className="mt-1 text-xs text-quiet">桌面原型</div>
             </div>
+            <SoftwareUpdate preview={pathname === '/software-update' ? new URLSearchParams(search).get('state') ?? 'available' : undefined} />
           </div>
         </aside>
         <div className="min-h-0 min-w-0">

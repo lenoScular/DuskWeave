@@ -1,4 +1,4 @@
-.dusk-start[data-theme='light'], :root:has(.dusk-start[data-theme='light']) .dusk-roster-popup {
+.dusk-start[data-theme='light'], :root:has(.dusk-start[data-theme='light']) :is(.dusk-roster-popup, .dusk-update-popup) {
   --dusk-surface: #f8faff;
   --dusk-rail: #f3f6ff;
   --dusk-panel: #fff;
