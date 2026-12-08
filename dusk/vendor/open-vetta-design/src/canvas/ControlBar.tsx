@@ -317,9 +317,10 @@ export function ControlBar({
 		// 底部居中；z-40 与顶部按钮组同层，压过沉浸式渐变遮罩。
 		// 外层不吃指针：放大溢出与浮标签留的空白区不能挡住画布手势。
 		<div
-			className="pointer-events-none absolute bottom-3 left-1/2 z-40"
+			className="pointer-events-none absolute left-1/2 z-40"
 			// maxWidth：再窄也不超出视口两侧各 12px 的边距。
 			style={{
+				bottom: 12,
 				transform: `translate(-50%, ${-lift}px)`,
 				transition: BOTTOM_PANEL_TRANSITION,
 				maxWidth: "calc(100% - 24px)",

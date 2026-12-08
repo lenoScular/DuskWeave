@@ -145,7 +145,7 @@ export function DuskCanvas({
         <span title={title}>{title} / 设计画布</span>
         <button type="button" className="dusk-welcome-quiet" onClick={onClose}>
           <ArrowLeft size={16} aria-hidden="true" />
-          返回会话
+          返回列表
         </button>
       </div>
       {error && (

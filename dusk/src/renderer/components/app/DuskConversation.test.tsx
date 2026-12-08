@@ -16,16 +16,19 @@ vi.mock('./WindowChrome', () => ({
 vi.mock('./DuskCanvas', () => ({
   DuskCanvas: ({ onClose }: { onClose: () => void }) => (
     <button type="button" onClick={onClose}>
-      返回会话
+      返回列表
     </button>
   ),
 }));
 
 vi.mock('../../../../vendor/open-vetta-design/DuskVettaHost.jsx', () => ({
-  DuskVettaHost: ({ onReturn }: { onReturn: () => void }) => (
-    <button type="button" onClick={onReturn}>
-      返回会话
-    </button>
+  DuskVettaHost: ({ current, onReturn }: { current: string; onReturn: () => void }) => (
+    <section aria-label="Vetta 设计画布" data-design={current}>
+      <input aria-label="画布预览中的输入" />
+      <button type="button" onClick={onReturn}>
+        返回列表
+      </button>
+    </section>
   ),
 }));
 
@@ -116,7 +119,13 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function render(id: string, showCover: boolean, projectId?: string, scratch?: boolean) {
+async function render(
+  id: string,
+  showCover: boolean,
+  projectId?: string,
+  scratch?: boolean,
+  openDesignRequest?: { target: string; sequence: number }
+) {
   await act(async () =>
     root.render(
       <DuskConversation
@@ -124,6 +133,7 @@ async function render(id: string, showCover: boolean, projectId?: string, scratc
         sessionId={id}
         projectId={projectId}
         scratch={scratch}
+        openDesignRequest={openDesignRequest}
         working
         title={id}
         showCover={showCover}
@@ -144,6 +154,12 @@ async function render(id: string, showCover: boolean, projectId?: string, scratc
 
 const panel = () => container.querySelector<HTMLDivElement>('.dusk-companions');
 const toggle = () => container.querySelector<HTMLButtonElement>('button[aria-controls]');
+const activityTab = (name: string) =>
+  [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')].find(
+    (item) => item.textContent === name
+  )!;
+const designItem = () => container.querySelector<HTMLButtonElement>('.dusk-activity-design-item')!;
+const vetta = () => container.querySelector<HTMLElement>('[aria-label="Vetta 设计画布"]');
 
 async function mouse(target: EventTarget, type: string, clientX: number) {
   const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
@@ -193,9 +209,12 @@ describe('会话面板', () => {
     expect(width() || '').toBe('');
   });
 
-  it('同一个入口切换五个标签；打开画布后返回原标签，聊天不卸载', async () => {
+  it('设计稿在右侧分栏打开，可拖动分界线，返回列表不影响聊天', async () => {
     await render('当前会话', false);
     const button = toggle()!;
+    const conversation = container.querySelector<HTMLElement>('.dusk-conversation')!;
+    const aside = container.querySelector('aside')!;
+    const chat = container.querySelector<HTMLElement>('[aria-label="会话"]')!;
     const composer = container.querySelector('textarea');
     await act(async () => button.click());
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')];
@@ -216,13 +235,79 @@ describe('会话面板', () => {
     ].find((item) => item.textContent?.includes(design.relativePath));
     expect(openCanvas).toBeDefined();
     await act(async () => openCanvas?.click());
-    expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(true);
-    const back = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
-      (item) => item.textContent === '返回会话'
-    );
-    await act(async () => back?.click());
+    expect(chat.hidden).toBe(false);
+    expect(aside.contains(vetta())).toBe(true);
+    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(conversation.hasAttribute('data-activity-open')).toBe(true);
+    const handle = container.querySelector<HTMLElement>('.dusk-activity-resize > div')!;
+    expect(handle).not.toBeNull();
+    Object.defineProperty(conversation, 'clientWidth', { value: 1000 });
+    vi.spyOn(aside, 'getBoundingClientRect').mockReturnValue({ width: 580 } as DOMRect);
+    await mouse(handle, 'mousedown', 420);
+    await mouse(document, 'mousemove', 180);
+    await mouse(document, 'mouseup', 180);
+    expect(conversation.style.getPropertyValue('--dusk-activity-custom-width')).toBe('800px');
+
+    await act(async () => vetta()!.querySelector('button')!.click());
     expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('设计画布');
+    expect(designItem().closest('[hidden]')).toBeNull();
     expect(container.querySelector('textarea')).toBe(composer);
+  });
+
+  it('按名称打开画布时也使用可拖动的右侧分栏', async () => {
+    await render('指令打开设计会话', false, 'project-id', false, {
+      target: design.relativePath,
+      sequence: 1,
+    });
+    expect(container.querySelector('aside')?.contains(vetta())).toBe(true);
+    expect(activityTab('设计画布').getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('.dusk-activity-resize')).not.toBeNull();
+    expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(false);
+  });
+
+  it('切换标签、收起重开均保留画布和预览，换会话才释放', async () => {
+    await render('设计会话', false, 'project-id');
+    await act(async () => toggle()!.click());
+    await act(async () => activityTab('设计画布').click());
+    await act(async () => designItem().click());
+    const canvas = vetta()!;
+    const preview = canvas.querySelector('input')!;
+    preview.value = '原型里的操作';
+    expect(canvas.dataset.design).toBe(design.id);
+    const wrapper = canvas.parentElement!;
+    expect(wrapper.hasAttribute('hidden')).toBe(false);
+
+    await act(async () => activityTab('文件').click());
+    expect(wrapper.hasAttribute('hidden')).toBe(true);
+    await act(async () => activityTab('设计画布').click());
+    expect(wrapper.hasAttribute('hidden')).toBe(false);
+    expect(vetta()).toBe(canvas);
+    await act(async () =>
+      container.querySelector<HTMLButtonElement>('.dusk-activity-close')!.click()
+    );
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
+    expect(vetta()).toBe(canvas);
+    expect(wrapper.hasAttribute('hidden')).toBe(true);
+    expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(false);
+    await act(async () => toggle()!.click());
+    expect(toggle()!.getAttribute('aria-controls')).toBe(container.querySelector('aside')?.id);
+    expect(wrapper.hasAttribute('hidden')).toBe(false);
+    expect(vetta()?.querySelector('input')).toBe(preview);
+    expect(preview.value).toBe('原型里的操作');
+    expect(window.electronAPI.vettaDesign).toHaveBeenCalledTimes(1);
+
+    await act(async () => canvas.querySelector('button')!.click());
+    expect(activityTab('设计画布').getAttribute('aria-selected')).toBe('true');
+    await act(async () => activityTab('文件').click());
+    expect(wrapper.hasAttribute('hidden')).toBe(true);
+    await act(async () => activityTab('设计画布').click());
+    await act(async () => designItem().click());
+    expect(vetta()).toBe(canvas);
+    expect(preview.value).toBe('原型里的操作');
+
+    await render('另一个会话', false, 'project-id');
+    expect(vetta()).toBeNull();
+    expect(toggle()!.getAttribute('aria-expanded')).toBe('false');
   });
   it('只在模拟器标签打开时读取该会话环境，切换标签释放本场画面', async () => {
     await render('当前模拟器会话', false);

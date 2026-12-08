@@ -11,6 +11,7 @@
 .dusk-conversation[data-activity-open] { grid-template-columns: minmax(0, 1fr) min(var(--dusk-activity-custom-width, var(--dusk-activity-width)), var(--dusk-activity-max-width)); transition-duration: var(--duration-slow); }
 .dusk-conversation[data-browser-open] { --dusk-activity-width: min(560px, 55%); }
 .dusk-conversation[data-android-open] { --dusk-activity-width: min(480px, 55%); }
+.dusk-conversation[data-canvas-open] { --dusk-activity-width: min(640px, 58%); }
 .dusk-conversation:has(> .dusk-activity-resize[data-resizing]) { transition: none; }
 .dusk-activity-resize {
   position: absolute;
@@ -44,6 +45,9 @@
 /* 原生网页视图必须独占面板，切换时旧标签的退场动画不能分走高度。 */
 .dusk-conversation[data-browser-open] .dusk-activity [data-slot='tabs-content']:not(.dusk-activity-browser) { display: none; }
 .dusk-activity-body.dusk-activity-browser { overflow: hidden; }
+.dusk-conversation[data-canvas-open] .dusk-activity-design-panel { display: flex; flex-direction: column; overflow: hidden; }
+.dusk-activity-canvas-view { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.dusk-activity-canvas-view[hidden] { display: none; }
 .dusk-activity-design { padding: 20px 24px 24px; }
 .dusk-activity-design-state { margin-top: 20px; color: var(--dusk-muted); }
 .dusk-activity-open-canvas { margin-top: 16px; }
@@ -128,5 +132,3 @@
   .dusk-conversation-cover-space, .dusk-conversation-empty, .dusk-composer-area { padding-left: 20px; padding-right: 20px; }
   .dusk-companions { padding-left: 16px; padding-right: 16px; }
 }
-
-.dusk-conversation-main[hidden] { display: none; }

@@ -51,6 +51,7 @@ import './duskConversation.css';
 
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
 type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android';
+type DesignView = 'list' | 'canvas' | 'vetta';
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
@@ -110,36 +111,32 @@ export function DuskConversation({
   const [configuring, setConfiguring] = useState<string>();
   const [browserTab, setBrowserTab] = useState<string>();
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
-  const [view, setView] = useState<ActivityTab | 'canvas' | 'vetta' | null>(null);
-  const lastActivityTab = useRef<ActivityTab>('partners');
+  const [view, setView] = useState<ActivityTab | null>(null);
+  const lastActivityView = useRef<ActivityTab>('partners');
+  const [designView, setDesignView] = useState<DesignView>('list');
   const [selectedDesign, setSelectedDesign] = useState<string>();
   const [requestError, setRequestError] = useState('');
   const [canvasMounted, setCanvasMounted] = useState(false);
-  const activeTab = inviting
-    ? 'partners'
-    : view === 'partners' ||
-        view === 'design' ||
-        view === 'files' ||
-        view === 'browser' ||
-        view === 'android'
-      ? view
-      : null;
-  const legacyOpen = !inviting && view === 'canvas';
-  const vettaOpen = !inviting && view === 'vetta' && selectedDesign !== undefined;
+  const activeTab = inviting ? 'partners' : view;
+  const legacyOpen = activeTab === 'design' && designView === 'canvas';
+  const vettaOpen =
+    activeTab === 'design' && designView === 'vetta' && selectedDesign !== undefined;
   const canvasOpen = legacyOpen || vettaOpen;
   const activityId = useId();
-  const canvasId = `${activityId}-canvas`;
   const toggle = useRef<HTMLButtonElement>(null);
   const canvas = useDuskCanvasDocument(sessionId, activeTab === 'design' || canvasMounted);
   const catalog = useVettaDesignCatalog(
     sessionId,
-    activeTab === 'design' || vettaOpen || openDesignRequest !== undefined
+    (activeTab ?? lastActivityView.current) === 'design' ||
+      selectedDesign !== undefined ||
+      openDesignRequest !== undefined
   );
   const handledOpen = useRef<number>(undefined);
   useEffect(() => {
     if (!openDesignRequest || handledOpen.current === openDesignRequest.sequence) return;
+    setView('design');
     if (!catalog.designs && !catalog.error) {
-      setView('design');
+      setDesignView('list');
       return;
     }
     handledOpen.current = openDesignRequest.sequence;
@@ -151,10 +148,10 @@ export function DuskConversation({
     if (matches.length === 1 && !catalog.error) {
       setRequestError('');
       setSelectedDesign(matches[0].id);
-      setView('vetta');
+      setDesignView('vetta');
     } else {
       setRequestError(target && !matches.length ? '没有在当前项目找到这份 .vetd。' : '');
-      setView('design');
+      setDesignView('list');
     }
   }, [openDesignRequest, catalog.designs, catalog.error]);
 
@@ -193,7 +190,7 @@ export function DuskConversation({
   }, [activeTab, browserTab, emptyBrowserTab, sessionId]);
 
   function closeActivity() {
-    if (activeTab) lastActivityTab.current = activeTab;
+    if (activeTab) lastActivityView.current = activeTab;
     setView(null);
     toggle.current?.focus();
   }
@@ -208,7 +205,12 @@ export function DuskConversation({
 
   function openCanvas() {
     setCanvasMounted(true);
-    setView('canvas');
+    setDesignView('canvas');
+  }
+
+  function returnToDesignList() {
+    setDesignView('list');
+    toggle.current?.focus();
   }
 
   const ScopeIcon = scope ? FolderOpen : MessageSquareDashed;
@@ -248,6 +250,7 @@ export function DuskConversation({
       data-activity-open={Boolean(activeTab) || undefined}
       data-browser-open={activeTab === 'browser' || undefined}
       data-android-open={activeTab === 'android' || undefined}
+      data-canvas-open={canvasOpen || undefined}
     >
       <header
         className="dusk-start-header dusk-conversation-header drag-region"
@@ -281,55 +284,14 @@ export function DuskConversation({
           />
         )}
         <DuskActivityToggle
-          panelId={vettaOpen ? canvasId : legacyOpen ? `${canvasId}-legacy` : activityId}
-          open={Boolean(activeTab) || canvasOpen}
+          panelId={activityId}
+          open={activeTab !== null}
           buttonRef={toggle}
-          onToggle={() =>
-            activeTab || canvasOpen ? closeActivity() : setView(lastActivityTab.current)
-          }
+          onToggle={() => (activeTab ? closeActivity() : setView(lastActivityView.current))}
         />
         <WindowControls kind={actions.chromeKind} />
       </header>
-      {canvasMounted && (
-        <div id={`${canvasId}-legacy`} className="dusk-conversation-main" hidden={!legacyOpen}>
-          <DuskCanvas
-            sessionId={sessionId}
-            title={title}
-            model={canvasModel}
-            document={canvas.data}
-            readError={canvas.error}
-            onDocumentChange={canvas.setData}
-            onRefresh={canvas.refresh}
-            onClose={() => {
-              setView('design');
-              toggle.current?.focus();
-            }}
-          />
-        </div>
-      )}
-      {vettaOpen && selectedDesign && (
-        <div id={canvasId} className="dusk-conversation-main">
-          <Suspense
-            fallback={
-              <p role="status" className="p-6 text-sm">
-                正在加载原版画布…
-              </p>
-            }
-          >
-            <VettaCanvas
-              sessionId={sessionId}
-              designs={catalog.designs ?? []}
-              current={selectedDesign}
-              onSelect={setSelectedDesign}
-              onReturn={() => {
-                setView('design');
-                toggle.current?.focus();
-              }}
-            />
-          </Suspense>
-        </div>
-      )}
-      <section className="dusk-conversation-main" aria-label="会话" hidden={canvasOpen}>
+      <section className="dusk-conversation-main" aria-label="会话">
         {showCover && (
           <div className="dusk-conversation-cover-space">
             <section className="dusk-conversation-cover" aria-label="会话封面">
@@ -544,21 +506,61 @@ export function DuskConversation({
               </div>
             </section>
           </TabsPanel>
-          <TabsPanel value="design" className="dusk-activity-body">
-            <DuskVettaDesignTab
-              designs={catalog.designs}
-              error={catalog.error || requestError}
-              onRefresh={() => {
-                setRequestError('');
-                catalog.refresh();
-              }}
-              onOpen={(id) => {
-                setRequestError('');
-                setSelectedDesign(id);
-                setView('vetta');
-              }}
-              onLegacy={canvas.data?.versions.length ? openCanvas : undefined}
-            />
+          {/* 保留画布宿主，关抽屉或切标签不释放预览租约。 */}
+          <TabsPanel
+            value="design"
+            className="dusk-activity-body dusk-activity-design-panel"
+            keepMounted
+          >
+            <div hidden={activeTab !== 'design' || canvasOpen}>
+              <DuskVettaDesignTab
+                designs={catalog.designs}
+                error={catalog.error || requestError}
+                onRefresh={() => {
+                  setRequestError('');
+                  catalog.refresh();
+                }}
+                onOpen={(id) => {
+                  setRequestError('');
+                  setSelectedDesign(id);
+                  setDesignView('vetta');
+                }}
+                onLegacy={canvas.data?.versions.length ? openCanvas : undefined}
+              />
+            </div>
+            {canvasMounted && (
+              <div className="dusk-activity-canvas-view" hidden={!legacyOpen}>
+                <DuskCanvas
+                  sessionId={sessionId}
+                  title={title}
+                  model={canvasModel}
+                  document={canvas.data}
+                  readError={canvas.error}
+                  onDocumentChange={canvas.setData}
+                  onRefresh={canvas.refresh}
+                  onClose={returnToDesignList}
+                />
+              </div>
+            )}
+            {selectedDesign !== undefined && (
+              <div className="dusk-activity-canvas-view" hidden={!vettaOpen}>
+                <Suspense
+                  fallback={
+                    <p role="status" className="p-6 text-sm">
+                      正在加载原版画布…
+                    </p>
+                  }
+                >
+                  <VettaCanvas
+                    sessionId={sessionId}
+                    designs={catalog.designs ?? []}
+                    current={selectedDesign}
+                    onSelect={setSelectedDesign}
+                    onReturn={returnToDesignList}
+                  />
+                </Suspense>
+              </div>
+            )}
           </TabsPanel>
           <TabsPanel value="files" className="dusk-activity-body">
             <DuskFilesPanel

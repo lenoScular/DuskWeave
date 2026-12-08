@@ -94,21 +94,25 @@ function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, 
       </button>
     ))}
   </div>;
-  const title = <>
-    <select aria-label={t('canvas.picker.label')} value={current} onChange={(event) => onSelect(event.target.value)} className="h-7 min-w-0 max-w-52 truncate rounded-md border-none bg-transparent px-1 text-sm font-medium text-foreground hover:bg-accent">
+  // 稿件操作独占一行，侧栏收窄时不会与画布右上角的工具重叠。
+  const documentBar = <div className="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1">
+    <select aria-label={t('canvas.picker.label')} value={current} onChange={(event) => onSelect(event.target.value)} className="h-7 min-w-0 flex-1 truncate rounded-md border-none bg-transparent px-1 text-sm font-medium text-foreground hover:bg-accent">
       {designs.map((design) => <option key={design.id} value={design.id}>{design.relativePath}</option>)}
     </select>
-    <button type="button" className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent" onClick={onRefresh}>重新载入</button>
-    <button type="button" className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent" onClick={onReturn}>返回会话</button>
-  </>;
-  return <>
-    <div className="absolute inset-0" style={{ visibility: interacting ? 'hidden' : 'visible' }}>
-      <DesignCanvas session={session} notes={notes} cwd={null} port={lease} bridge={bridge}
-        onEngineUnavailable={onRefresh} captureRef={captureRef} suspended={interacting} resolveNoteElementsRef={resolveNoteElementsRef}
-        notesVisible={visibility.visible} showNotes={visibility.show} onToggleNotes={visibility.toggle} titleSlot={title} modeToggle={toggle} />
+    <button type="button" className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent" onClick={onRefresh}>重新载入</button>
+    <button type="button" className="shrink-0 whitespace-nowrap rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent" onClick={onReturn}>返回列表</button>
+  </div>;
+  return <div className="flex h-full min-h-0 flex-col">
+    {documentBar}
+    <div className="relative min-h-0 flex-1">
+      <div className="absolute inset-0" style={{ visibility: interacting ? 'hidden' : 'visible' }}>
+        <DesignCanvas session={session} notes={notes} cwd={null} port={lease} bridge={bridge}
+          onEngineUnavailable={onRefresh} captureRef={captureRef} suspended={interacting} resolveNoteElementsRef={resolveNoteElementsRef}
+          notesVisible={visibility.visible} showNotes={visibility.show} onToggleNotes={visibility.toggle} titleSlot={null} modeToggle={toggle} />
+      </div>
+      {interactionMounted && <InteractionView port={lease} session={session} active={interacting} trailingSlot={toggle} />}
     </div>
-    {interactionMounted && <InteractionView port={lease} session={session} active={interacting} trailingSlot={<>{toggle}<button type="button" className="px-2 text-xs" onClick={() => setInteracting(false)}>返回画布</button></>} />}
-  </>;
+  </div>;
 }
 
 export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn }) {
@@ -149,7 +153,7 @@ export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn 
         <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
           <p role={error ? 'alert' : 'status'}>{error || '正在用 Vetta 引擎加载设计稿…'}</p>
           {error && <button type="button" className="rounded-md border border-border px-4 py-2" onClick={refresh}>重试</button>}
-          <button type="button" className="rounded-md border border-border px-4 py-2" onClick={onReturn}>返回会话</button>
+          <button type="button" className="rounded-md border border-border px-4 py-2" onClick={onReturn}>返回列表</button>
         </div>
       )}
       {notice && <button type="button" className="absolute bottom-5 right-4 z-50 max-w-[18rem] rounded-lg border border-border bg-popover px-3 py-2 text-xs shadow-lg" onClick={() => setNotice('')} title="关闭提示">{notice}</button>}
