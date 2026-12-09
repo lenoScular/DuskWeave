@@ -9,6 +9,9 @@ import type { Message } from './demo';
 import { ComposerModel } from './ComposerModel';
 import { ComposerContext } from './ComposerContext';
 import { ActivityToggle, type ActivityTab, ConversationActivity, ConversationDesignTab } from './ConversationActivity';
+import { ConversationDesignView } from './ConversationDesignView';
+import { ConversationFilesTab } from './ConversationFilesTab';
+import { BrowserMock, EmulatorMock } from './ConversationMocks';
 import { reasoningLabels } from './chat-models';
 import duskForest from '../assets/dusk-forest.svg';
 
@@ -26,10 +29,11 @@ const imageExample: Message[] = [
   { id: 'forest-in-chat', author: 'yun', time: '21:08', text: '这是按你的描述生成的图片。可以接着说想改哪里。', image: exampleChatImage },
 ];
 
-export function Conversation({ showImageExample = false, showModelMenu = false, initialActivity }: {
+export function Conversation({ showImageExample = false, showModelMenu = false, initialActivity, initialDesignOpen = false }: {
   showImageExample?: boolean;
   showModelMenu?: boolean;
   initialActivity?: ActivityTab;
+  initialDesignOpen?: boolean;
 }) {
   const { theme, session, hasSession, folder, createSession, manageSession, parties, removedLegends, leader, defaultLegend, chooseLeader, work, dispatch, draft, setDraft, send, stop, retry, chatOptions, chatModelFor, chooseChatModel, chooseReasoning, reasoningFor, remove, images, postImage, draftImage, setDraftImage } = useWorkspace();
   const glassComposer = theme === 'light';
@@ -44,6 +48,36 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
   const activeTab = activity?.sessionId === session.id ? activity.tab : undefined;
   const activityId = useId();
   const toggleRef = useRef<HTMLButtonElement>(null);
+  const [paneWidth, setPaneWidth] = useState<number>(() =>
+    initialActivity === 'files' || initialActivity === 'design' ? 520 : undefined
+  );
+  const [designOpen, setDesignOpen] = useState(initialDesignOpen);
+  const drag = useRef<{ x: number; width: number }>();
+  const layout = useRef<HTMLDivElement>(null);
+
+  function startPaneResize(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    const aside = event.currentTarget.closest('aside');
+    drag.current = { x: event.clientX, width: aside?.getBoundingClientRect().width ?? 356 };
+    event.preventDefault();
+    const move = (moveEvent: PointerEvent) => {
+      if (!drag.current) return;
+      const total = layout.current?.clientWidth ?? 0;
+      const next = Math.min(total * 0.8, Math.max(260, drag.current.width - (moveEvent.clientX - drag.current.x)));
+      setPaneWidth(Math.round(next));
+    };
+    const end = () => {
+      drag.current = undefined;
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', end);
+      window.removeEventListener('pointercancel', end);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', end);
+    window.addEventListener('pointercancel', end);
+  }
+
+  const legendOptions = invited.filter((party) => party.kind === 'legend');
 
   function closeActivity() {
     setActivity(null);
@@ -176,7 +210,11 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
   }
 
   return (
-    <div className={`grid h-full grid-rows-[64px_minmax(0,1fr)] ${activeTab ? "grid-cols-[minmax(0,1fr)_min(356px,42%)]" : "grid-cols-[minmax(0,1fr)]"}`}>
+    <div
+      ref={layout}
+      className="grid h-full grid-rows-[64px_minmax(0,1fr)] transition-[grid-template-columns] duration-300"
+      style={{ gridTemplateColumns: activeTab ? `minmax(0, 1fr) ${paneWidth ? `${paneWidth}px` : 'min(356px, 42%)'}` : 'minmax(0, 1fr)' }}
+    >
       <header className="col-span-full flex items-center justify-between gap-4 border-b border-line/65 px-8">
         <div className="flex min-w-0 items-center gap-3">
           <ScopeLabel name={folder?.name} />
@@ -366,10 +404,34 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
         <ConversationActivity
           id={activityId}
           tab={activeTab}
-          onChange={(tab) => setActivity({ sessionId: session.id, tab })}
+          onChange={(tab) => {
+            setActivity({ sessionId: session.id, tab });
+            // 文件、画布和浏览器需要更宽；用户拖过之后就不再重置。
+            if (paneWidth === undefined)
+              setPaneWidth(tab === 'partners' || tab === 'emulator' ? undefined : 520);
+          }}
           onClose={closeActivity}
         >
-          {activeTab === 'design' ? <ConversationDesignTab /> : (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="调整会话面板宽度"
+            aria-valuenow={paneWidth}
+            onPointerDown={startPaneResize}
+            onDoubleClick={() => setPaneWidth(undefined)}
+            className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-primary/25"
+          />
+          {activeTab === 'design' && designOpen ? (
+            <ConversationDesignView onBack={() => setDesignOpen(false)} />
+          ) : activeTab === 'design' ? (
+            <ConversationDesignTab onOpen={() => setDesignOpen(true)} />
+          ) : activeTab === 'files' ? (
+            <ConversationFilesTab />
+          ) : activeTab === 'browser' ? (
+            <BrowserMock />
+          ) : activeTab === 'emulator' ? (
+            <EmulatorMock />
+          ) : (
             <section className="px-6 pb-6 pt-5" aria-label="会话参与者">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-lg font-semibold">在场伙伴</h2>
@@ -378,11 +440,15 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
               <p className="mt-2 text-xs leading-relaxed text-muted">只显示已受邀进入本会话的伙伴。</p>
               <label className="mt-5 block rounded-control border border-primary/25 bg-stamp/40 px-3 py-3">
                 <span className="flex items-center gap-2 text-sm font-semibold text-primary"><span className="icon-[lucide--flag] size-4" aria-hidden="true" />会话主控</span>
-                <select aria-label="本会话主控" value={leader?.id ?? ''} onChange={(event) => chooseLeader(event.target.value)} className="mt-2 block w-full rounded-control bg-panel px-2 py-1.5 text-xs text-surface-foreground">
+                <select aria-label="本会话主控" value={leader?.id ?? ''} disabled={!legendOptions.length} onChange={(event) => chooseLeader(event.target.value)} className="mt-2 block w-full rounded-control bg-panel px-2 py-1.5 text-xs text-surface-foreground disabled:opacity-60">
                   <option value="">未指定</option>
-                  {parties.filter((party) => party.kind === 'legend').map((party) => <option value={party.id} key={party.id}>{party.name}{invited.includes(party) ? '' : ' · 设为主控并邀请'}</option>)}
+                  {legendOptions.map((party) => <option value={party.id} key={party.id}>{party.name}</option>)}
                 </select>
-                <span className="mt-2 block text-xs text-muted">{leader?.id === defaultLegend?.id && leader ? '与工作区默认相同。' : '只影响本会话。'} 未点名时由主控接手。</span>
+                <span className="mt-2 block text-xs text-muted">
+                  {legendOptions.length
+                    ? `${leader?.id === defaultLegend?.id && leader ? '与工作区默认相同。' : '只影响本会话。'} 未点名时由主控接手。`
+                    : '还没有在場传奇，先邀请一位传奇再指定主控。'}
+                </span>
               </label>
               <div className="mt-6 min-h-0 overflow-y-auto">
                 {invited.length ? (

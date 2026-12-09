@@ -358,6 +358,10 @@ export default function Layout() {
               <span className="icon-[lucide--sliders-horizontal] size-4" aria-hidden="true" />
               基础配置
             </Link>
+            <Link to="/usage" className={`flex h-10 items-center gap-3 rounded-control px-3 ${pathname === '/usage' ? 'bg-raised font-semibold text-primary' : 'text-muted hover:bg-panel'}`} aria-current={pathname === '/usage' ? 'page' : undefined}>
+              <span className="icon-[lucide--chart-no-axes-combined] size-4" aria-hidden="true" />
+              用量统计
+            </Link>
           </nav>
           <SessionSidebar folders={folders} expanded={expandedFolders} sessions={sessions} active={currentChat ? session.id : ''} query={historyQuery} setQuery={setHistoryQuery} onToggle={(id) => setExpandedFolders((all) => all.includes(id) ? all.filter((item) => item !== id) : [...all, id])} onSelect={(id) => { selectSession(id); navigate('/'); }} onNew={createSession} onManage={workspace.manageSession} returnTo={`${pathname}${search}`} />
           <div className="shrink-0 border-t border-line/65 pt-3">

@@ -2,9 +2,9 @@
 	"version": 1,
 	"type": "vetta-design",
 	"canvas": {
-		"zoom": 0.2656083898590583,
-		"x": -849.6259643542398,
-		"y": 385.5674569172625
+		"zoom": 0.05,
+		"x": 1328.8449061113433,
+		"y": 457.87688649408165
 	},
 	"frames": [
 		{
@@ -274,6 +274,20 @@
 			}
 		},
 		{
+			"id": "usage",
+			"file": "frames/usage.tsx",
+			"x": 30400,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "用量统计 · 液态玻璃看板",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "用量统计 · 液态玻璃看板"
+			}
+		},
+		{
 			"id": "workspace-picker",
 			"file": "frames/workspace-picker.tsx",
 			"x": 22800,
@@ -285,6 +299,34 @@
 				"width": 1440,
 				"height": 900,
 				"title": "项目 · 打开本地目录"
+			}
+		},
+		{
+			"id": "session-files",
+			"file": "frames/session-files.tsx",
+			"x": 31840,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "会话 · 文件与 Markdown 预览",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "会话 · 文件与 Markdown 预览"
+			}
+		},
+		{
+			"id": "session-design",
+			"file": "frames/session-design.tsx",
+			"x": 33320,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "会话 · 设计画布分栏",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "会话 · 设计画布分栏"
 			}
 		}
 	],

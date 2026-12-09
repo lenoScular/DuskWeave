@@ -4,7 +4,10 @@ import { useWorkspace } from '../frames/_layout';
 
 const tabs = [
   { id: 'partners', label: '在场伙伴', icon: 'icon-[lucide--users-round]' },
+  { id: 'files', label: '文件', icon: 'icon-[lucide--folder-open]' },
   { id: 'design', label: '设计画布', icon: 'icon-[lucide--panels-top-left]' },
+  { id: 'browser', label: '浏览器', icon: 'icon-[lucide--globe]' },
+  { id: 'emulator', label: '模拟器', icon: 'icon-[lucide--smartphone]' },
 ] as const;
 export type ActivityTab = (typeof tabs)[number]['id'];
 
@@ -58,7 +61,7 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
     <aside
       id={id}
       aria-label="会话面板"
-      className="flex min-h-0 min-w-0 flex-col pt-3"
+      className="relative flex min-h-0 min-w-0 flex-col pt-3"
       onKeyDown={(event) => {
         if (event.key !== 'Escape' || event.defaultPrevented || event.target instanceof HTMLSelectElement) return;
         event.stopPropagation();
@@ -66,7 +69,7 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
       }}
     >
       <div className="relative z-10 flex shrink-0 items-end gap-2 pl-3 pr-4">
-        <div role="tablist" aria-label="会话面板标签" className="flex min-w-0 flex-1 gap-1">
+        <div role="tablist" aria-label="会话面板标签" className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           {tabs.map(({ id: value, label, icon }, index) => (
             <button
               key={value}
@@ -77,7 +80,7 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
               aria-selected={tab === value}
               aria-controls={tab === value ? `${id}-content` : undefined}
               tabIndex={tab === value ? 0 : -1}
-              className={`relative -mb-px flex h-9 shrink-0 items-center gap-2 rounded-t-lg border px-3 text-xs ${tab === value ? 'border-line/65 border-b-panel bg-panel font-semibold' : 'border-transparent text-muted hover:bg-raised'}`}
+              className={`relative -mb-px flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border px-2.5 text-xs ${tab === value ? 'border-line/65 border-b-panel bg-panel font-semibold' : 'border-transparent text-muted hover:bg-raised'}`}
               onClick={() => onChange(value)}
               onKeyDown={(event) => moveTab(event, index)}
             >
@@ -97,7 +100,7 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
   );
 }
 
-export function ConversationDesignTab() {
+export function ConversationDesignTab({ onOpen }: { onOpen: (taskId: string) => void }) {
   const { session, work } = useWorkspace();
   const designs = work.tasks.filter((task) => task.sessionId === session.id && task.design);
   return (
@@ -113,14 +116,14 @@ export function ConversationDesignTab() {
         <ul className="mt-5 divide-y divide-line/55 border-t border-line/55">
           {designs.map((task) => (
             <li key={task.id}>
-              <Link to={`/design?task=${encodeURIComponent(task.id)}`} className="flex items-center gap-3 rounded-control px-2 py-3 hover:bg-raised">
+              <button type="button" onClick={() => onOpen(task.id)} className="flex w-full items-center gap-3 rounded-control px-2 py-3 text-left hover:bg-raised">
                 <span className="icon-[lucide--panel-top] size-4 shrink-0 text-primary" aria-hidden="true" />
                 <div className="min-w-0 flex-1">
                   <p className="break-words text-sm font-medium">{task.title}</p>
                   <p className="mt-1 text-xs text-quiet">{task.design?.version ? `版本 ${task.design.version}` : '制作中'} · {task.ownerName}</p>
                 </div>
-                <span className="icon-[lucide--arrow-up-right] size-4 shrink-0 text-quiet" aria-hidden="true" />
-              </Link>
+                <span className="icon-[lucide--chevron-right] size-4 shrink-0 text-quiet" aria-hidden="true" />
+              </button>
             </li>
           ))}
         </ul>
