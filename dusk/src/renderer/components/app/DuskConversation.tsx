@@ -240,7 +240,8 @@ export function DuskConversation({
 
   const ScopeIcon = scope ? FolderOpen : MessageSquareDashed;
   const present = parties.filter((party) => team.invitedIds.includes(party.id));
-  const leaders = parties.filter((item) => item.kind === 'legend');
+  // 主控只能是在场传奇：集群没有统一人格，未受邀传奇也不能直接接手。
+  const leaders = present.filter((item) => item.kind === 'legend');
   const partner = present.find((party) => party.id === configuring);
 
   useEffect(() => () => rename.current?.close(), []);
@@ -416,11 +417,10 @@ export function DuskConversation({
                 <select
                   aria-label="本会话主控"
                   value={team.leaderId ?? ''}
-                  disabled={locked || changing}
+                  disabled={locked || changing || !leaders.length}
                   onChange={(event) => {
                     const id = event.target.value || null;
-                    const next = id ? addDuskInvites(team, [id], parties) : team;
-                    void changeTeam({ ...next, leaderId: id });
+                    void changeTeam({ ...team, leaderId: id });
                   }}
                 >
                   <option value="">未指定</option>
@@ -430,7 +430,11 @@ export function DuskConversation({
                     </option>
                   ))}
                 </select>
-                <small>未点名的消息由本会话主控接手。</small>
+                <small>
+                  {leaders.length
+                    ? '未点名的消息由本会话主控接手。'
+                    : '还没有在場传奇，先邀请一位传奇再指定主控。'}
+                </small>
               </label>
               {error && (
                 <p role="alert" className="dusk-start-error">

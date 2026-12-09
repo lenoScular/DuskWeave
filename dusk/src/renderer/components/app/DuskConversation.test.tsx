@@ -1,3 +1,5 @@
+import { type DuskTeam, resolveDuskRoster } from '@shared/duskRoster';
+import { DUSK_BUZHI_ID, DUSK_DESIGN_ID, DUSK_YUNSHEN_ID } from '@shared/duskRosterCatalog';
 import { parseHTML } from 'linkedom';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -125,7 +127,8 @@ async function render(
   showCover: boolean,
   projectId?: string,
   scratch?: boolean,
-  openDesignRequest?: { target: string; sequence: number }
+  openDesignRequest?: { target: string; sequence: number },
+  roster?: { parties: ReturnType<typeof resolveDuskRoster>['parties']; team: DuskTeam }
 ) {
   await act(async () =>
     root.render(
@@ -138,8 +141,8 @@ async function render(
         working
         title={id}
         showCover={showCover}
-        parties={[]}
-        team={{ leaderId: null, invitedIds: [] }}
+        parties={roster?.parties ?? []}
+        team={roster?.team ?? { leaderId: null, invitedIds: [] }}
         locked={false}
         inviting={false}
         onInviteOpen={onInviteOpen}
@@ -171,6 +174,73 @@ async function mouse(target: EventTarget, type: string, clientX: number) {
 }
 
 describe('会话面板', () => {
+  it('会话主控只能选在场的传奇，集群和未受邀传奇不出现在选项里', async () => {
+    const { parties } = resolveDuskRoster({});
+    await render('主控会话', false, undefined, false, undefined, {
+      parties,
+      team: { leaderId: DUSK_YUNSHEN_ID, invitedIds: [DUSK_YUNSHEN_ID, DUSK_DESIGN_ID] },
+    });
+    await act(async () => toggle()!.click());
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="本会话主控"]')!;
+    expect([...select.options].map((option) => option.textContent)).toEqual(['未指定', '云深']);
+    expect([...select.options].map((option) => option.value)).not.toContain(DUSK_BUZHI_ID);
+    expect([...select.options].map((option) => option.value)).not.toContain(DUSK_DESIGN_ID);
+  });
+
+  it('没有在场传奇时主控下拉只剩未指定，并提示先邀请', async () => {
+    const { parties } = resolveDuskRoster({});
+    await render('集群会话', false, undefined, false, undefined, {
+      parties,
+      team: { leaderId: null, invitedIds: [DUSK_DESIGN_ID] },
+    });
+    await act(async () => toggle()!.click());
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="本会话主控"]')!;
+    expect([...select.options].map((option) => option.textContent)).toEqual(['未指定']);
+    expect(select.disabled).toBe(true);
+    expect(container.querySelector('.dusk-conversation-leader')?.textContent).toContain(
+      '先邀请一位传奇'
+    );
+  });
+
+  it('选中在场传奇只设主控，不会顺带把人加进会话', async () => {
+    const { parties } = resolveDuskRoster({});
+    const changes: unknown[] = [];
+    await act(async () =>
+      root.render(
+        <DuskConversation
+          key="切换主控"
+          sessionId="切换主控"
+          parties={parties}
+          team={{ leaderId: DUSK_YUNSHEN_ID, invitedIds: [DUSK_YUNSHEN_ID, DUSK_BUZHI_ID] }}
+          locked={false}
+          inviting={false}
+          title="切换主控"
+          showCover={false}
+          onInviteOpen={onInviteOpen}
+          actions={{ chromeKind: 'linux', onRoster: vi.fn(), onModels: vi.fn() }}
+          onTeam={async (next) => {
+            changes.push(next);
+            return null;
+          }}
+          onRename={vi.fn()}
+        >
+          <textarea aria-label="聊天输入" />
+        </DuskConversation>
+      )
+    );
+    await act(async () => toggle()!.click());
+    const select = container.querySelector<HTMLSelectElement>('select[aria-label="本会话主控"]')!;
+    await act(async () => {
+      // linkedom 的 select.value 只有 getter，按 option.selected 模拟用户选择。
+      for (const option of select.options) option.selected = option.value === DUSK_BUZHI_ID;
+      select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    });
+    expect(changes.at(-1)).toEqual({
+      leaderId: DUSK_BUZHI_ID,
+      invitedIds: [DUSK_YUNSHEN_ID, DUSK_BUZHI_ID],
+    });
+  });
+
   it('分界线拖动右侧宽度，标签切换、收起重开均保留，双击恢复默认', async () => {
     await render('拖动会话', false);
     const conversation = container.querySelector<HTMLElement>('.dusk-conversation')!;
