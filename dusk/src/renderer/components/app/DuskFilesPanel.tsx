@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DuskFilePreview, type DuskFileTarget } from './DuskFilePreview';
 import { DuskSessionArtifacts } from './DuskSessionArtifacts';
+import { isMarkdownPath } from './markdownPreview';
 
 type Scope = { conversationId: string; projectId: string };
 
@@ -24,12 +25,14 @@ export function DuskFilesPanel({
   title,
   scratch = false,
   working = false,
+  onOpenMarkdown,
 }: {
   conversationId: string;
   projectId?: string;
   title?: string;
   scratch?: boolean;
   working?: boolean;
+  onOpenMarkdown?: (target: { rel: string; name: string }) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<string>();
@@ -101,7 +104,9 @@ export function DuskFilesPanel({
             selected={selected}
             onOpen={(rel) => {
               setSelected(rel);
-              setPreview({ kind: 'workspace', conversationId, projectId, rel });
+              const name = rel.split(/[/\\]/u).at(-1) ?? rel;
+              if (onOpenMarkdown && isMarkdownPath(rel)) onOpenMarkdown({ rel, name });
+              else setPreview({ kind: 'workspace', conversationId, projectId, rel });
             }}
           />
         </section>

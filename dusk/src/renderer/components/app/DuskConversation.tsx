@@ -43,6 +43,7 @@ import { DuskCanvas } from './DuskCanvas';
 import { DuskActivityToggle, useDuskCanvasDocument } from './DuskConversationActivity';
 import { DuskFilesPanel } from './DuskFilesPanel';
 import { DuskInvitation } from './DuskInvitation';
+import { DuskMarkdownPreview } from './DuskMarkdownPreview';
 import { DUSK_THINKING_LABELS, DuskPartnerModelDialog } from './DuskPartnerModelDialog';
 import { DuskStamp } from './DuskRosterArt';
 import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVettaDesign';
@@ -52,6 +53,7 @@ import './duskConversation.css';
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
 type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android';
 type DesignView = 'list' | 'canvas' | 'vetta';
+type MarkdownPreview = { rel: string; name: string };
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
@@ -114,6 +116,8 @@ export function DuskConversation({
   const [view, setView] = useState<ActivityTab | null>(null);
   const lastActivityView = useRef<ActivityTab>('partners');
   const [designView, setDesignView] = useState<DesignView>('list');
+  const [markdown, setMarkdown] = useState<MarkdownPreview>();
+  const [markdownBody, setMarkdownBody] = useState<{ content?: string; error?: string }>({});
   const [selectedDesign, setSelectedDesign] = useState<string>();
   const [requestError, setRequestError] = useState('');
   const [canvasMounted, setCanvasMounted] = useState(false);
@@ -122,6 +126,7 @@ export function DuskConversation({
   const vettaOpen =
     activeTab === 'design' && designView === 'vetta' && selectedDesign !== undefined;
   const canvasOpen = legacyOpen || vettaOpen;
+  const markdownOpen = activeTab === 'files' && markdown !== undefined;
   const activityId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const canvas = useDuskCanvasDocument(sessionId, activeTab === 'design' || canvasMounted);
@@ -154,6 +159,26 @@ export function DuskConversation({
       setDesignView('list');
     }
   }, [openDesignRequest, catalog.designs, catalog.error]);
+
+  useEffect(() => {
+    if (!markdown || !projectId) return;
+    let current = true;
+    setMarkdownBody({});
+    window.electronAPI.workspaceFiles
+      .read({ conversationId: sessionId, projectId, rel: markdown.rel })
+      .then((result) => {
+        if (!current) return;
+        setMarkdownBody(
+          !result.ok ? { error: '文件不可读，可能已移动或删除。' } : { content: result.content }
+        );
+      })
+      .catch(() => {
+        if (current) setMarkdownBody({ error: '文件不可读，可能已移动或删除。' });
+      });
+    return () => {
+      current = false;
+    };
+  }, [markdown, projectId, sessionId]);
 
   useEffect(() => {
     const api = window.electronAPI.browser;
@@ -251,6 +276,7 @@ export function DuskConversation({
       data-browser-open={activeTab === 'browser' || undefined}
       data-android-open={activeTab === 'android' || undefined}
       data-canvas-open={canvasOpen || undefined}
+      data-markdown-open={markdownOpen || undefined}
     >
       <header
         className="dusk-start-header dusk-conversation-header drag-region"
@@ -345,13 +371,13 @@ export function DuskConversation({
                 <UsersRound size={16} aria-hidden="true" />
                 在场伙伴
               </TabsTab>
-              <TabsTab value="design">
-                <PanelsTopLeft size={16} aria-hidden="true" />
-                设计画布
-              </TabsTab>
               <TabsTab value="files">
                 <Folders size={16} aria-hidden="true" />
                 文件
+              </TabsTab>
+              <TabsTab value="design">
+                <PanelsTopLeft size={16} aria-hidden="true" />
+                设计画布
               </TabsTab>
               <TabsTab value="browser">
                 <Globe size={16} aria-hidden="true" />
@@ -562,15 +588,29 @@ export function DuskConversation({
               </div>
             )}
           </TabsPanel>
-          <TabsPanel value="files" className="dusk-activity-body">
-            <DuskFilesPanel
-              key={projectId}
-              conversationId={sessionId}
-              projectId={projectId}
-              title={scope}
-              scratch={scratch}
-              working={working}
-            />
+          <TabsPanel value="files" className="dusk-activity-body dusk-activity-files-panel">
+            {/* 文件树常驻：预览打开时不重置展开目录和选中项。 */}
+            <div className="dusk-activity-files-tree" hidden={markdown !== undefined}>
+              <DuskFilesPanel
+                key={projectId}
+                conversationId={sessionId}
+                projectId={projectId}
+                title={scope}
+                scratch={scratch}
+                working={working}
+                onOpenMarkdown={setMarkdown}
+              />
+            </div>
+            {markdown && (
+              <DuskMarkdownPreview
+                key={markdown.rel}
+                name={markdown.name}
+                path={markdown.rel}
+                source={markdownBody.content}
+                readError={markdownBody.error}
+                onClose={() => setMarkdown(undefined)}
+              />
+            )}
           </TabsPanel>
           <TabsPanel value="browser" className="dusk-activity-body dusk-activity-browser">
             {activeTab === 'browser' && browserTab && (

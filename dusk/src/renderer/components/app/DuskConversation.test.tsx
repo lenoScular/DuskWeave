@@ -9,6 +9,7 @@ vi.mock('@/components/chat/ModelPicker', () => ({
 }));
 vi.mock('@/stores/modelDirectory/useProviders', () => ({ useUsableProviders: () => [] }));
 vi.mock('@/stores/modelMeta', () => ({ useModelMeta: () => ({}) }));
+vi.mock('@/components/chat/Markdown', () => ({ markdownComponents: {} }));
 
 vi.mock('./WindowChrome', () => ({
   WindowControls: () => <div data-window-controls />,
@@ -220,14 +221,15 @@ describe('会话面板', () => {
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')];
     expect(tabs.map((item) => item.textContent)).toEqual([
       '在场伙伴',
-      '设计画布',
       '文件',
+      '设计画布',
       '浏览器',
       '模拟器',
     ]);
     expect(tabs[0].getAttribute('aria-selected')).toBe('true');
-    await act(async () => tabs[1].click());
-    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    const designTab = tabs.find((item) => item.textContent === '设计画布')!;
+    await act(async () => designTab.click());
+    expect(designTab.getAttribute('aria-selected')).toBe('true');
     expect(panel()?.hidden).toBe(true);
     expect(container.querySelector('[aria-label="会话"]')?.hasAttribute('hidden')).toBe(false);
     const openCanvas = [
@@ -237,7 +239,7 @@ describe('会话面板', () => {
     await act(async () => openCanvas?.click());
     expect(chat.hidden).toBe(false);
     expect(aside.contains(vetta())).toBe(true);
-    expect(tabs[1].getAttribute('aria-selected')).toBe('true');
+    expect(designTab.getAttribute('aria-selected')).toBe('true');
     expect(conversation.hasAttribute('data-activity-open')).toBe(true);
     const handle = container.querySelector<HTMLElement>('.dusk-activity-resize > div')!;
     expect(handle).not.toBeNull();
@@ -453,4 +455,40 @@ describe('会话面板', () => {
     await act(async () => toggle()?.click());
     expect(container.querySelector('[role=tab][aria-selected=true]')?.textContent).toBe('在场伙伴');
   });
+});
+
+it('Markdown 在右侧预览区打开并支持搜索，不再弹窗', async () => {
+  await render('当前会话', false, 'project-id');
+  const api = window.electronAPI.workspaceFiles;
+  vi.mocked(api.read).mockResolvedValue({
+    ok: true,
+    content: '# 交付说明\n\n先跑 pnpm test，再看结果。\n\npnpm test 通过后提交。',
+  } as never);
+  await act(async () => toggle()!.click());
+  await act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+      .find((item) => item.textContent === '文件')
+      ?.click()
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[title="docs"]')?.click()
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[title="docs/结果.md"]')?.click()
+  );
+  expect(container.querySelector('[role=dialog]')).toBeNull();
+  const measure = container.querySelector('.dusk-markdown-preview');
+  expect(measure?.textContent).toContain('交付说明');
+  expect(container.querySelector('.dusk-activity-resize')).not.toBeNull();
+  expect(api.read).toHaveBeenCalledWith({
+    conversationId: '当前会话',
+    projectId: 'project-id',
+    rel: 'docs/结果.md',
+  });
+  // 受控输入框在 linkedom 里不触发 React 更新，搜索交互放到真机 CDP 验证。
+  expect(container.querySelector('input[aria-label="在文件中搜索"]')).not.toBeNull();
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="关闭预览"]')?.click()
+  );
+  expect(container.querySelector('button[title="docs/结果.md"]')).not.toBeNull();
 });
