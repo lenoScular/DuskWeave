@@ -19,12 +19,14 @@ const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitize];
 export function DuskMarkdownPreview({
   name,
   path,
+  mode = 'markdown',
   source,
   readError,
   onClose,
 }: {
   name: string;
   path?: string;
+  mode?: 'markdown' | 'text';
   source?: string;
   readError?: string;
   onClose?: () => void;
@@ -188,13 +190,19 @@ export function DuskMarkdownPreview({
         ref={body}
         className={cn('dusk-markdown-preview min-h-0 flex-1 overflow-auto px-4 pt-3 pb-8')}
       >
-        <ReactMarkdown
-          remarkPlugins={REMARK_PLUGINS}
-          rehypePlugins={REHYPE_PLUGINS}
-          components={markdownComponents}
-        >
-          {text}
-        </ReactMarkdown>
+        {mode === 'markdown' ? (
+          <ReactMarkdown
+            remarkPlugins={REMARK_PLUGINS}
+            rehypePlugins={REHYPE_PLUGINS}
+            components={markdownComponents}
+          >
+            {text}
+          </ReactMarkdown>
+        ) : (
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed">
+            {text}
+          </pre>
+        )}
       </div>
     </div>
   );

@@ -37,6 +37,7 @@ import forest from '@/assets/dusk/dusk-forest.svg';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { ConversationFilePanelContext } from './conversationFilePanel';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
 import { DuskCanvas } from './DuskCanvas';
@@ -47,13 +48,14 @@ import { DuskMarkdownPreview } from './DuskMarkdownPreview';
 import { DUSK_THINKING_LABELS, DuskPartnerModelDialog } from './DuskPartnerModelDialog';
 import { DuskStamp } from './DuskRosterArt';
 import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVettaDesign';
+import { isMarkdownPath } from './markdownPreview';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
 type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android';
 type DesignView = 'list' | 'canvas' | 'vetta';
-type MarkdownPreview = { rel: string; name: string };
+type FilePanelPreview = { rel: string; name: string; mode: 'markdown' | 'text' };
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
@@ -116,7 +118,7 @@ export function DuskConversation({
   const [view, setView] = useState<ActivityTab | null>(null);
   const lastActivityView = useRef<ActivityTab>('partners');
   const [designView, setDesignView] = useState<DesignView>('list');
-  const [markdown, setMarkdown] = useState<MarkdownPreview>();
+  const [preview, setPreview] = useState<FilePanelPreview>();
   const [markdownBody, setMarkdownBody] = useState<{ content?: string; error?: string }>({});
   const [selectedDesign, setSelectedDesign] = useState<string>();
   const [requestError, setRequestError] = useState('');
@@ -126,7 +128,7 @@ export function DuskConversation({
   const vettaOpen =
     activeTab === 'design' && designView === 'vetta' && selectedDesign !== undefined;
   const canvasOpen = legacyOpen || vettaOpen;
-  const markdownOpen = activeTab === 'files' && markdown !== undefined;
+  const filePreviewOpen = activeTab === 'files' && preview !== undefined;
   const activityId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const canvas = useDuskCanvasDocument(sessionId, activeTab === 'design' || canvasMounted);
@@ -161,11 +163,11 @@ export function DuskConversation({
   }, [openDesignRequest, catalog.designs, catalog.error]);
 
   useEffect(() => {
-    if (!markdown || !projectId) return;
+    if (!preview || !projectId) return;
     let current = true;
     setMarkdownBody({});
     window.electronAPI.workspaceFiles
-      .read({ conversationId: sessionId, projectId, rel: markdown.rel })
+      .read({ conversationId: sessionId, projectId, rel: preview.rel })
       .then((result) => {
         if (!current) return;
         setMarkdownBody(
@@ -178,7 +180,7 @@ export function DuskConversation({
     return () => {
       current = false;
     };
-  }, [markdown, projectId, sessionId]);
+  }, [preview, projectId, sessionId]);
 
   useEffect(() => {
     const api = window.electronAPI.browser;
@@ -233,6 +235,17 @@ export function DuskConversation({
     setDesignView('canvas');
   }
 
+  /** 会话里的文件链接：切到文件标签并在右侧预览，不跳外部应用。 */
+  function openFileInPanel(rel: string) {
+    setView('files');
+    lastActivityView.current = 'files';
+    setPreview({
+      rel,
+      name: rel.split(/[/\\]/u).at(-1) || rel,
+      mode: isMarkdownPath(rel) ? 'markdown' : 'text',
+    });
+  }
+
   function returnToDesignList() {
     setDesignView('list');
     toggle.current?.focus();
@@ -277,7 +290,7 @@ export function DuskConversation({
       data-browser-open={activeTab === 'browser' || undefined}
       data-android-open={activeTab === 'android' || undefined}
       data-canvas-open={canvasOpen || undefined}
-      data-markdown-open={markdownOpen || undefined}
+      data-markdown-open={filePreviewOpen || undefined}
     >
       <header
         className="dusk-start-header dusk-conversation-header drag-region"
@@ -330,7 +343,9 @@ export function DuskConversation({
             </section>
           </div>
         )}
-        {children}
+        <ConversationFilePanelContext.Provider value={openFileInPanel}>
+          {children}
+        </ConversationFilePanelContext.Provider>
       </section>
       <aside
         ref={activity}
@@ -594,7 +609,7 @@ export function DuskConversation({
           </TabsPanel>
           <TabsPanel value="files" className="dusk-activity-body dusk-activity-files-panel">
             {/* 文件树常驻：预览打开时不重置展开目录和选中项。 */}
-            <div className="dusk-activity-files-tree" hidden={markdown !== undefined}>
+            <div className="dusk-activity-files-tree" hidden={preview !== undefined}>
               <DuskFilesPanel
                 key={projectId}
                 conversationId={sessionId}
@@ -602,17 +617,24 @@ export function DuskConversation({
                 title={scope}
                 scratch={scratch}
                 working={working}
-                onOpenMarkdown={setMarkdown}
+                onOpenMarkdown={(target) =>
+                  setPreview({
+                    rel: target.rel,
+                    name: target.name,
+                    mode: isMarkdownPath(target.rel) ? 'markdown' : 'text',
+                  })
+                }
               />
             </div>
-            {markdown && (
+            {preview && (
               <DuskMarkdownPreview
-                key={markdown.rel}
-                name={markdown.name}
-                path={markdown.rel}
+                key={preview.rel}
+                name={preview.name}
+                path={preview.rel}
+                mode={preview.mode}
                 source={markdownBody.content}
                 readError={markdownBody.error}
-                onClose={() => setMarkdown(undefined)}
+                onClose={() => setPreview(undefined)}
               />
             )}
           </TabsPanel>

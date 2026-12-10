@@ -555,10 +555,37 @@ it('Markdown 在右侧预览区打开并支持搜索，不再弹窗', async () =
     projectId: 'project-id',
     rel: 'docs/结果.md',
   });
+
   // 受控输入框在 linkedom 里不触发 React 更新，搜索交互放到真机 CDP 验证。
   expect(container.querySelector('input[aria-label="在文件中搜索"]')).not.toBeNull();
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="关闭预览"]')?.click()
   );
   expect(container.querySelector('button[title="docs/结果.md"]')).not.toBeNull();
+});
+
+it('普通文本文件也进入右侧预览，用等宽字体显示', async () => {
+  await render('文本会话', false, 'project-id');
+  const api = window.electronAPI.workspaceFiles;
+  vi.mocked(api.listDir).mockImplementation(
+    async ({ rel }: { rel?: string }) =>
+      ({
+        ok: true,
+        entries: rel ? [] : [{ name: 'notes.txt', kind: 'file' }],
+      }) as never
+  );
+  vi.mocked(api.read).mockResolvedValue({ ok: true, content: 'plain notes\nsecond line' } as never);
+  await act(async () => toggle()!.click());
+  await act(async () =>
+    [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')]
+      .find((item) => item.textContent === '文件')
+      ?.click()
+  );
+  await act(async () =>
+    container.querySelector<HTMLButtonElement>('button[title="notes.txt"]')?.click()
+  );
+  expect(container.querySelector('[role=dialog]')).toBeNull();
+  expect(container.querySelector('.dusk-markdown-preview pre')?.textContent).toBe(
+    'plain notes\nsecond line'
+  );
 });

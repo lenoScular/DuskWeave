@@ -19,6 +19,7 @@ import {
 import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { visit } from 'unist-util-visit';
+import { useConversationFilePanel } from '@/components/app/conversationFilePanel';
 import { revealLabel } from '@/components/sidepanel/fileTreeMenu';
 import { WorkspaceImagePreview } from '@/components/sidepanel/WorkspaceImagePreview';
 import {
@@ -355,6 +356,7 @@ function soleInlineCodeText(node: unknown): string | null {
 function useLocalFileOpen(path: string | null, line?: number) {
   const { t } = useI18n();
   const linkContext = useContext(MarkdownLinkContext);
+  const openInPanel = useConversationFilePanel();
   const [imagePreview, setImagePreview] = useState<{ rel: string; dataUrl: string } | null>(null);
 
   const fail = (error: string) => {
@@ -393,6 +395,11 @@ function useLocalFileOpen(path: string | null, line?: number) {
     }
     if (!reveal && line) {
       openSidePanelFile(linkContext.conversationId, rel, line);
+      return;
+    }
+    // 会话右侧面板已就绪时，普通文件链接在那里预览，不交给外部应用。
+    if (!reveal && openInPanel) {
+      openInPanel(rel);
       return;
     }
     const req = {

@@ -3,6 +3,7 @@ import { parseHTML } from 'linkedom';
 import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { ConversationFilePanelContext } from '@/components/app/conversationFilePanel';
 import { resetFileLinkCache } from './fileLinkResolver';
 import { LocalFileTrigger, Markdown, MarkdownLinkContext } from './Markdown';
 
@@ -94,12 +95,19 @@ const context = { conversationId: 'child', projectId: 'project', cwd: 'C:/worksp
 
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 70)));
 
-async function render(text: string, authorized = true, streaming = false) {
+async function render(
+  text: string,
+  authorized = true,
+  streaming = false,
+  panel?: (rel: string) => void
+) {
   await act(async () =>
     root.render(
-      <MarkdownLinkContext.Provider value={authorized ? context : null}>
-        <Markdown text={text} streaming={streaming} />
-      </MarkdownLinkContext.Provider>
+      <ConversationFilePanelContext.Provider value={panel ?? null}>
+        <MarkdownLinkContext.Provider value={authorized ? context : null}>
+          <Markdown text={text} streaming={streaming} />
+        </MarkdownLinkContext.Provider>
+      </ConversationFilePanelContext.Provider>
     )
   );
   await settle();
@@ -823,4 +831,17 @@ describe('打不开的文件链接不高亮（先判定再渲染）', () => {
     expect(copies()).toEqual(['src/a.ts:3', 'src/dir/']);
     expect(harness.resolveLinks).not.toHaveBeenCalled();
   });
+});
+
+it('有右侧面板时文件链接交给面板，不再打开外部应用（带行号仍走侧栏定位）', async () => {
+  const panel = vi.fn();
+  harness.open.mockClear();
+  harness.openSidePanelFile.mockClear();
+  await render('[说明](notes.md)', true, false, panel);
+  await click('a');
+  expect(panel).toHaveBeenCalledWith('notes.md');
+  expect(harness.open).not.toHaveBeenCalled();
+  await render('[定位](notes.md:12)', true, false, panel);
+  await click('a');
+  expect(harness.openSidePanelFile).toHaveBeenCalledWith('child', 'notes.md', 12);
 });

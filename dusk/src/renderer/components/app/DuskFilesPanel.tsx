@@ -15,7 +15,6 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DuskFilePreview, type DuskFileTarget } from './DuskFilePreview';
 import { DuskSessionArtifacts } from './DuskSessionArtifacts';
-import { isMarkdownPath } from './markdownPreview';
 
 type Scope = { conversationId: string; projectId: string };
 
@@ -105,7 +104,7 @@ export function DuskFilesPanel({
             onOpen={(rel) => {
               setSelected(rel);
               const name = rel.split(/[/\\]/u).at(-1) ?? rel;
-              if (onOpenMarkdown && isMarkdownPath(rel)) onOpenMarkdown({ rel, name });
+              if (onOpenMarkdown) onOpenMarkdown({ rel, name });
               else setPreview({ kind: 'workspace', conversationId, projectId, rel });
             }}
           />
