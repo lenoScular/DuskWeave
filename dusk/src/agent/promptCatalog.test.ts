@@ -22,6 +22,22 @@ const skill = (name: string, description: string, extra: Partial<CatalogSkill> =
 });
 
 describe('renderToolCatalogSection', () => {
+  it('内置浏览器只列已选工具名，不复述 schema；同名的第三方描述仍保留', () => {
+    const tools = [
+      tool('browser_navigate', 'Navigate using the built-in browser.'),
+      tool('browser_snapshot', 'Read a long snapshot.'),
+      tool('browser_click', 'Custom action.', 'external'),
+      tool('goal_wait', 'Pause the active session goal to WAIT for an external event.'),
+    ];
+    const text = renderToolCatalogSection(tools) ?? '';
+    expect(text).toBe(renderToolCatalogSection(tools.reverse()));
+    expect(text).toContain('browser_navigate');
+    expect(text).toContain('browser_snapshot');
+    expect(text).toContain('browser_click: Custom action.');
+    expect(text).toContain('goal_wait');
+    expect(text).not.toMatch(/browser_fill|goal_complete|long snapshot|Pause the active/);
+  });
+
   it('没有额外工具时不出段', () => {
     expect(renderToolCatalogSection([])).toBeUndefined();
   });
@@ -55,6 +71,24 @@ describe('renderToolCatalogSection', () => {
 });
 
 describe('renderSkillsSection', () => {
+  it('同根标准路径只写一次，目录可还原，触发条件仍可见；异形文件保留完整路径', () => {
+    const root = '/Users/test/Projects/project with spaces/.agents/skills';
+    const skills = ['a', 'b', 'c'].map((name) =>
+      skill(name, `Use for ${name}. ${'x'.repeat(500)}`, { filePath: `${root}/${name}/SKILL.md` })
+    );
+    const text = renderSkillsSection(skills, 'read') ?? '';
+    expect(text.split(root)).toHaveLength(2);
+    expect(text).toContain(`${root}/{name}/SKILL.md`);
+    for (const { name } of skills) expect(text).toContain(`Use for ${name}.`);
+    expect(text.length).toBeLessThan(850);
+    const mixed = renderSkillsSection(
+      [...skills, skill('d', 'special', { filePath: '/opt/z.md' })],
+      'read'
+    );
+    expect(mixed).toContain('/opt/z.md');
+    expect(mixed).toContain(root);
+  });
+
   it('没有可见 skill 或没有读文件工具时不出段', () => {
     expect(renderSkillsSection([], 'read')).toBeUndefined();
     expect(renderSkillsSection([skill('a', 'A')], undefined)).toBeUndefined();
@@ -124,11 +158,15 @@ describe('promptCatalogExtension', () => {
     expect(sections.skills).toContain('/skills/alpha/SKILL.md');
   });
 
-  it('无额外工具、无 skill 时不写段', () => {
+  it('无额外工具、无 skill 时只留短文档指引，尊重自定义人设和扩展已有的 docs', () => {
     const sections = run({ selectedTools: ['read'], toolSnippets: { read: 'x' } }, [
       { name: 'read', description: 'Read a file.' },
     ]);
-    expect(sections).toEqual({});
+    expect(Object.keys(sections)).toEqual(['docs']);
+    expect(sections.docs).toMatch(/Pi.*docs/);
+    expect(sections.docs.length).toBeLessThan(500);
+    expect(run({ selectedTools: [], customPrompt: 'custom' }, [])).toEqual({});
+    expect(run({ selectedTools: [], sections: { docs: 'mine' } }, [])).toEqual({ docs: 'mine' });
   });
 
   it('秘书会话没有 read / bash，靠 skill_read 出 skills 段', () => {

@@ -68,6 +68,35 @@ describe('ComputerInvoker', () => {
 });
 
 describe('createComputerTool', () => {
+  it('常驻只保留关键操作与权限规则，完整指南按需本地读取，不触发桌面或审批', async () => {
+    const emit = vi.fn();
+    const gate = new ApprovalGate('supervised', emit, () => {});
+    const tool = withComputerApproval(
+      gate,
+      createComputerTool(new ComputerInvoker(identity, emit))
+    );
+    const rules = tool.promptGuidelines?.join('\n') ?? '';
+    expect(rules.length).toBeLessThan(1250);
+    expect(rules).toContain('// help');
+    expect(rules).toMatch(/read_only/);
+    expect(rules).toMatch(/Touch ID|password/);
+    expect(rules).toMatch(/Esc/);
+    expect(rules).toMatch(/browser/);
+    expect(tool.description).toContain('cannot authorize');
+    const result = await tool.execute(
+      'help',
+      { code: '// help', read_only: true },
+      undefined,
+      undefined,
+      undefined as never
+    );
+    expect(emit).not.toHaveBeenCalled();
+    expect(result.content).toMatchObject([
+      { type: 'text', text: expect.stringContaining('win.scroll') },
+    ]);
+    expect(JSON.stringify(result.content)).toContain('e.retry');
+  });
+
   it('schema 声明完整类型，缺 code 不发请求', async () => {
     const emit = vi.fn();
     const tool = createComputerTool(new ComputerInvoker(identity, emit));
