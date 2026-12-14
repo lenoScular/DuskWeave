@@ -312,6 +312,13 @@ Pi 1.5 升级保留 TypeBox schema，`Type` / `Static` 从 `typebox` 直接导�
 `settingsPresetPrompts.test.ts`。配置导入为正文分配新 UUID，不覆盖本机同 ID 正文；旧导入
 正文保留给设置备份恢复使用。
 
+**系统提示与用量**：`promptCatalog.ts` 在 `before_agent_start` 用具名段精简 Pi 文档、技能和工具索引，
+不改变工具注册、参数或审批。桌面完整操作指南由只读 `computer({code:"// help",read_only:true})`
+按需返回，不触发桌面操作。Pi 1.5 在回合结束时重置 `session.systemPrompt`；计算固定占用时用
+`getCurrentSystemMessage` 回放分支中的段落与工具增量，不能把原始技能、项目指令和全部注册工具再加一次。
+无 system 消息时才回退到基础提示和活动工具。分类按 UTF-8 字节粗估，非供应商计费值。
+升级 Pi 时复检 `promptCatalog.test.ts`、`contextOccupancy.test.ts` 和 `tools/computer.test.ts`。
+
 ## 扫描器的三件套结构
 
 `providerScan/` 和 `assetScan/` 都是同一套形状，新增扫描来源时照此扩展：

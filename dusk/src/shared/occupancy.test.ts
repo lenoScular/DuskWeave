@@ -45,6 +45,14 @@ describe('estimateToolTokens', () => {
 });
 
 describe('estimateInstructionTokens', () => {
+  it('中英文混排不把四个汉字当作一个 token，保留纯英文口径', () => {
+    expect(estimateInstructionTokens('abcd')).toBe(1);
+    const chinese = estimateInstructionTokens('项目开发规范'.repeat(10));
+    expect(chinese).toBeGreaterThanOrEqual(40);
+    expect(chinese).toBeLessThanOrEqual(60);
+    expect(estimateInstructionTokens('abcd项目开发规范'.repeat(10))).toBe(10 + chinese);
+  });
+
   it('按正文长度估算', () => {
     expect(estimateInstructionTokens('abcd')).toBe(1);
     expect(estimateInstructionTokens('')).toBe(0);

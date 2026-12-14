@@ -1,12 +1,20 @@
-/** 与会话 Context occupancy 同一套估算：ceil(chars / 4)。 */
+import { Buffer } from 'node:buffer';
+
+/** 无原文时保留字符估算。 */
 
 export function charsToTokens(chars: number): number {
   if (chars <= 0) return 0;
   return Math.ceil(chars / 4);
 }
 
+/** 固定输入按 UTF-8 字节粗估，ASCII 不变，中文不再按四个汉字一个 token 计。不是计费值。 */
+export function estimatePromptTokens(...texts: string[]): number {
+  return Math.ceil(texts.reduce((sum, text) => sum + Buffer.byteLength(text), 0) / 4);
+}
+
 export interface OccupancySkill {
   name: string;
+  disableModelInvocation?: boolean;
   description?: string;
   content?: string;
 }
@@ -27,17 +35,17 @@ export function toolOccupancyText(tool: OccupancyTool): string {
 }
 
 export function estimateSkillTokens(skill: OccupancySkill): number {
-  return charsToTokens(skillOccupancyText(skill).length);
+  return estimatePromptTokens(skillOccupancyText(skill));
 }
 
 export function estimateToolTokens(tool: OccupancyTool): number {
-  return charsToTokens(toolOccupancyText(tool).length);
+  return estimatePromptTokens(toolOccupancyText(tool));
 }
 
 export function estimateInstructionTokens(content: string): number {
-  return charsToTokens(content.length);
+  return estimatePromptTokens(content);
 }
 
 export function estimateToolsTotal(tools: readonly OccupancyTool[]): number {
-  return charsToTokens(tools.reduce((sum, tool) => sum + toolOccupancyText(tool).length, 0));
+  return estimatePromptTokens(...tools.map(toolOccupancyText));
 }

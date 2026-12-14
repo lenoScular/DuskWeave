@@ -199,10 +199,12 @@ import {
   prepareCodemodeInput,
 } from './codemode';
 import {
+  type CollectContextOccupancyInput,
   collectContextOccupancy,
   estimateConversationTokens,
   type OccupancyBranchEntry,
   type OccupancySkill,
+  promptOccupancy,
 } from './contextOccupancy';
 import { buildContextParts } from './contextParts';
 import {
@@ -5953,7 +5955,10 @@ export class SessionSupervisor {
     );
   }
 
-  private occupancyInputs(managed: ManagedSession) {
+  private occupancyInputs(
+    managed: ManagedSession,
+    contextWindow?: number
+  ): CollectContextOccupancyInput {
     const loader = managed.session.resourceLoader as {
       getAgentsFiles?: () => { agentsFiles?: ReadonlyArray<{ path: string; content: string }> };
       getSkills?: () => { skills?: OccupancySkill[] };
@@ -5962,25 +5967,30 @@ export class SessionSupervisor {
       buildSessionContext?: () => { messages?: unknown[] };
       getBranch?: () => OccupancyBranchEntry[];
     };
+    const branch = sessionManager.getBranch?.() ?? [];
     return {
       systemPrompt: managed.session.systemPrompt ?? '',
       agentsFiles: loader.getAgentsFiles?.().agentsFiles ?? [],
-      skills: loader.getSkills?.().skills ?? [],
-      tools: typeof managed.session.getAllTools === 'function' ? managed.session.getAllTools() : [],
+      skills: (loader.getSkills?.().skills ?? []).filter((skill) => !skill.disableModelInvocation),
+      tools: managed.session.agent?.state?.tools ?? [],
       contextMessages: sessionManager.buildSessionContext?.().messages ?? [],
-      branch: sessionManager.getBranch?.() ?? [],
+      branch,
+      currentModelFamily: modelFamilyOf(limitsModelOf(managed.session)?.id ?? managed.modelId),
+      compactionModelFamily: compactionModelFamilyOf(branch),
+      contextWindow,
       pendingTaskReminders: managed.pendingTaskReminders,
+      estimateMessageTokens: (message: unknown) => this.estimateSessionMessage(message),
     };
   }
 
-  private currentNonMessageTokens(managed: ManagedSession): {
+  private currentNonMessageTokens(
+    inputs: CollectContextOccupancyInput,
+    occupancy = collectContextOccupancy(inputs)
+  ): {
     current: number;
     category: number;
     compactionIndex: number;
   } {
-    const occupancy = occupancyFromManaged(managed, undefined, (message) =>
-      this.estimateSessionMessage(message)
-    );
     const buckets = occupancy.buckets;
     const category =
       buckets.system +
@@ -5990,15 +6000,12 @@ export class SessionSupervisor {
       buckets.projectMemory +
       buckets.reminders;
     const compactionIndex = occupancy.compactionEntryId
-      ? this.occupancyInputs(managed).branch.findIndex(
-          (entry) => entry.id === occupancy.compactionEntryId
-        )
+      ? inputs.branch.findIndex((entry) => entry.id === occupancy.compactionEntryId)
       : -1;
     return { current: category + buckets.compaction, category, compactionIndex };
   }
 
-  private breakdownMessages(managed: ManagedSession) {
-    const inputs = this.occupancyInputs(managed);
+  private breakdownMessages(managed: ManagedSession, inputs: CollectContextOccupancyInput) {
     return contextBreakdownMessages(
       inputs.contextMessages,
       inputs.branch,
@@ -6008,8 +6015,9 @@ export class SessionSupervisor {
   }
 
   private armPendingContextUsage(managed: ManagedSession): void {
-    const nonMessage = this.currentNonMessageTokens(managed);
-    const messages = this.breakdownMessages(managed);
+    const inputs = this.occupancyInputs(managed);
+    const nonMessage = this.currentNonMessageTokens(inputs);
+    const messages = this.breakdownMessages(managed, inputs);
     const breakdown = managed.contextUsage.getBreakdown({
       ...messages,
       compactionIndex: nonMessage.compactionIndex,
@@ -6024,8 +6032,9 @@ export class SessionSupervisor {
   }
 
   private rebaseContextUsage(managed: ManagedSession): void {
-    const nonMessage = this.currentNonMessageTokens(managed);
-    const contextMessages = this.occupancyInputs(managed).contextMessages;
+    const inputs = this.occupancyInputs(managed);
+    const nonMessage = this.currentNonMessageTokens(inputs);
+    const { contextMessages } = inputs;
     const estimate = (message: unknown) => this.estimateSessionMessage(message);
     const used =
       nonMessage.current +
@@ -6038,7 +6047,7 @@ export class SessionSupervisor {
   }
 
   private stampContextSnapshot(managed: ManagedSession, raw: unknown): void {
-    const nonMessage = this.currentNonMessageTokens(managed);
+    const nonMessage = this.currentNonMessageTokens(this.occupancyInputs(managed));
     managed.contextUsage.stampSettledAnchor(toAnchorMessage(raw), nonMessage.current);
   }
 
@@ -6055,15 +6064,15 @@ export class SessionSupervisor {
   private emitSessionMeta(managed: ManagedSession): void {
     const contextWindow = positiveContextWindow(limitsModelOf(managed.session));
     let occupancy: ReturnType<typeof collectContextOccupancy> | undefined;
+    let parts: ContextPart[] | undefined;
     try {
-      const baseline = occupancyFromManaged(managed, contextWindow, (message) =>
-        this.estimateSessionMessage(message)
-      );
-      occupancy = baseline;
-      const nonMessage = this.currentNonMessageTokens(managed);
+      const inputs = this.occupancyInputs(managed, contextWindow);
+      const prompt = promptOccupancy(inputs);
+      const baseline = collectContextOccupancy(inputs, prompt);
+      const nonMessage = this.currentNonMessageTokens(inputs, baseline);
       const breakdown = managed.contextUsage.getBreakdown({
         contextWindow,
-        ...this.breakdownMessages(managed),
+        ...this.breakdownMessages(managed, inputs),
         compactionIndex: nonMessage.compactionIndex,
         currentNonMessageTokens: nonMessage.current,
         categoryNonMessageTokens: nonMessage.category,
@@ -6083,18 +6092,12 @@ export class SessionSupervisor {
           ? { percent: Math.min(100, Math.round((breakdown.usedTokens / contextWindow) * 100)) }
           : {}),
       };
-    } catch {
-      occupancy = undefined;
-    }
-    let parts: ContextPart[] | undefined;
-    if (occupancy) {
       try {
-        const inputs = this.occupancyInputs(managed);
         parts = buildContextParts({
           buckets: contextUsagePayload(occupancy, managed.messages).buckets,
           agentsFiles: inputs.agentsFiles,
           skills: inputs.skills,
-          tools: inputs.tools,
+          tools: prompt.tools,
           reminders: inputs.pendingTaskReminders ?? [],
           messages: inputs.contextMessages,
           estimate: (message) => this.estimateSessionMessage(message),
@@ -6102,6 +6105,8 @@ export class SessionSupervisor {
       } catch {
         // 拆分失败只少了条目，分类合计照发
       }
+    } catch {
+      occupancy = undefined;
     }
     this.options.emit({
       type: 'session-meta',
@@ -7360,35 +7365,6 @@ const runtimeAdaptiveBlocklist = new Set<string>();
 
 export function supportsAdaptiveThinking(modelId: string): boolean {
   return !ADAPTIVE_UNSUPPORTED.test(modelId) && !runtimeAdaptiveBlocklist.has(modelId);
-}
-
-function occupancyFromManaged(
-  managed: ManagedSession,
-  contextWindow: number | undefined,
-  estimateMessageTokens?: (message: unknown) => number
-): ReturnType<typeof collectContextOccupancy> {
-  const loader = managed.session.resourceLoader as {
-    getAgentsFiles?: () => { agentsFiles?: ReadonlyArray<{ path: string; content: string }> };
-    getSkills?: () => { skills?: OccupancySkill[] };
-  };
-  const sessionManager = managed.session.sessionManager as {
-    buildSessionContext?: () => { messages?: unknown[] };
-    getBranch?: () => OccupancyBranchEntry[];
-  };
-  const branch = sessionManager.getBranch?.() ?? [];
-  return collectContextOccupancy({
-    systemPrompt: managed.session.systemPrompt ?? '',
-    agentsFiles: loader.getAgentsFiles?.().agentsFiles ?? [],
-    skills: loader.getSkills?.().skills ?? [],
-    tools: typeof managed.session.getAllTools === 'function' ? managed.session.getAllTools() : [],
-    contextMessages: sessionManager.buildSessionContext?.().messages ?? [],
-    branch,
-    currentModelFamily: modelFamilyOf(limitsModelOf(managed.session)?.id ?? managed.modelId),
-    compactionModelFamily: compactionModelFamilyOf(branch),
-    contextWindow,
-    pendingTaskReminders: managed.pendingTaskReminders,
-    estimateMessageTokens: estimateMessageTokens ?? estimateConversationTokens,
-  });
 }
 
 function compactionModelFamilyOf(

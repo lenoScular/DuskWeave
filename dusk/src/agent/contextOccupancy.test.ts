@@ -245,6 +245,61 @@ describe('summarizeContextOccupancy 的 usedOverride / anchored', () => {
 });
 
 describe('collectContextOccupancy', () => {
+  const loaded = {
+    systemPrompt: 'unused base prompt'.repeat(100),
+    agentsFiles: [{ path: '/AGENTS.md', content: 'unrendered'.repeat(1000) }],
+    skills: [{ name: 'test', description: 'untrimmed'.repeat(1000) }],
+    tools: [{ name: 'inactive', description: 'not declared'.repeat(2000) }],
+    branch: [],
+    currentModelFamily: 'gpt',
+  };
+
+  it('回放 Pi 发送的分段增量：只算实际目录、项目指令和仍在声明的工具，各一次', () => {
+    const previous = {
+      role: 'system',
+      content: '',
+      timestamp: 1,
+      sections: { preamble: 'abcd', project_context: 'abcdabcd', skills: 'old'.repeat(500) },
+      toolsAdded: [...loaded.tools, { name: 'read', description: 'abc', parameters: {} }],
+    };
+    const patch = {
+      role: 'system',
+      content: '',
+      timestamp: 2,
+      sections: { skills: 'abcd' },
+      toolsRemoved: [{ name: 'inactive' }],
+    };
+    const { buckets } = collectContextOccupancy({ ...loaded, contextMessages: [previous, patch] });
+    expect(buckets).toMatchObject({ system: 1, instructions: 2, skills: 1, tools: 3 });
+    const cleared = collectContextOccupancy({
+      ...loaded,
+      contextMessages: [
+        previous,
+        {
+          ...patch,
+          sections: { skills: null, project_context: null },
+          toolsRemoved: previous.toolsAdded,
+        },
+      ],
+    });
+    expect(cleared.buckets).toMatchObject({ system: 1, instructions: 0, skills: 0, tools: 0 });
+  });
+
+  it('未发首轮时也不重复累加已渲染的指令和技能，用户指令内的标签不覆盖真实目录', () => {
+    const project = '<project_context>\n<skills>\nfoo\n</skills>\n</project_context>';
+    const skills = '<skills>\nreal\n</skills>';
+    const { buckets } = collectContextOccupancy({
+      ...loaded,
+      systemPrompt: ['base', project, skills].join('\n\n'),
+      contextMessages: [],
+    });
+    expect(buckets).toMatchObject({
+      system: 1,
+      instructions: charsToTokens(project.length),
+      skills: charsToTokens(skills.length),
+    });
+  });
+
   it('压缩后用量 = 固定开销 + 摘要 + firstKept 起保留下来的消息，不含压缩之后的新消息', () => {
     const message = (n: number) => ({ role: 'user', content: 'x', n });
     const occupancy = collectContextOccupancy({
