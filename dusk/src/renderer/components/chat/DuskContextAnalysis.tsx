@@ -1,23 +1,14 @@
-import type { ContextPartKind } from '@shared/extensionPlugins/events';
 import type { ContextOccupancy, SessionUsageTotals } from '@shared/types/agent';
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
   ChartPie,
-  ChevronRight,
   CircleCheck,
   Database,
-  FileText,
-  ListChecks,
-  MessagesSquare,
   Minimize2,
-  Shield,
-  Sparkles,
-  Terminal,
-  Wrench,
   X,
 } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -31,19 +22,10 @@ import {
 } from '@/components/ui/dialog';
 import { useI18n } from '@/i18n';
 import { type Conversation, useSessionsStore } from '@/stores/sessions';
-import { contextBarSegments, contextItemLabel, contextPartItems } from './contextBreakdown';
+import { ContextMap } from './DuskContextMap';
 import './duskContextAnalysis.css';
 
 const number = new Intl.NumberFormat('zh-CN');
-const categories = [
-  ['chat', '对话消息', MessagesSquare],
-  ['results', '工具结果', Terminal],
-  ['files', '读入文件', FileText],
-  ['tools', '工具定义', Wrench],
-  ['system', '系统提示', Shield],
-  ['memory', '启用指令', ListChecks],
-  ['skills', '启用技能', Sparkles],
-] as const satisfies readonly [ContextPartKind, string, typeof ChartPie][];
 
 export function DuskContextAnalysis({ conversationId }: { conversationId: string }) {
   return (
@@ -62,7 +44,7 @@ export function DuskContextAnalysis({ conversationId }: { conversationId: string
         <ChartPie aria-hidden="true" />
       </DialogTrigger>
       <DialogPopup
-        className="dusk-roster-popup dusk-context-analysis sm:max-w-[704px]"
+        className="dusk-roster-popup dusk-context-analysis sm:max-w-[896px]"
         showCloseButton={false}
       >
         <SessionContext key={conversationId} conversationId={conversationId} />
@@ -137,193 +119,43 @@ function ContextMetrics({
   occupancy: ContextOccupancy;
   usage?: SessionUsageTotals;
 }) {
-  const { t } = useI18n();
-  const detailsId = useId();
-  const [selected, setSelected] = useState<ContextPartKind>();
-  const windowSize =
-    occupancy.contextWindow && occupancy.contextWindow > 0 ? occupancy.contextWindow : undefined;
-  const segments = contextBarSegments(occupancy);
-  const sum = segments.reduce((total, segment) => total + segment.tokens, 0);
-  const occupied = windowSize === undefined ? undefined : Math.min(1, occupancy.used / windowSize);
-  const percentage = occupied === undefined ? undefined : Math.round(occupied * 100);
-  const used = number.format(occupancy.used);
-  const summary = `${used}${windowSize ? ` / ${number.format(windowSize)}` : ''} Token`;
   return (
     <>
-      <section aria-label="上下文窗口" className="dusk-context-meter px-5 py-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h3 className="text-sm font-semibold">上下文窗口占用</h3>
-            <p className="mt-1 flex flex-wrap items-baseline gap-x-3">
-              <strong
-                className="dusk-context-title text-5xl font-semibold leading-none text-[var(--dusk-primary)] tabular-nums"
-                data-context-percent
-              >
-                {percentage === undefined ? used : `${percentage}%`}
-              </strong>
-              <span className="dusk-context-muted text-sm tabular-nums">
-                {percentage === undefined ? 'Token · 容量未知' : summary}
-                {occupancy.estimated ? ' · 估算' : ''}
-              </span>
-            </p>
-          </div>
-          {windowSize !== undefined && (
-            <div className="pb-1 text-right">
-              <p className="dusk-context-muted text-xs">剩余空间</p>
-              <p className="mt-1 text-sm font-semibold tabular-nums">
-                {number.format(Math.max(0, windowSize - occupancy.used))} Token
-              </p>
-            </div>
-          )}
-        </div>
-        {occupied !== undefined && (
-          <div
-            role="meter"
-            aria-label="上下文占用比例"
-            aria-valuenow={Math.min(occupancy.used, windowSize!)}
-            aria-valuemax={windowSize}
-            aria-valuemin={0}
-            aria-valuetext={summary}
-            className="dusk-context-track mt-4 flex h-2 overflow-hidden rounded-full"
-          >
-            {sum > 0 ? (
-              categories.map(([kind, label]) => {
-                const tokens = segments.find((segment) => segment.kind === kind)?.tokens ?? 0;
-                return (
-                  tokens > 0 && (
-                    <span
-                      key={kind}
-                      data-context-kind={kind}
-                      title={`${label}：${number.format(tokens)} Token（估算）`}
-                      className="dusk-context-fill"
-                      style={{ width: `${(100 * occupied * tokens) / sum}%` }}
-                    />
-                  )
-                );
-              })
-            ) : (
-              <span
-                className="dusk-context-fill"
-                data-context-kind="chat"
-                style={{ width: `${occupied * 100}%` }}
-              />
-            )}
-          </div>
-        )}
-        {occupancy.compactedMessageCount > 0 && (
-          <p className="dusk-context-muted mt-3 text-xs">
-            {number.format(occupancy.compactedMessageCount)} 条较早消息已纳入摘要。
-            {occupancy.compactionModelMismatch ? '当前摘要由其他模型生成。' : ''}
-          </p>
-        )}
-        {occupancy.compactedMessageCount === 0 && occupancy.compactionModelMismatch && (
-          <p className="dusk-context-muted mt-3 text-xs">当前摘要由其他模型生成。</p>
-        )}
-      </section>
-      <div className="mt-6 grid gap-6 sm:grid-cols-[minmax(0,1fr)_180px]">
-        <section aria-label="上下文组成">
-          <h3 className="text-sm font-semibold">上下文组成</h3>
-          <p className="dusk-context-muted mt-1 text-xs">Token 为估算；占比按分类合计计算。</p>
-          <ul className="mt-2 space-y-0.5">
-            {categories.map(([kind, label, Icon]) => {
-              const tokens = segments.find((segment) => segment.kind === kind)?.tokens;
-              const share = tokens !== undefined && sum > 0 ? (100 * tokens) / sum : undefined;
-              const items = contextPartItems(occupancy.parts, kind);
-              const expanded = items.length > 0 && selected === kind;
-              const children = (
-                <>
-                  <Icon className="dusk-context-category-icon size-4" aria-hidden="true" />
-                  <span>{label}</span>
-                  <span
-                    className="dusk-context-track h-1 overflow-hidden rounded-full"
-                    aria-hidden="true"
-                  >
-                    <span
-                      className="dusk-context-fill block h-full rounded-full"
-                      style={{ width: `${share ?? 0}%` }}
-                    />
-                  </span>
-                  <span className="text-right font-semibold tabular-nums">
-                    {tokens === undefined ? '—' : number.format(tokens)}
-                  </span>
-                  <span className="dusk-context-muted text-right tabular-nums">
-                    {share === undefined ? '—' : `${Math.round(share)}%`}
-                  </span>
-                  <ChevronRight
-                    className={`dusk-context-muted size-3 ${items.length === 0 ? 'invisible' : expanded ? 'rotate-90' : ''}`}
-                    aria-hidden="true"
-                  />
-                </>
-              );
-              const rowClass =
-                'grid min-h-8 w-full grid-cols-[16px_64px_minmax(0,1fr)_max-content_32px_12px] items-center gap-2 px-1 text-left text-xs';
-              return (
-                <li key={kind} data-context-kind={kind}>
-                  {items.length ? (
-                    <button
-                      type="button"
-                      className={`${rowClass} dusk-context-row`}
-                      aria-expanded={expanded}
-                      aria-controls={expanded ? `${detailsId}-${kind}` : undefined}
-                      onClick={() => setSelected(expanded ? undefined : kind)}
-                    >
-                      {children}
-                    </button>
-                  ) : (
-                    <div className={rowClass}>{children}</div>
-                  )}
-                  {expanded && (
-                    <ul
-                      id={`${detailsId}-${kind}`}
-                      aria-label={`${label}明细`}
-                      className="dusk-context-muted mb-1 ml-7 space-y-1 px-1 py-1 text-xs"
-                    >
-                      {items.map((item) => {
-                        const value = contextItemLabel(item);
-                        const name = 'raw' in value ? value.raw : t(value.key, value.vars);
-                        return (
-                          <li
-                            key={`${item.tag}-${item.name}`}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <span className="min-w-0 break-all">{name}</span>
-                            <span className="shrink-0 tabular-nums">
-                              {number.format(item.tokens)}
-                            </span>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-        <ModelUsage usage={usage} bordered />
-      </div>
+      <ContextMap occupancy={occupancy} />
+      {occupancy.compactedMessageCount > 0 && (
+        <p className="dusk-context-muted mt-3 text-xs">
+          {number.format(occupancy.compactedMessageCount)} 条较早消息已纳入摘要。
+          {occupancy.compactionModelMismatch ? '当前摘要由其他模型生成。' : ''}
+        </p>
+      )}
+      {occupancy.compactedMessageCount === 0 && occupancy.compactionModelMismatch && (
+        <p className="dusk-context-muted mt-3 text-xs">当前摘要由其他模型生成。</p>
+      )}
+      <ModelUsage usage={usage} />
     </>
   );
 }
 
-function ModelUsage({ usage, bordered }: { usage?: SessionUsageTotals; bordered?: boolean }) {
+function ModelUsage({ usage }: { usage?: SessionUsageTotals }) {
   const entries = [
     ['累计输入', usage?.inputTokens, 'Token', ArrowDownToLine],
     ['累计输出', usage?.outputTokens, 'Token', ArrowUpFromLine],
     ['缓存命中', usage?.cacheHitPercent, '%', Database],
   ] as const;
   return (
-    <section aria-label="累计模型用量" className={bordered ? 'dusk-context-usage sm:pl-5' : ''}>
-      <h3 className="text-sm font-semibold">累计模型用量</h3>
-      <p className="dusk-context-muted mt-1 text-xs">与窗口占用分开统计。</p>
-      <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-1 sm:gap-4">
+    <section
+      aria-label="累计模型用量"
+      className="dusk-context-usage mt-4 flex flex-wrap items-center gap-3 pt-3"
+    >
+      <h3 className="text-xs font-semibold">累计模型用量</h3>
+      <dl className="flex flex-1 flex-wrap justify-between gap-2 sm:ml-6">
         {entries.map(([label, value, unit, Icon]) => (
-          <div key={label}>
+          <div key={label} className="flex items-center gap-2 whitespace-nowrap">
             <dt className="dusk-context-muted flex items-center gap-1.5 text-xs">
               <Icon className="size-3.5" aria-hidden="true" />
               {label}
             </dt>
-            <dd className="mt-1 text-sm font-semibold tabular-nums">
+            <dd className="text-xs font-semibold tabular-nums">
               {value === undefined ? '暂无数据' : number.format(value)}
               {value !== undefined &&
                 (unit === '%' ? (

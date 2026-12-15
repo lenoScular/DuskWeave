@@ -93,9 +93,28 @@ export type ContextItemLabel =
   | { key: string; vars?: Record<string, string | number> }
   | { raw: string };
 
+export const sectionLabels = new Map<string, [string, string]>([
+  ['base', ['基础提示', '系统消息中未分段的基础正文']],
+  ['preamble', ['身份与职责', '助手的基本身份和工作范围']],
+  ['rules', ['工具操作规则', '工具调用约束、权限和安全要求']],
+  ['tools', ['基础工具说明', '基础工具的名称和使用场景']],
+  ['tool_catalog', ['附加工具索引', '额外工具与外部服务的能力目录']],
+  ['addendum', ['工作区约定', '工作规范与本轮追加的执行约束']],
+  ['preset_tail', ['角色设定', '当前伙伴职责与协作方式']],
+  ['preset_boost', ['角色补充指令', '本次任务追加的角色要求']],
+  ['docs', ['框架文档指引', '开发与扩展文档的查阅入口']],
+  ['cwd', ['工作目录', '当前会话执行任务的位置']],
+  ['ssh', ['远程环境', '远程主机与路径约定']],
+  ['extra', ['其他扩展', '其余扩展注入的系统段落']],
+]);
+
 /** worker 生成的合并项、轮次等占位名翻成可读文字；文件、工具名原样 */
 export function contextItemLabel(item: ContextPartItem): ContextItemLabel {
   switch (item.tag) {
+    case 'section':
+      return { raw: sectionLabels.get(item.name)?.[0] ?? '其他扩展' };
+    case 'aggregate':
+      return { raw: '分类合计' };
     case 'more':
       return { key: '{{count}} more', vars: { count: item.n ?? 0 } };
     case 'turns':

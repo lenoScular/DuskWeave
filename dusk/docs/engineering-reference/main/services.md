@@ -319,6 +319,10 @@ Pi 1.5 升级保留 TypeBox schema，`Type` / `Static` 从 `typebox` 直接导�
 无 system 消息时才回退到基础提示和活动工具。分类按 UTF-8 字节粗估，非供应商计费值。
 升级 Pi 时复检 `promptCatalog.test.ts`、`contextOccupancy.test.ts` 和 `tools/computer.test.ts`。
 
+**上下文分析**：`contextParts.ts` 只向 `session-meta` 和插件 `context_usage` 输出已知系统段的标识与估算大小，
+不传提示正文或扩展自定义键。固定提示词包含系统段、工具定义、项目指令和技能目录，不含临时提醒。
+`contextMap.ts` 用 `used / contextWindow` 决定剩余面积，已用区域按分类合计分配，避免实报与估算不一致时重复计入。
+
 ## 扫描器的三件套结构
 
 `providerScan/` 和 `assetScan/` 都是同一套形状，新增扫描来源时照此扩展：

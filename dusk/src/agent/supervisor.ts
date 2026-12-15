@@ -6095,6 +6095,7 @@ export class SessionSupervisor {
       try {
         parts = buildContextParts({
           buckets: contextUsagePayload(occupancy, managed.messages).buckets,
+          systemSections: prompt.systemSections,
           agentsFiles: inputs.agentsFiles,
           skills: inputs.skills,
           tools: prompt.tools,

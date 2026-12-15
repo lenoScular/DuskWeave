@@ -15,6 +15,20 @@ import {
 
 /** 与 magpie 一致：每类最多这么多项，其余合并成一项 */
 const PART_ITEMS = CONTEXT_PART_ITEMS;
+// 只向会话和插件事件发送已知的段标识与大小，不透传提示正文或扩展自定义键。
+const PROMPT_SECTIONS = new Set([
+  'base',
+  'preamble',
+  'tools',
+  'rules',
+  'docs',
+  'addendum',
+  'cwd',
+  'tool_catalog',
+  'preset_tail',
+  'preset_boost',
+  'ssh',
+]);
 const PART_ORDER: readonly ContextPartKind[] = [
   'system',
   'tools',
@@ -182,6 +196,7 @@ function withoutImages(message: Record<string, unknown>): Record<string, unknown
 export interface ContextPartsInput {
   /** 最终分桶（已按实报用量校准）；各类条目按它缩放 */
   buckets: ContextUsagePayload['buckets'];
+  systemSections?: readonly (readonly [string, string | null])[];
   agentsFiles: ReadonlyArray<{ path: string; content: string }>;
   skills: readonly OccupancySkill[];
   tools: readonly OccupancyTool[];
@@ -200,7 +215,18 @@ export function buildContextParts(input: ContextPartsInput): {
 } {
   const { buckets } = input;
   const b = new Builder();
-  b.add('system', 'system', '', buckets.system);
+  for (const [key, text] of input.systemSections ?? []) {
+    if (text)
+      b.add(
+        'system',
+        PROMPT_SECTIONS.has(key) ? key : 'extra',
+        'section',
+        estimateInstructionTokens(text)
+      );
+  }
+  const system = b.items('system');
+  if (system.length) scale(system, buckets.system);
+  else if (buckets.system) system.push({ name: 'system', tag: '', tokens: buckets.system });
 
   for (const tool of input.tools) {
     const ns = /^(mcp__[A-Za-z0-9]+(?:_[A-Za-z0-9]+)*)__/.exec(tool.name)?.[1];
@@ -255,12 +281,16 @@ export function buildContextParts(input: ContextPartsInput): {
     }
   }
 
-  const tools = b.items('tools');
-  scale(tools, buckets.tools);
-  const skills = b.items('skills');
-  scale(skills, buckets.skills);
-  const memory = b.items('memory');
-  scale(memory, buckets.instructions);
+  // 旧快照或已卸载的技能/项目文件可能只剩分桶，不能让这部分面积消失。
+  function fixedItems(kind: ContextPartKind, total: number) {
+    const items = b.items(kind);
+    if (items.length) scale(items, total);
+    else if (total) items.push({ name: kind, tag: 'aggregate', tokens: total });
+    return items;
+  }
+  const tools = fixedItems('tools', buckets.tools);
+  const skills = fixedItems('skills', buckets.skills);
+  const memory = fixedItems('memory', buckets.instructions);
   if (buckets.reminders > 0)
     memory.push({ name: 'reminders', tag: 'reminder', tokens: buckets.reminders });
 
@@ -278,7 +308,7 @@ export function buildContextParts(input: ContextPartsInput): {
   }
 
   const raw: Record<ContextPartKind, ContextPartItem[]> = {
-    system: b.items('system'),
+    system,
     tools,
     skills,
     memory,

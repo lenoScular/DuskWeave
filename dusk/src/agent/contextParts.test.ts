@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { collectContextOccupancy, promptOccupancy } from './contextOccupancy';
 import { buildContextParts, filesOfCommand } from './contextParts';
 
 const zero = {
@@ -42,6 +43,47 @@ describe('filesOfCommand', () => {
 });
 
 describe('buildContextParts', () => {
+  it('按实际分段拆解系统提示，既不重复技能与指令，也不发送正文或未知扩展名', () => {
+    const input = {
+      ...base,
+      systemPrompt: '',
+      currentModelFamily: 'gpt',
+      branch: [],
+      contextMessages: [
+        {
+          role: 'system',
+          timestamp: 1,
+          content: 'private-base',
+          sections: {
+            rules: 'private-rules',
+            preset_tail: 'private-role',
+            'private-extension': 'private-more',
+            project_context: 'private-project',
+            skills: 'private-skill',
+          },
+        },
+      ],
+    };
+    const prompt = promptOccupancy(input);
+    const { buckets } = collectContextOccupancy(input, prompt);
+    const { parts } = buildContextParts({
+      ...base,
+      buckets,
+      systemSections: prompt.systemSections,
+    });
+    const system = part(parts, 'system');
+    expect(system?.items.map((it) => it.name).sort()).toEqual([
+      'base',
+      'extra',
+      'preset_tail',
+      'rules',
+    ]);
+    expect(system?.items.reduce((n, it) => n + it.tokens, 0)).toBe(buckets.system);
+    expect(JSON.stringify(parts)).not.toContain('private');
+    expect(part(parts, 'memory')?.tokens).toBe(buckets.instructions);
+    expect(part(parts, 'skills')?.tokens).toBe(buckets.skills);
+  });
+
   it('按 magpie 七类拆分，条目合计等于分类合计', () => {
     const { parts, turns } = buildContextParts({
       ...base,

@@ -160,6 +160,7 @@ function splitBasePrompt(input: CollectContextOccupancyInput) {
   const skills = take('skills');
   return {
     systemText,
+    systemSections: undefined,
     instructionText: project ?? input.agentsFiles.map((file) => file.content).join('\n'),
     skillTexts: skills ? [skills] : input.skills.map(skillOccupancyText),
     tools: input.tools,
@@ -178,6 +179,10 @@ export function promptOccupancy(input: CollectContextOccupancyInput) {
   const { project_context, skills, ...sections } = system.sections ?? {};
   return {
     systemText: getSystemMessageText({ ...system, sections }),
+    systemSections: [
+      ['base', getSystemMessageText({ ...system, sections: {} })] as const,
+      ...Object.entries(sections),
+    ],
     instructionText: project_context ?? '',
     skillTexts: skills ? [skills] : [],
     tools: system.toolsAdded ?? [],

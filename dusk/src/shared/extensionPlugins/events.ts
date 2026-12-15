@@ -83,7 +83,7 @@ export const CONTEXT_PART_ITEMS = 24;
 
 export interface ContextPartItem {
   name: string;
-  /** mcp / project / reminder / skills / read / shell / image / result / turn / turns / compacted / more */
+  /** section / aggregate / mcp / project / reminder / skills / read / shell / image / result / turn / turns / compacted / more */
   tag: string;
   /** 合并了多少项：MCP server 的工具数、工具的结果次数、合并的轮次或条目 */
   n?: number;
