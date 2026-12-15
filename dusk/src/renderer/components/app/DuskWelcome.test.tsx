@@ -24,6 +24,7 @@ const fakes = vi.hoisted(() => ({
       projectId: string;
       title: string;
       archived?: boolean;
+      messages?: { timestamp: number }[];
       status?: 'running' | 'idle';
     }
   >,
@@ -33,8 +34,6 @@ const fakes = vi.hoisted(() => ({
   addLocalProject: vi.fn(),
   newConversation: vi.fn(),
   selectConversation: vi.fn(),
-  archivedProjects: [] as string[],
-  sidebarListeners: new Set<() => void>(),
   theme: 'dark' as 'dark' | 'light',
   setTheme: vi.fn(),
   setDefaultModel: vi.fn(),
@@ -66,18 +65,6 @@ vi.mock('@/stores/sessions', () => {
 });
 vi.mock('@/hooks/useColorScheme', () => ({ useColorScheme: () => fakes.theme }));
 vi.mock('@/lib/importLocalProject', () => ({ addLocalProject: fakes.addLocalProject }));
-vi.mock('@/stores/settings/sidebarOrderStorage', () => ({
-  ARCHIVED_PROJECTS_KEY: 'archived',
-  readSidebarOrder: () => [...fakes.archivedProjects],
-  writeSidebarOrder: (_key: string, ids: string[]) => {
-    fakes.archivedProjects = [...ids];
-    for (const listener of fakes.sidebarListeners) listener();
-  },
-  subscribeSidebarOrder: (listener: () => void) => {
-    fakes.sidebarListeners.add(listener);
-    return () => fakes.sidebarListeners.delete(listener);
-  },
-}));
 vi.mock('@/components/ui/context-menu', () => {
   const State = createContext({ open: false, setOpen: (_open: boolean) => {} });
   return {
@@ -137,7 +124,11 @@ beforeEach(async () => {
   fakes.projects.length = 0;
   fakes.providers.length = 0;
   fakes.activeId = null;
-  fakes.archivedProjects = [];
+  const values = new Map<string, string>();
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => values.set(key, value),
+  });
   fakes.theme = 'dark';
   fakes.setTheme.mockImplementation((theme: 'dark' | 'light') => {
     fakes.theme = theme;
@@ -166,6 +157,106 @@ afterEach(async () => {
 });
 
 describe('暮色正式工作台', () => {
+  it('拖到已展开项目标题的下半部时插到整组之后，不必拖过所有子会话', async () => {
+    fakes.projects.push({ id: 'a', name: '甲', path: '/甲' }, { id: 'b', name: '乙', path: '/乙' });
+    fakes.conversations.b1 = { id: 'b1', title: '子会话', projectId: 'b', messages: [] };
+    fakes.activeId = 'b1';
+    await act(async () => root.render(createElement(DuskWelcome, { chromeKind: 'mac' })));
+    const [source, target] = container.querySelectorAll<HTMLButtonElement>(
+      '.dusk-project-item .dusk-session-row'
+    );
+    const rect = (height: number) => ({ top: 0, height }) as DOMRect;
+    target.closest('li')!.getBoundingClientRect = () => rect(140);
+    target.getBoundingClientRect = () => rect(36);
+    const dataTransfer = { setData: vi.fn() };
+    for (const [node, type] of [
+      [source, 'dragstart'],
+      [target, 'dragover'],
+      [target, 'drop'],
+    ] as const) {
+      await act(async () => {
+        node.dispatchEvent(
+          Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+            clientY: 31,
+            dataTransfer,
+          })
+        );
+      });
+    }
+    expect(
+      [...container.querySelectorAll('.dusk-session-row')].map((b) => b.textContent?.trim())
+    ).toEqual(['乙', '子会话', '甲']);
+  });
+
+  it('项目连同会话移动，会话只在同组排序，重挂和新消息不冲掉顺序', async () => {
+    fakes.projects.push(
+      { id: 'a', name: '甲', path: '/甲' },
+      { id: 'b', name: '乙', path: '/乙' },
+      { id: 'tmp', name: '临时', path: '/tmp', kind: 'scratch' }
+    );
+    for (const projectId of ['a', 'b', 'tmp']) {
+      for (const i of [1, 2]) {
+        const id = `${projectId}${i}`;
+        fakes.conversations[id] = { id, title: id, projectId, messages: [{ timestamp: i }] };
+      }
+    }
+    fakes.activeId = 'a2';
+    const render = async (key: string) =>
+      act(async () => root.render(createElement(DuskWelcome, { chromeKind: 'mac', key })));
+    const rows = () => [...container.querySelectorAll<HTMLButtonElement>('.dusk-session-row')];
+    const titles = () => rows().map((b) => b.textContent?.trim());
+    const row = (name: string) => rows().find((b) => b.textContent?.trim() === name)!;
+    async function drag(from: string, to: string) {
+      const source = row(from);
+      const target = row(to).closest('li')!;
+      const dataTransfer = { setData: vi.fn() };
+      for (const [node, type] of [
+        [source, 'dragstart'],
+        [target, 'dragover'],
+        [target, 'drop'],
+        [source, 'dragend'],
+      ] as const) {
+        const event = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), {
+          dataTransfer,
+          clientY: -1,
+        });
+        await act(async () => {
+          node.dispatchEvent(event);
+        });
+      }
+    }
+    await render('initial');
+    await click('乙', '.dusk-start-sidebar');
+    expect(titles()).toEqual(['tmp2', 'tmp1', '甲', 'a2', 'a1', '乙', 'b2', 'b1']);
+    await drag('乙', '甲');
+    expect(titles()).toEqual(['tmp2', 'tmp1', '乙', 'b2', 'b1', '甲', 'a2', 'a1']);
+    await drag('a1', 'a2');
+    await drag('b1', 'a1');
+    await drag('tmp1', 'tmp2');
+    expect(titles()).toEqual(['tmp1', 'tmp2', '乙', 'b2', 'b1', '甲', 'a1', 'a2']);
+    expect(fakes.selectConversation).not.toHaveBeenCalled();
+    expect(fakes.newConversation).not.toHaveBeenCalled();
+    fakes.conversations.a2.messages = [{ timestamp: 99 }];
+    fakes.conversations.a3 = {
+      id: 'a3',
+      title: 'a3',
+      projectId: 'a',
+      messages: [{ timestamp: 100 }],
+    };
+    await render('reopen');
+    expect(titles()).toEqual(['tmp1', 'tmp2', '乙', '甲', 'a3', 'a1', 'a2']);
+    expect(row('a2').getAttribute('aria-current')).toBe('true');
+    await act(async () => {
+      row('a2').dispatchEvent(
+        Object.assign(new window.Event('keydown', { bubbles: true }), {
+          altKey: true,
+          key: 'ArrowUp',
+        })
+      );
+    });
+    expect(titles()).toEqual(['tmp1', 'tmp2', '乙', '甲', 'a3', 'a2', 'a1']);
+  });
+
   it('左侧切浅色后展示磨砂主页，未开会话不能进入画布', async () => {
     await click('浅色', '[aria-label="界面主题"]');
     await act(async () => root.render(createElement(DuskWelcome, { chromeKind: 'mac' })));
@@ -222,7 +313,7 @@ describe('暮色正式工作台', () => {
     expect(container.textContent).not.toContain('移除项目');
     await act(async () => row?.dispatchEvent(new window.Event('contextmenu', { bubbles: true })));
     await click('移除项目', '.dusk-start-sidebar');
-    expect(fakes.archivedProjects).toEqual(['local']);
+    expect(JSON.parse(localStorage.getItem('enso-archived-projects') ?? '[]')).toEqual(['local']);
     expect(container.querySelector('[aria-label="项目列表"]')?.textContent).not.toContain('林地');
     expect(container.textContent).not.toContain('已移除的项目');
     expect(container.textContent).not.toContain('原型会话主体');

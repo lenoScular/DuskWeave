@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyProjectOrder,
   moveProject,
+  moveVisibleRow,
   partitionPinnedProjects,
   projectReorderScope,
   togglePinnedProjectId,
@@ -13,6 +14,13 @@ interface P {
 const projects: P[] = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
 
 describe('applyProjectOrder', () => {
+  it('会话顺序优先于活动时间，新建项排在前面，失效和重复记录不占位置', () => {
+    expect(
+      applyProjectOrder(projects, ['c', 'missing', 'c', 'a'], 'first').map((p) => p.id)
+    ).toEqual(['b', 'c', 'a']);
+    expect(applyProjectOrder(projects, [], 'first')).toEqual(projects);
+  });
+
   it('按已存顺序重排', () => {
     expect(applyProjectOrder(projects, ['c', 'a', 'b']).map((p) => p.id)).toEqual(['c', 'a', 'b']);
   });
@@ -37,6 +45,36 @@ describe('applyProjectOrder', () => {
     const input = [...projects];
     applyProjectOrder(input, ['c', 'a']);
     expect(input.map((p) => p.id)).toEqual(['a', 'b', 'c']);
+  });
+});
+
+describe('moveVisibleRow', () => {
+  const ids = ['a', 'b', 'hidden', 'c', 'd'];
+  const visible = ['a', 'b', 'c', 'd'];
+  it('按落点插到目标前后，搜索未命中的项目留在原位置', () => {
+    expect(moveVisibleRow(ids, visible, 'a', 'c', 'before')).toEqual([
+      'b',
+      'a',
+      'hidden',
+      'c',
+      'd',
+    ]);
+    expect(moveVisibleRow(ids, visible, 'a', 'c', 'after')).toEqual(['b', 'c', 'hidden', 'a', 'd']);
+    expect(moveVisibleRow(ids, visible, 'd', 'a', 'before')).toEqual([
+      'd',
+      'a',
+      'hidden',
+      'b',
+      'c',
+    ]);
+    expect(moveVisibleRow(ids, visible, 'd', 'a', 'after')).toEqual(['a', 'd', 'hidden', 'b', 'c']);
+    expect(ids).toEqual(['a', 'b', 'hidden', 'c', 'd']);
+  });
+  it('跨组、目标消失、同位置均不落盘', () => {
+    expect(moveVisibleRow(ids, visible, 'a', 'hidden', 'after')).toBeUndefined();
+    expect(moveVisibleRow(ids, visible, 'gone', 'b', 'after')).toBeUndefined();
+    expect(moveVisibleRow(ids, visible, 'b', 'a', 'after')).toBeUndefined();
+    expect(moveVisibleRow(ids, visible, 'b', 'b', 'before')).toBeUndefined();
   });
 });
 

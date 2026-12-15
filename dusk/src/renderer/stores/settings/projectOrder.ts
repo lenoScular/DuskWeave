@@ -8,10 +8,11 @@ interface HasId {
   id: string;
 }
 
-/** 按已存 id 顺序重排项目;savedIds 之外的追加末尾,失效 id 忽略。不修改入参。 */
+/** 新项目默认放末尾，会话可选放最前。失效及重复的已存 id 忽略。不修改入参。 */
 export function applyProjectOrder<T extends HasId>(
   projects: readonly T[],
-  savedIds: readonly string[]
+  savedIds: readonly string[],
+  newItems: 'first' | 'last' = 'last'
 ): T[] {
   const byId = new Map(projects.map((project) => [project.id, project]));
   const ordered: T[] = [];
@@ -22,10 +23,31 @@ export function applyProjectOrder<T extends HasId>(
       byId.delete(id);
     }
   }
-  for (const project of projects) {
-    if (byId.has(project.id)) ordered.push(project);
-  }
-  return ordered;
+  const rest = [...byId.values()];
+  return newItems === 'first' ? [...rest, ...ordered] : [...ordered, ...rest];
+}
+
+/** 只在当前组的可见槽位之间重排，搜索/隐藏的项不随动；过期目标或顺序未变时不写偏好。 */
+export function moveVisibleRow(
+  all: readonly string[],
+  visible: readonly string[],
+  source: string,
+  target: string,
+  edge: 'before' | 'after'
+): string[] | undefined {
+  if (source === target) return;
+  const slots = new Set(visible);
+  const rows = all.filter((id) => slots.has(id));
+  const from = rows.indexOf(source);
+  if (from < 0) return;
+  rows.splice(from, 1);
+  const over = rows.indexOf(target);
+  if (over < 0) return;
+  const to = edge === 'before' ? over : over + 1;
+  if (to === from) return;
+  rows.splice(to, 0, source);
+  let i = 0;
+  return all.map((id) => (slots.has(id) ? rows[i++] : id));
 }
 
 /** 把 activeId 移动到 overId 当前的位置,返回移动后的完整 id 顺序(供落盘)。 */

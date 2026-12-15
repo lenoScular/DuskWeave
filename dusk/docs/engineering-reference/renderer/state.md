@@ -176,6 +176,10 @@ renderer 侧的 `messages` 不可依赖。
 
 ## 持久化边界
 
+暮色左栏的手动顺序是展示偏好。项目复用 `enso-project-order`，会话按项目分别写入
+`dusk-session-order:<projectId>`，归档列表使用 `dusk-archived-session-order`。通过
+`sidebarOrderStorage` 读写 ID，不改 `sessions.order`、项目归属或最后活跃时间；搜索时只交换可见槽位。
+
 写入 `settings.json` 的内容由 persist 的 `partialize` 决定。因此：
 
 - **大段文本不要进 store** —— 指令文件内容存 `userData/instructions/<id>.md`，

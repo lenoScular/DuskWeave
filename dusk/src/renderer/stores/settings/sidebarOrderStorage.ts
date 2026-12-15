@@ -4,14 +4,18 @@
  */
 
 export const PROJECT_ORDER_KEY = 'enso-project-order';
+export const ARCHIVED_SESSION_ORDER_KEY = 'dusk-archived-session-order';
+export const sessionOrderKey = (projectId: string) => `dusk-session-order:${projectId}` as const;
 export const PINNED_ORDER_KEY = 'enso-pinned-order';
 /** 已归档项目 id；项目层标记，不改动其下会话的 archived/pinned */
 export const ARCHIVED_PROJECTS_KEY = 'enso-archived-projects';
 /** 已置顶项目 id；展示层偏好，置顶项目排到侧栏项目列表顶部 */
 export const PINNED_PROJECTS_KEY = 'enso-pinned-projects';
 
-type OrderKey =
+export type OrderKey =
   | typeof PROJECT_ORDER_KEY
+  | typeof ARCHIVED_SESSION_ORDER_KEY
+  | ReturnType<typeof sessionOrderKey>
   | typeof PINNED_ORDER_KEY
   | typeof ARCHIVED_PROJECTS_KEY
   | typeof PINNED_PROJECTS_KEY;

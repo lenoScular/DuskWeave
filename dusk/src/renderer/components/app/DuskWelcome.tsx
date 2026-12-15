@@ -35,8 +35,11 @@ import { archivedConversationIds, projectConversationIds } from '@/stores/sessio
 import { useSettingsStore } from '@/stores/settings';
 import {
   ARCHIVED_PROJECTS_KEY,
+  ARCHIVED_SESSION_ORDER_KEY,
+  type OrderKey,
+  PROJECT_ORDER_KEY,
   readSidebarOrder,
-  subscribeSidebarOrder,
+  sessionOrderKey,
   writeSidebarOrder,
 } from '@/stores/settings/sidebarOrderStorage';
 import { DuskActivityToggle } from './DuskConversationActivity';
@@ -44,6 +47,7 @@ import { type DuskConfigTab, DuskModels } from './DuskModels';
 import { DuskRosterPage } from './DuskRosterPage';
 import { DuskSessionActions } from './DuskSessionActions';
 import { UpdateButton } from './UpdateButton';
+import { useDuskSidebarSort } from './useDuskSidebarSort';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskWelcome.css';
 import './duskLightTheme.css';
@@ -86,16 +90,15 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
   const [error, setError] = useState('');
   const lock = useRef(false);
   const scratch = projects.find((p) => p.kind === 'scratch');
-  const [archived, setArchived] = useState(() => new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY)));
-  useEffect(
-    () =>
-      subscribeSidebarOrder(() => setArchived(new Set(readSidebarOrder(ARCHIVED_PROJECTS_KEY)))),
-    []
+  const { archived, orderedProjects, orderedSessions, group } = useDuskSidebarSort(
+    projects,
+    ready,
+    setError
   );
   const selected = activeId ? conversations[activeId] : undefined;
   const active =
     !showHome && !folderId && selected && !archived.has(selected.projectId) ? selected : undefined;
-  const folders = projects.filter(
+  const folders = orderedProjects.filter(
     (p) => p.kind !== 'scratch' && p.kind !== 'secretary' && !archived.has(p.id)
   );
   const folder = folders.find((p) => p.id === folderId);
@@ -189,17 +192,22 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
     setShowModels(true);
   }
 
-  function matchingIds(projectId: string, projectMatches = false) {
-    return projectConversationIds(order, conversations, projectId).filter(
+  function matchingSessions(projectId: string, projectMatches = false) {
+    const key = sessionOrderKey(projectId);
+    const all = orderedSessions(key, projectConversationIds(order, conversations, projectId));
+    const ids = all.filter(
       (id) =>
         !term ||
         projectMatches ||
         (conversations[id]?.title ?? '新会话').toLocaleLowerCase().includes(term)
     );
+    return { key, all, ids };
   }
 
-  function sessionRows(ids: string[]) {
+  function sessionRows({ key, all, ids }: { key: OrderKey; all: string[]; ids: string[] }) {
+    const sortable = group(key, all, ids);
     return ids.map((id) => {
+      const drag = sortable(id);
       const conversation = conversations[id];
       const project = projects.find((entry) => entry.id === conversation?.projectId);
       const temporary = project?.kind === 'scratch';
@@ -223,8 +231,9 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
           );
         });
       return (
-        <li key={id} className="dusk-session-entry">
+        <li key={id} className="dusk-session-entry" {...drag.target}>
           <button
+            {...drag.handle}
             type="button"
             className="dusk-session-row"
             title={title}
@@ -276,24 +285,40 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
     });
   }
 
-  const temporary = scratch && scratchEnabled ? sessionRows(matchingIds(scratch.id)) : [];
-  const archivedRows = sessionRows(
-    archivedConversationIds(order, conversations).filter((id) => {
+  const temporary = scratch && scratchEnabled ? sessionRows(matchingSessions(scratch.id)) : [];
+  const archivedIds = orderedSessions(
+    ARCHIVED_SESSION_ORDER_KEY,
+    archivedConversationIds(order, conversations)
+  );
+  const archivedRows = sessionRows({
+    key: ARCHIVED_SESSION_ORDER_KEY,
+    all: archivedIds,
+    ids: archivedIds.filter((id) => {
       const row = conversations[id];
       return (
         row &&
         !archived.has(row.projectId) &&
         (!term || (row.title || '新会话').toLocaleLowerCase().includes(term))
       );
-    })
-  );
+    }),
+  });
   const projectRows = folders
     .map((project) => {
       const name = projectDisplayName(project);
       const projectMatches = `${name} ${project.path}`.toLocaleLowerCase().includes(term);
-      return { project, name, projectMatches, ids: matchingIds(project.id, projectMatches) };
+      return {
+        project,
+        name,
+        projectMatches,
+        sessions: matchingSessions(project.id, projectMatches),
+      };
     })
-    .filter(({ projectMatches, ids }) => !term || projectMatches || ids.length > 0);
+    .filter(({ projectMatches, sessions }) => !term || projectMatches || sessions.ids.length > 0);
+  const sortableProject = group(
+    PROJECT_ORDER_KEY,
+    orderedProjects.map((p) => p.id),
+    projectRows.map(({ project }) => project.id)
+  );
 
   return (
     <div className="dusk-start" data-theme={theme}>
@@ -388,19 +413,21 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             </div>
             {!folders.length && <p className="dusk-history-empty">还没有打开项目</p>}
             <ul>
-              {projectRows.map(({ project, name, ids }) => {
+              {projectRows.map(({ project, name, sessions }) => {
+                const drag = sortableProject(project.id);
                 const open =
                   Boolean(term) || (expanded[project.id] ?? project.id === active?.projectId);
-                const rows = open ? sessionRows(ids) : [];
+                const rows = open ? sessionRows(sessions) : [];
                 const Chevron = open ? ChevronDown : ChevronRight;
                 const FolderIcon = open ? FolderOpen : Folder;
                 return (
-                  <li key={project.id}>
+                  <li key={project.id} {...drag.target}>
                     <ContextMenu>
                       <ContextMenuTrigger
                         render={
                           <div className="dusk-project-item">
                             <button
+                              {...drag.handle}
                               type="button"
                               className="dusk-session-row"
                               aria-expanded={open}

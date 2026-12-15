@@ -141,6 +141,20 @@
 }
 .dusk-session-row:hover { background: var(--dusk-panel); }
 .dusk-session-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dusk-session-row[draggable='true'] { cursor: grab; user-select: none; }
+.dusk-session-row[draggable='true']:active { cursor: grabbing; }
+.dusk-start-history li[data-drop-edge] { position: relative; }
+.dusk-start-history li[data-drop-edge]::after {
+  content: '';
+  position: absolute;
+  inset-inline: 3px;
+  height: 2px;
+  background: var(--dusk-primary);
+  border-radius: 2px;
+  pointer-events: none;
+}
+.dusk-start-history li[data-drop-edge='before']::after { top: 0; }
+.dusk-start-history li[data-drop-edge='after']::after { bottom: 0; }
 
 .dusk-start-footer {
   display: flex;
