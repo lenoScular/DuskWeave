@@ -1,4 +1,24 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
-  <rect width="1024" height="1024" fill="#FFFFFF"/>
-  <path d="M 637.54 740.83 A 261 261 0 1 1 729.01 657.00" fill="none" stroke="#464952" stroke-width="62" stroke-linecap="round"/>
+  <title>暮色 · 夜枭</title>
+  <defs>
+    <linearGradient id="sky" x2="85%" y2="80%">
+      <stop stop-color="#707af5"/><stop offset=".62" stop-color="#b887f1"/><stop offset="1" stop-color="#f8a9ea"/>
+    </linearGradient>
+    <radialGradient id="fur" cy="90%" r="82%">
+      <stop stop-color="#111033"/><stop offset=".84" stop-color="#26235a"/><stop offset=".97" stop-color="#544b94"/><stop offset="1" stop-color="#f2b3f9"/>
+    </radialGradient>
+    <radialGradient id="gold" cx="46%" cy="60%" r="60%">
+      <stop stop-color="#fff6a7"/><stop offset=".72" stop-color="#ffda77"/><stop offset="1" stop-color="#ae692b"/>
+    </radialGradient>
+    <clipPath id="tile"><rect width="1024" height="1024" rx="230"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="1024" height="1024" fill="url(#sky)"/>
+    <path fill="url(#fur)" d="M147 485Q51 400 115 294Q135 260 160 289Q212 365 290 353Q500 265 728 348Q790 363 850 286Q870 241 894 280Q956 370 870 488L505 620Z"/>
+    <path fill="url(#fur)" d="M0 780C45 430 287 310 530 510C695 304 956 388 1024 768V1024H0Z"/>
+    <circle fill="url(#gold)" cx="345" cy="695" r="153"/><ellipse fill="url(#gold)" cx="745" cy="662" rx="135" ry="149"/>
+    <g transform="rotate(-35 414 630)"><ellipse fill="#211520" cx="414" cy="630" rx="66" ry="82"/><ellipse fill="#f0daf8" cx="435" cy="611" rx="13" ry="22"/></g>
+    <g transform="rotate(-35 784 589)"><ellipse fill="#211520" cx="784" cy="589" rx="60" ry="76"/><ellipse fill="#f0daf8" cx="803" cy="568" rx="12" ry="21"/></g>
+    <path fill="#ffa74d" d="M551 722Q564 705 577 722L600 754Q610 767 600 780L577 815Q565 832 551 815L526 780Q515 767 525 754Z"/>
+  </g>
 </svg>

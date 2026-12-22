@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Rasterize the EnsoCode app icon into png / icns / ico. Run from repo root."""
+"""Export 暮色 icons from build/night-owl.png and the monochrome trayTemplate.svg.
+
+Run with Pillow on macOS for a complete set (iconutil and sips).
+"""
 
 from __future__ import annotations
 
 import io
-import math
 import shutil
 import struct
 import subprocess
@@ -16,15 +18,6 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 
-BG = (0xFF, 0xFF, 0xFF)
-FG = (0x46, 0x49, 0x52)
-BG_HEX = "#FFFFFF"
-FG_HEX = "#464952"
-
-RADIUS = 261
-STROKE = 62
-GAP_DEG = 27.5
-GAP_CENTER = 47.5
 CANVAS = 1024
 SQUIRCLE_INSET = 0.098
 SQUIRCLE_N = 6.0
@@ -37,52 +30,22 @@ SHADOW_BLUR = 20
 SHADOW_OFFSET_Y = 12
 SHADOW_OPACITY = 0.32
 PHONE_ICONS = ROOT / "packages/phone/public/icons"
-MASKABLE_SAFE = 0.8
-PWA_BG = BG
-PWA_FG = FG
+MASKABLE_SAFE = 0.84
 
 
-def _params(size: int) -> tuple[float, float, float]:
-    scale = size / CANVAS
-    return STROKE * scale, RADIUS * scale, GAP_DEG
-
-
-def render(
-    size: int,
-    bg: tuple[int, int, int] = BG,
-    fg: tuple[int, int, int] = FG,
-) -> Image.Image:
-    stroke, radius, gap = _params(size)
-    ss = 8 if size <= 64 else 4
-    S = size * ss
-    im = Image.new("RGB", (S, S), bg)
-    d = ImageDraw.Draw(im)
-    cx = cy = (S - 1) / 2
-    r = radius * ss
-    stroke_s = max(ss, stroke * ss)
-    ro = r + stroke_s / 2
-    ri = max(0.0, r - stroke_s / 2)
-    start = GAP_CENTER + gap / 2
-    end = GAP_CENTER - gap / 2
-    d.ellipse((cx - ro, cy - ro, cx + ro, cy + ro), fill=fg)
-    d.ellipse((cx - ri, cy - ri, cx + ri, cy + ri), fill=bg)
-    pad = stroke_s
-    d.pieslice(
-        (cx - ro - pad, cy - ro - pad, cx + ro + pad, cy + ro + pad),
-        start=end,
-        end=start,
-        fill=bg,
-    )
-    cap_r = stroke_s / 2
-
-    def pt(ang: float) -> tuple[float, float]:
-        a = math.radians(ang)
-        return cx + r * math.cos(a), cy + r * math.sin(a)
-
-    for ang in (start, end):
-        x, y = pt(ang)
-        d.ellipse((x - cap_r, y - cap_r, x + cap_r, y + cap_r), fill=fg)
-    return im.resize((size, size), Image.Resampling.LANCZOS)
+def maskable_artwork(im: Image.Image) -> Image.Image:
+    """Scale the face uniformly into the safe area, extending the outer 10% to bleed."""
+    size = im.width
+    edge = round(size * 0.1)
+    pad = round(size / 2 - (size / 2 - edge) * MASKABLE_SAFE)
+    # output start/end, source start/end for each of the nine patches
+    spans = [(0, pad, 0, edge), (pad, size-pad, edge, size-edge), (size-pad, size, size-edge, size)]
+    mesh = [
+        ((x, y, right, bottom), (l, t, l, b, r, b, r, t))
+        for x, right, l, r in spans
+        for y, bottom, t, b in spans
+    ]
+    return im.transform(im.size, Image.Transform.MESH, mesh, Image.Resampling.BICUBIC)
 
 
 def squircle_mask(size: int) -> Image.Image:
@@ -103,7 +66,11 @@ def squircle_mask(size: int) -> Image.Image:
 
 
 def apply_squircle(im: Image.Image) -> Image.Image:
-    out = im.convert("RGBA")
+    # Two pixels of bleed under the antialiased mask.
+    pad = round(im.width * SQUIRCLE_INSET) - 2
+    side = im.width - 2 * pad
+    out = Image.new('RGBA', im.size)
+    out.paste(im.resize((side, side), Image.Resampling.LANCZOS), (pad, pad))
     out.putalpha(squircle_mask(im.size[0]))
     return out
 
@@ -162,18 +129,10 @@ def straight_white_alpha(im: Image.Image) -> Image.Image:
     Near-transparent edge dust is snapped to 0 so AND/alpha stay clean.
     """
     rgba = im.convert("RGBA")
-    r, g, b, a = rgba.split()
-    a = a.point(lambda p: 0 if p < 16 else p)
-    white = Image.new("L", rgba.size, 255)
-    return Image.merge(
-        "RGBA",
-        (
-            Image.composite(r, white, a),
-            Image.composite(g, white, a),
-            Image.composite(b, white, a),
-            a,
-        ),
-    )
+    # Keep the original color on antialiased edges, white only under zero alpha.
+    transparent = rgba.getchannel('A').point(lambda p: 255 if p < 16 else 0)
+    rgba.paste((255, 255, 255, 0), mask=transparent)
+    return rgba
 
 
 def _png_bytes(im: Image.Image) -> bytes:
@@ -221,27 +180,22 @@ def _bmp32_ico(im: Image.Image, *, opaque_mask: bool = False) -> bytes:
     return header + xor + mask
 
 
-def write_svg(path: Path) -> None:
-    start = GAP_CENTER + GAP_DEG / 2
-    end = GAP_CENTER - GAP_DEG / 2
-    cx = cy = CANVAS / 2
-
-    def pt(ang: float) -> tuple[float, float]:
-        a = math.radians(ang)
-        return cx + RADIUS * math.cos(a), cy + RADIUS * math.sin(a)
-
-    x0, y0 = pt(start)
-    x1, y1 = pt(end)
-    path.write_text(
-        (
-            f'<svg xmlns="http://www.w3.org/2000/svg" width="{CANVAS}" height="{CANVAS}" viewBox="0 0 {CANVAS} {CANVAS}">\n'
-            f'  <rect width="{CANVAS}" height="{CANVAS}" fill="{BG_HEX}"/>\n'
-            f'  <path d="M {x0:.2f} {y0:.2f} A {RADIUS} {RADIUS} 0 1 1 {x1:.2f} {y1:.2f}"'
-            f' fill="none" stroke="{FG_HEX}" stroke-width="{STROKE}" stroke-linecap="round"/>\n'
-            "</svg>\n"
-        ),
-        encoding="utf-8",
-    )
+def write_tray_icons() -> None:
+    if not shutil.which('sips'):
+        print('skip tray templates (sips not found)')
+        return
+    with tempfile.TemporaryDirectory() as raw:
+        png = Path(raw) / 'template.png'
+        subprocess.run(['sips', '-s', 'format', 'png', str(BUILD / 'trayTemplate.svg'),
+                        '--out', str(png)], check=True, stdout=subprocess.DEVNULL)
+        with Image.open(png) as template:
+            for size, suffix in ((22, ''), (44, '@2x')):
+                alpha = template.getchannel('A').resize((size, size), Image.Resampling.LANCZOS)
+                if alpha.getextrema() != (0, 255):
+                    raise SystemExit('tray template must contain both ink and transparency')
+                result = Image.new('RGBA', alpha.size)
+                result.putalpha(alpha)
+                result.save(BUILD / f'trayTemplate{suffix}.png')
 
 
 def write_icns(master_sizes: dict[int, Image.Image], dest: Path) -> None:
@@ -299,21 +253,37 @@ def write_ico(master_sizes: dict[int, Image.Image], dest: Path) -> None:
     dest.write_bytes(bytes(directory) + bytes(payload))
 
 
-def write_pwa_icons() -> None:
-    rgb = render(1024, PWA_BG, PWA_FG)
+def write_pwa_icons(rgb: Image.Image) -> None:
     PHONE_ICONS.mkdir(parents=True, exist_ok=True)
     rgb.resize((180, 180), Image.Resampling.LANCZOS).save(PHONE_ICONS / "apple-touch-icon.png")
     rgb.resize((192, 192), Image.Resampling.LANCZOS).save(PHONE_ICONS / "icon-192.png")
     rgb.resize((512, 512), Image.Resampling.LANCZOS).save(PHONE_ICONS / "icon-512.png")
-    inner = round(512 * MASKABLE_SAFE)
-    canvas = Image.new("RGB", (512, 512), PWA_BG)
-    glyph = rgb.resize((inner, inner), Image.Resampling.LANCZOS)
-    canvas.paste(glyph, ((512 - inner) // 2, (512 - inner) // 2))
-    canvas.save(PHONE_ICONS / "icon-maskable-512.png")
+    maskable_artwork(rgb).resize((512, 512), Image.Resampling.LANCZOS).save(
+        PHONE_ICONS / "icon-maskable-512.png"
+    )
+
+
+def check_owl(im: Image.Image) -> None:
+    """Check the opaque artwork, not a specific encoder's output bytes."""
+    rgb = im.convert('RGB')
+    def sample(x: float, y: float):
+        return rgb.getpixel((round(x * (im.width - 1)), round(y * (im.height - 1))))
+
+    r, g, b = sample(0.5, 0.15)
+    if b < 185 or b < r + 25:
+        raise SystemExit('night owl: missing violet sky')
+    for x in (0.33, 0.71):
+        r, g, b = sample(x, 0.69)
+        if r < 175 or g < 145 or b > r - 30:
+            raise SystemExit('night owl: both golden eyes must remain visible')
 
 
 def main() -> None:
-    square = render(1024)
+    with Image.open(BUILD / 'night-owl.png') as source:
+        if source.size != (CANVAS, CANVAS) or source.mode != 'RGB':
+            raise SystemExit('night-owl.png must be a full-bleed 1024px RGB square')
+        square = source.copy()
+    check_owl(square)
     master = apply_mac_shadow(apply_squircle(square))
     sizes = (16, 24, 32, 48, 64, 128, 256, 512, 1024)
     images = {
@@ -325,7 +295,7 @@ def main() -> None:
         for size in ICO_SIZES
     }
     BUILD.mkdir(parents=True, exist_ok=True)
-    write_svg(BUILD / "icon.svg")
+    write_tray_icons()
     master.save(BUILD / "icon.png", format="PNG")
     icons_dir = BUILD / "icons"
     icons_dir.mkdir(parents=True, exist_ok=True)
@@ -340,7 +310,7 @@ def main() -> None:
     # black hairlines in viewers that don't premultiply.
     win_png = straight_white_alpha(ico_images[256])
     win_png.save(BUILD / "icon-win.png", format="PNG")
-    write_pwa_icons()
+    write_pwa_icons(square)
     if master.mode != "RGBA" or master.getpixel((0, 0))[3] != 0:
         raise SystemExit("master icon must be a transparent-corner squircle")
     if ico_images[32].getpixel((0, 0))[3] != 0:
@@ -432,12 +402,20 @@ def main() -> None:
         ),
         None,
     )
-    if fringe is None or min(fringe[:3]) < 240:
-        raise SystemExit(f"icon-win.png fringe must stay white, got {fringe}")
+    if fringe is None or fringe[2] < fringe[0] + 30:
+        raise SystemExit(f"icon-win.png must keep the violet edge, got {fringe}")
+    for image in (master, taskbar, large, win_png):
+        check_owl(image)
     apple = Image.open(PHONE_ICONS / "apple-touch-icon.png")
     any512 = Image.open(PHONE_ICONS / "icon-512.png")
-    if apple.mode != "RGB" or any512.mode != "RGB" or any512.getpixel((0, 0)) != PWA_BG:
+    if apple.mode != "RGB" or any512.mode != "RGB":
         raise SystemExit("pwa icons must be opaque full-bleed RGB")
+    for image in (apple, any512, Image.open(PHONE_ICONS / 'icon-maskable-512.png')):
+        check_owl(image)
+    with Image.open(PHONE_ICONS / 'icon-maskable-512.png') as maskable:
+        # No flat extruded strips outside the safe area on square launchers.
+        if maskable.crop((0, 0, 24, 512)).tobytes() == maskable.crop((8, 0, 32, 512)).tobytes():
+            raise SystemExit('maskable artwork repeats the outermost column')
     print("wrote", BUILD / "icon.png")
 
 
