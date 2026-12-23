@@ -6,12 +6,14 @@ import {
 } from '@shared/imageGeneration';
 import { providerDedupeKey } from '@shared/providerIdentity';
 import type { ModelEntry, ModelProvider, ProviderApiConfig } from '@shared/types';
-import { ArrowRight, Download, Search } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowRight, Download, Plus, Server, Sparkles } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { ComputerPermissionSettings } from '@/components/settings/ComputerPermissionSettings';
 import { Switch } from '@/components/ui/switch';
 import { useSettingsStore } from '@/stores/settings';
 import { flushElectronPersist } from '@/stores/settings/storage';
+import { DuskModelCatalogEditor } from './DuskModelCatalogEditor';
+import { mergeDiscoveredModels, modelEndpointLabel } from './duskModelCatalog';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskModels.css';
 
@@ -37,6 +39,15 @@ interface ConfigProps {
   mode: DuskConfigTab;
   onTabChange: (mode: DuskConfigTab) => void;
 }
+
+const PROTOCOL_LABELS: Record<string, string> = {
+  'anthropic-messages': 'Anthropic Messages',
+  'openai-responses': 'OpenAI Responses',
+  'google-generative-ai': 'Gemini',
+  'openai-completions': 'OpenAI 兼容服务',
+  ollama: '本地服务（Ollama）',
+  'typesafe-system-one': '分类服务',
+};
 
 export function DuskModels(props: ConfigProps) {
   return props.mode === 'computer' ? (
@@ -132,43 +143,50 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
       providers.find((provider) => provider.id === defaultModel?.providerId) ?? providers[0];
     return initial ? { ...initial, apiKey: '' } : EMPTY;
   });
-  const [primaryModel, setPrimaryModel] = useState(defaultModel?.modelId ?? '');
-  const [query, setQuery] = useState('');
+  const [optionalQuery, setOptionalQuery] = useState('');
+  const [selectedQuery, setSelectedQuery] = useState('');
   const [manual, setManual] = useState('');
+  const [dirty, setDirty] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string }>();
   const [pending, setPending] = useState(false);
+  const optionalListRef = useRef<HTMLUListElement>(null);
   const saved = providers.find((p) => p.id === draft.id);
-  const supported =
-    !draft.oauthAccountKey &&
-    (draft.api === 'openai-completions' ||
-      (image
-        ? draft.api === 'google-generative-ai' || draft.api === 'openai-responses'
-        : draft.api === 'ollama'));
+  const isOauth = Boolean(draft.oauthAccountKey);
+  // 本地已选列表与获取目录不依赖下拉框里能否切换协议；OAuth 订阅目录仍只读。
+  const canEdit = !isOauth;
+  const protocolSupported = image
+    ? draft.api === 'openai-completions' ||
+      draft.api === 'google-generative-ai' ||
+      draft.api === 'openai-responses'
+    : draft.api === 'openai-completions' || draft.api === 'ollama';
   const sameEndpoint = saved?.baseUrl === draft.baseUrl.trim() && saved.api === draft.api;
   const enabled = draft.models.filter((model) => model.enabled !== false);
-  const modelId = enabled.some((model) => model.id === primaryModel)
-    ? primaryModel
-    : (enabled[0]?.id ?? '');
+  const modelId =
+    defaultModel?.providerId === draft.id &&
+    enabled.some((model) => model.id === defaultModel.modelId)
+      ? defaultModel.modelId
+      : (enabled[0]?.id ?? '');
   const imageUsesRemoteHttp =
     image &&
     /^http:\/\//i.test(draft.baseUrl.trim()) &&
     URL.canParse(draft.baseUrl.trim()) &&
     !imageEndpointUsesSecureTransport(new URL(draft.baseUrl.trim()));
-  const term = query.trim().toLocaleLowerCase();
-  const rows = draft.models.filter((model) =>
-    `${model.label ?? ''} ${model.id}`.toLocaleLowerCase().includes(term)
+  const canSave = Boolean(
+    canEdit && !pending && draft.name.trim() && draft.baseUrl.trim() && (!image || modelId)
   );
 
   function pick(provider?: ModelProvider) {
     setDraft(provider ? { ...provider, apiKey: '' } : EMPTY);
-    setPrimaryModel(provider?.id === defaultModel?.providerId ? (defaultModel?.modelId ?? '') : '');
-    setQuery('');
+    setOptionalQuery('');
+    setSelectedQuery('');
     setManual('');
+    setDirty(false);
     setFeedback(undefined);
   }
 
   function change(patch: Partial<ModelProvider>) {
     setDraft((current) => ({ ...current, ...patch }));
+    setDirty(true);
     setFeedback(undefined);
   }
 
@@ -217,6 +235,24 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
     }
   }
 
+  function isModelDefault(model: ModelEntry) {
+    return (
+      model.enabled !== false &&
+      defaultModel?.providerId === draft.id &&
+      defaultModel.modelId === model.id
+    );
+  }
+
+  function canSetChatDefault(model: ModelEntry) {
+    return Boolean(
+      !image &&
+        canEdit &&
+        model.enabled !== false &&
+        saved?.enabled &&
+        saved.models.some((entry) => entry.id === model.id && entry.enabled !== false)
+    );
+  }
+
   function setChatDefault(model: ModelEntry) {
     void perform(async () => {
       const settings = useSettingsStore.getState();
@@ -229,27 +265,65 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
     });
   }
 
+  function canSetImageDefault(model: ModelEntry) {
+    return Boolean(
+      image &&
+        canEdit &&
+        model.enabled !== false &&
+        saved?.enabled &&
+        saved.models.some(
+          (item) => item.id === model.id && item.enabled !== false && item.imageGeneration
+        ) &&
+        resolveImageGenerationConfig({ providerId: saved.id, modelId: model.id }, [saved]).config
+    );
+  }
+
+  function canSetModelDefault(model: ModelEntry) {
+    return image ? canSetImageDefault(model) : canSetChatDefault(model);
+  }
+
+  function setModelDefault(model: ModelEntry) {
+    if (!image) {
+      setChatDefault(model);
+      return;
+    }
+    void perform(async () => {
+      const state = useSettingsStore.getState();
+      state.setImageGenerationModel({ providerId: draft.id, modelId: model.id });
+      await flushElectronPersist();
+      setFeedback({
+        ok: true,
+        text: `已将 ${model.label ?? model.id} 设为工作区默认生图模型。`,
+      });
+    });
+  }
+
   function discover() {
     void perform(async () => {
       const result = await window.electronAPI.providers.listModels(connection());
-      if (!result.ok) throw new Error('未能获取上游模型，请检查地址和凭据。');
-      setDraft((current) => {
-        const seen = new Set(current.models.map((entry) => entry.id));
-        const added: ModelEntry[] = [];
-        for (const entry of result.models) {
-          if (!entry.id || seen.has(entry.id)) continue;
-          seen.add(entry.id);
-          added.push({
-            id: entry.id,
-            enabled: false,
-            contextWindow: entry.contextWindow,
-            maxTokens: entry.maxTokens,
-          });
-        }
-        return { ...current, models: [...current.models, ...added] };
+      if (!result.ok) {
+        const detail = result.error?.trim();
+        throw new Error(
+          detail
+            ? `未能获取上游模型：${detail.slice(0, 180)}`
+            : '未能获取上游模型，请检查地址和凭据。'
+        );
+      }
+      const currentDraft = draft;
+      setDraft((current) => ({
+        ...current,
+        models: mergeDiscoveredModels(current.models, result.models).models,
+      }));
+      const merged = mergeDiscoveredModels(currentDraft.models, result.models);
+      if (merged.addedCount > 0) setDirty(true);
+      setOptionalQuery('');
+      if (optionalListRef.current) optionalListRef.current.scrollTop = 0;
+      setFeedback({
+        ok: true,
+        text: merged.addedCount
+          ? `已获取 ${result.models.length} 个模型，新增 ${merged.addedCount} 个到「可选模型」。`
+          : `上游返回 ${result.models.length} 个模型，没有新的可选模型。`,
       });
-      setQuery('');
-      setFeedback({ ok: true, text: `已获取 ${result.models.length} 个模型。` });
     });
   }
 
@@ -290,17 +364,35 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
       }
       if (saved) settings.updateProvider(id, attributes);
       else settings.addProviders([{ id, ...attributes }]);
-      if (image && !settings.imageGenerationModel)
+      const currentImageDefault = settings.imageGenerationModel;
+      if (
+        image &&
+        modelId &&
+        (!currentImageDefault ||
+          (currentImageDefault.providerId === id &&
+            !enabled.some((item) => item.id === currentImageDefault.modelId)))
+      )
         settings.setImageGenerationModel({ providerId: id, modelId });
       if (!image && !settings.defaultModel && modelId)
         settings.setDefaultModel({ providerId: id, modelId });
       await flushElectronPersist();
-      setDraft((entry) => ({ ...entry, id, apiKey: '', baseUrl: config.baseUrl }));
+      setDraft((entry) => ({
+        ...entry,
+        id,
+        apiKey: '',
+        enabled: image ? true : entry.enabled,
+        baseUrl: config.baseUrl,
+        name: draft.name.trim(),
+        models: image
+          ? entry.models.map((model) => ({ ...model, imageGeneration: true }))
+          : entry.models,
+      }));
+      setDirty(false);
       setFeedback({
         ok: true,
         text: image
-          ? `已保存 ${enabled.length} 个生图模型。`
-          : `已保存。此服务有 ${enabled.length} 个模型出现在会话选择器中。`,
+          ? `已保存 ${enabled.length} 个已选生图模型。`
+          : `已保存 ${enabled.length} 个已选模型，它们会出现在会话选择器中。`,
       });
     });
   }
@@ -312,53 +404,78 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
         <WindowControls kind={chromeKind} />
       </header>
       <div className="dusk-models-content">
-        <h1>{image ? '生图模型' : '基础配置'}</h1>
-        <p className="dusk-models-summary">
-          {image
-            ? '生图与对话分开配置。请选择支持生成图像的模型。'
-            : '在已启用的模型旁点「设为默认」，新会话会自动选用。'}
-        </p>
-        {!image && (
-          <p className="dusk-models-summary">
-            新会话默认：
-            {defaultLabel && defaultService ? `${defaultLabel} · ${defaultService.name}` : '未设置'}
-          </p>
-        )}
+        <div className="dusk-models-intro">
+          <div>
+            <h1>{image ? '生图模型' : '基础配置'}</h1>
+            <p className="dusk-models-summary">
+              {image
+                ? '连接图像服务，将支持生图的模型加入已选列表。'
+                : '管理服务连接与模型目录，已选模型才会出现在会话选择器中。'}
+            </p>
+          </div>
+          <div className="dusk-models-default-summary">
+            <Sparkles size={15} aria-hidden="true" />
+            <div>
+              <span>{image ? '当前生图默认' : '新会话默认'}</span>
+              <strong>
+                {defaultLabel && defaultService
+                  ? `${defaultLabel} · ${defaultService.name}`
+                  : '未设置'}
+              </strong>
+            </div>
+          </div>
+        </div>
         <ConfigTabs mode={mode} onTabChange={onTabChange} disabled={pending} />
         <div className="dusk-models-grid">
-          <section aria-label={image ? '图像服务' : '对话服务'}>
+          <section
+            className="dusk-models-services-column"
+            aria-label={image ? '图像服务' : '对话服务'}
+          >
             <div className="dusk-models-row">
               <h2>{image ? '图像服务' : '对话服务'}</h2>
-              <button
-                type="button"
-                className="dusk-models-outline"
-                disabled={pending}
-                onClick={() => pick()}
-              >
-                添加服务
-              </button>
+              <span className="dusk-models-service-total">{providers.length}</span>
             </div>
             <ul className="dusk-models-services">
-              {providers.map((entry) => (
-                <li key={entry.id}>
-                  <button
-                    type="button"
-                    aria-pressed={draft.id === entry.id}
-                    disabled={pending}
-                    onClick={() => pick(entry)}
-                  >
-                    <strong>{entry.name}</strong>
-                    {defaultModel?.providerId === entry.id && <span>工作区默认</span>}
-                    <small>
-                      {entry.enabled
-                        ? `${entry.models.filter((model) => model.enabled !== false).length} 个模型已启用`
-                        : '未启用'}
-                    </small>
-                  </button>
-                </li>
-              ))}
+              {providers.map((entry) => {
+                const count = entry.models.filter((model) => model.enabled !== false).length;
+                return (
+                  <li key={entry.id}>
+                    <button
+                      type="button"
+                      aria-pressed={draft.id === entry.id}
+                      disabled={pending}
+                      onClick={() => pick(entry)}
+                    >
+                      <span className="dusk-models-service-title">
+                        <Server size={14} aria-hidden="true" />
+                        <strong>{entry.name}</strong>
+                      </span>
+                      {defaultModel?.providerId === entry.id && <em>默认</em>}
+                      <small>
+                        <span
+                          className={entry.enabled ? 'dusk-service-dot is-on' : 'dusk-service-dot'}
+                        />
+                        {entry.enabled ? `${count} 个已选模型` : '服务未启用'}
+                        <i>·</i>
+                        <span className="dusk-models-service-host">
+                          {modelEndpointLabel(entry.baseUrl)}
+                        </span>
+                      </small>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-            {!providers.length && <p className="dusk-models-summary">还没有配置服务。</p>}
+            {!providers.length && <p className="dusk-models-empty-service">还没有配置服务。</p>}
+            <button
+              type="button"
+              className="dusk-models-add-service"
+              disabled={pending}
+              onClick={() => pick()}
+            >
+              <Plus size={15} aria-hidden="true" />
+              添加服务
+            </button>
             <button type="button" className="dusk-models-back" onClick={onBack}>
               返回会话 <ArrowRight size={14} aria-hidden="true" />
             </button>
@@ -367,44 +484,67 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
             className="dusk-models-form"
             onSubmit={(event) => {
               event.preventDefault();
-              if (supported && !pending) save();
+              if (canSave) save();
             }}
           >
-            <h2>{saved?.name ?? (image ? '新图像服务' : '新对话服务')}</h2>
-            {image && (
-              <p className="dusk-models-summary">
-                支持 HTTP 和 HTTPS。只启用服务商明确支持生图的模型。
-              </p>
-            )}
-            {imageUsesRemoteHttp && (
-              <p role="status" className="dusk-start-error">
-                当前使用 HTTP，API 密钥和请求将以明文传输。请只连接你信任的服务。
-              </p>
-            )}
-            <fieldset disabled={pending || !supported}>
+            <section className="dusk-models-card" aria-label="服务连接">
+              <div className="dusk-models-card-head">
+                <div>
+                  <h2>{saved ? saved.name : image ? '新图像服务' : '新对话服务'}</h2>
+                  <p>{saved ? modelEndpointLabel(draft.baseUrl) : '填写服务信息后获取上游模型'}</p>
+                </div>
+                <div className="dusk-models-enable">
+                  <span
+                    className={draft.enabled ? 'dusk-models-status is-on' : 'dusk-models-status'}
+                  >
+                    {draft.enabled ? '服务启用中' : '服务未启用'}
+                  </span>
+                  <Switch
+                    aria-label="启用当前服务"
+                    checked={draft.enabled}
+                    disabled={pending || isOauth}
+                    onCheckedChange={(checked) => change({ enabled: checked })}
+                  />
+                </div>
+              </div>
+              {imageUsesRemoteHttp && (
+                <p role="status" className="dusk-start-error">
+                  当前使用 HTTP，API 密钥和请求将以明文传输。请只连接你信任的服务。
+                </p>
+              )}
+              {isOauth && (
+                <p className="dusk-models-notice">
+                  订阅服务的模型目录由账号统一管理，此处仅供查看。
+                </p>
+              )}
               <div className="dusk-models-fields">
-                <label>
+                <label className="dusk-field-name">
                   服务名称
                   <input
                     required
                     maxLength={30}
+                    disabled={pending || isOauth}
                     value={draft.name}
+                    placeholder="例如：工作模型服务"
                     onChange={(event) => change({ name: event.target.value })}
                   />
                 </label>
-                <label>
+                <label className="dusk-field-url">
                   服务地址
                   <input
                     required
                     type="url"
+                    disabled={pending || isOauth}
                     value={draft.baseUrl}
+                    placeholder="https://api.example.com/v1"
                     onChange={(event) => change({ baseUrl: event.target.value, apiKey: '' })}
                   />
                 </label>
-                <label>
+                <label className="dusk-field-api">
                   接入方式
                   <select
-                    value={supported ? draft.api : 'fixed'}
+                    disabled={pending || isOauth || !protocolSupported}
+                    value={protocolSupported ? draft.api : 'fixed'}
                     onChange={(event) =>
                       change({
                         api:
@@ -418,209 +558,110 @@ function ModelConfiguration({ chromeKind, onBack, mode, onTabChange }: ConfigPro
                       })
                     }
                   >
-                    {!supported && <option value="fixed">已有服务</option>}
-                    <option value="openai-completions">兼容服务</option>
+                    {!protocolSupported && (
+                      <option value="fixed">{PROTOCOL_LABELS[draft.api] ?? draft.api}</option>
+                    )}
+                    <option value="openai-completions">OpenAI 兼容</option>
                     {image ? (
                       <option value="google-generative-ai">Gemini</option>
                     ) : (
                       <option value="ollama">本地服务</option>
                     )}
                     {image && draft.api === 'openai-responses' && (
-                      <option value="openai-responses">兼容服务（已配置）</option>
+                      <option value="openai-responses">OpenAI Responses</option>
                     )}
                   </select>
                 </label>
+                {draft.api !== 'ollama' ? (
+                  <label className="dusk-field-key">
+                    API 密钥
+                    <input
+                      type="password"
+                      autoComplete="off"
+                      disabled={pending || isOauth}
+                      value={draft.apiKey}
+                      placeholder={
+                        sameEndpoint && saved?.apiKey ? '已保存 · 不填则保留' : '输入 API 密钥'
+                      }
+                      onChange={(event) => change({ apiKey: event.target.value })}
+                    />
+                  </label>
+                ) : (
+                  <p className="dusk-models-local-hint">本地 Ollama 服务无需填写 API 密钥。</p>
+                )}
               </div>
-              {supported && draft.api !== 'ollama' && (
-                <label className="dusk-models-key">
-                  API 密钥
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    value={draft.apiKey}
-                    placeholder={sameEndpoint && saved?.apiKey ? '已保存 · 不填则保留' : ''}
-                    onChange={(event) => change({ apiKey: event.target.value })}
-                  />
-                </label>
+              {!protocolSupported && !isOauth && (
+                <p className="dusk-models-protocol-note">
+                  保留原有接入方式，仍可获取上游模型并调整已选列表。
+                </p>
               )}
-            </fieldset>
-            <section className="dusk-models-section" aria-label="上游模型">
-              <div className="dusk-models-row">
+            </section>
+
+            <section className="dusk-models-card dusk-models-manager" aria-label="模型配置">
+              <div className="dusk-models-card-head">
                 <div>
-                  <h3>上游模型</h3>
-                  <p>
-                    {image
-                      ? '目录可能包含对话模型，请只勾选可生图的模型。'
-                      : '可勾选多项，保存后在会话中可用。'}
-                  </p>
+                  <h2>模型选择</h2>
+                  <p>左侧挑选模型，右侧确认当前服务在会话中开放的模型。</p>
                 </div>
                 <button
                   type="button"
-                  className="dusk-models-outline"
-                  disabled={!supported || pending}
+                  className="dusk-models-fetch"
+                  disabled={!canEdit || pending}
                   onClick={discover}
                 >
-                  <Download size={16} aria-hidden="true" />
+                  <Download size={15} aria-hidden="true" />
                   从上游获取模型
                 </button>
               </div>
-              {draft.models.length > 0 && (
-                <div className="dusk-models-catalog">
-                  <label className="dusk-models-search">
-                    <Search size={16} aria-hidden="true" />
-                    <input
-                      type="search"
-                      aria-label="搜索上游模型"
-                      placeholder="按名称或标识搜索"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                    />
-                    <small>已勾选 {enabled.length} 项</small>
-                  </label>
-                  <ul>
-                    {rows.map((model) => (
-                      <li className="dusk-model-catalog-row" key={model.id}>
-                        <label>
-                          <input
-                            type="checkbox"
-                            disabled={!supported || pending}
-                            checked={model.enabled !== false}
-                            onChange={(event) =>
-                              change({
-                                models: draft.models.map((entry) =>
-                                  entry.id === model.id
-                                    ? { ...entry, enabled: event.target.checked }
-                                    : entry
-                                ),
-                              })
-                            }
-                          />
-                          <span>{model.label ?? model.id}</span>
-                        </label>
-                        {!image &&
-                          (defaultModel?.providerId === draft.id &&
-                          defaultModel.modelId === model.id ? (
-                            <span className="dusk-model-default-tag">默认模型</span>
-                          ) : (
-                            <button
-                              type="button"
-                              className="dusk-model-default-action"
-                              disabled={
-                                pending ||
-                                model.enabled === false ||
-                                !saved?.enabled ||
-                                !saved.models.some(
-                                  (entry) => entry.id === model.id && entry.enabled !== false
-                                )
-                              }
-                              aria-label={`将${model.label ?? model.id}设为默认模型`}
-                              onClick={() => setChatDefault(model)}
-                            >
-                              设为默认
-                            </button>
-                          ))}
-                      </li>
-                    ))}
-                    {rows.length === 0 && <li>未找到匹配模型。</li>}
-                  </ul>
-                </div>
-              )}
-              {supported && (
-                <details>
-                  <summary>手工添加模型</summary>
-                  <div className="dusk-models-row">
-                    <label>
-                      模型标识
-                      <input
-                        maxLength={100}
-                        value={manual}
-                        onChange={(event) => setManual(event.target.value)}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="dusk-models-outline"
-                      disabled={
-                        pending ||
-                        !manual.trim() ||
-                        draft.models.some((item) => item.id === manual.trim())
-                      }
-                      onClick={() => {
-                        change({ models: [...draft.models, { id: manual.trim(), enabled: true }] });
-                        setManual('');
-                      }}
-                    >
-                      添加到启用项
-                    </button>
-                  </div>
-                </details>
-              )}
+              <DuskModelCatalogEditor
+                image={image}
+                models={draft.models}
+                optionalQuery={optionalQuery}
+                selectedQuery={selectedQuery}
+                manual={manual}
+                canEdit={canEdit}
+                pending={pending}
+                optionalListRef={optionalListRef}
+                isDefault={isModelDefault}
+                canSetDefault={canSetModelDefault}
+                onQueryChange={(patch) => {
+                  if (patch.optionalQuery !== undefined) setOptionalQuery(patch.optionalQuery);
+                  if (patch.selectedQuery !== undefined) setSelectedQuery(patch.selectedQuery);
+                  if (patch.manual !== undefined) setManual(patch.manual);
+                }}
+                onModelsChange={(models) => change({ models })}
+                onSetDefault={setModelDefault}
+              />
             </section>
-            <div className="dusk-models-section dusk-models-row">
-              {image && (
-                <label>
-                  生图模型
-                  <select value={modelId} onChange={(event) => setPrimaryModel(event.target.value)}>
-                    {!enabled.length && <option value="">先勾选模型</option>}
-                    {enabled.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.label ?? item.id}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
-              <div className="dusk-models-actions">
-                {image && (
-                  <button
-                    type="button"
-                    className="dusk-models-outline"
-                    disabled={
-                      pending ||
-                      !saved?.enabled ||
-                      !saved.models.some(
-                        (item) =>
-                          item.id === modelId &&
-                          item.enabled !== false &&
-                          (!image || item.imageGeneration)
-                      ) ||
-                      (image &&
-                        !resolveImageGenerationConfig({ providerId: saved.id, modelId }, [saved])
-                          .config)
-                    }
-                    onClick={() => {
-                      void perform(async () => {
-                        const state = useSettingsStore.getState();
-                        const ref = { providerId: draft.id, modelId };
-                        state.setImageGenerationModel(ref);
-                        await flushElectronPersist();
-                        setFeedback({ ok: true, text: '已设为工作区默认模型。' });
-                      });
-                    }}
-                  >
-                    设为工作区默认
-                  </button>
+
+            <div className="dusk-models-savebar">
+              <div className="dusk-models-save-state">
+                <div>
+                  {dirty ? (
+                    <span className="dusk-models-dirty">
+                      <i />
+                      有未保存的更改
+                    </span>
+                  ) : saved ? (
+                    <span className="dusk-models-saved">
+                      配置已保存 · {enabled.length} 个已选模型
+                    </span>
+                  ) : (
+                    <span className="dusk-models-saved">新服务 · 保存后生效</span>
+                  )}
+                </div>
+                {feedback && (
+                  <p role="status" className={feedback.ok ? 'dusk-models-ok' : 'dusk-start-error'}>
+                    {feedback.text}
+                  </p>
                 )}
-                <button
-                  type="submit"
-                  className="dusk-welcome-primary"
-                  disabled={
-                    !supported ||
-                    pending ||
-                    !draft.name.trim() ||
-                    !draft.baseUrl.trim() ||
-                    (image && !modelId)
-                  }
-                >
-                  保存已启用模型
+              </div>
+              <div className="dusk-models-actions">
+                <button type="submit" className="dusk-welcome-primary" disabled={!canSave}>
+                  保存模型配置
                 </button>
               </div>
             </div>
-            {feedback && (
-              <p role="status" className={feedback.ok ? 'dusk-models-summary' : 'dusk-start-error'}>
-                {feedback.text}
-              </p>
-            )}
           </form>
         </div>
       </div>

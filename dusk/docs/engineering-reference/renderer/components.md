@@ -158,3 +158,13 @@ ImageGen 同时返回 JSON 回执和标准 image content 附件：附件进入�
 Slider tick 与 thumb 必须共用 `index / max(1, levels.length - 1)` 坐标。不要用等宽 flex 格子中心画刻度。
 本选择器局部用 `thumbAlignment="center"` 并去除 indicator 起点外边距；单档 min=0/max=1/value=0 且 disabled。
 回归验收要真实测量 thumb center、fill right、tick x；SSR/mock Slider 只能验证 props，不能证明布局对齐。
+
+## 暮色基础配置的模型目录
+
+`DuskModels.tsx` 把模型目录交给 `DuskModelCatalogEditor.tsx` 分「可选模型 / 已选模型」两栏，
+分组规则在 `duskModelCatalog.ts`：`enabled === false` 为可选，其余为已选。可选模型仍随 provider 保存，
+未启用条目不会被删掉；移回可选或手工添加都只改本地草稿，保存后才写入 `settings.json`。
+拉取上游时新模型只进入可选栏；拉取失败展示 Main 已脱敏的 `result.error`（截断到 180 字符）。
+能否拉模型 / 编辑已选列表只看非 OAuth，能否切换接入协议另算——Anthropic、OpenAI Responses 等已有协议
+不因不在简化下拉框中而禁掉模型管理。默认模型在已选行内即时设置；移除当前生图默认后保存会自动改选剩余已选模型。
+底部保存栏保持普通文档流，不能用 `position: sticky; bottom: 0` 悬浮压住面板页脚。
