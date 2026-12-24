@@ -262,6 +262,7 @@ import { partitionMcpNamespaces } from './mcpNames';
 import { createMessageCoworkerTool } from './messageCoworker';
 import { createMessageMainTool } from './messageMain';
 import { microcompactExtension } from './microcompact';
+import { mindExtension } from './mindExtension';
 import { installModelContextCompat } from './modelContextCompat';
 import { modelsDevModelsFromEnv } from './modelsDevCache';
 import { ParentNotifier } from './notify';
@@ -691,6 +692,7 @@ function sessionAgentsFilesOverride(
 
 function createSessionResourceLoader(options: {
   branchContext: InlineExtension;
+  mind?: InlineExtension;
   silentTurnRecovery: InlineExtension;
   oauthPoolRecovery?: InlineExtension;
   cwd: string;
@@ -754,6 +756,7 @@ function createSessionResourceLoader(options: {
     extensionFactories: [
       ...(options.codemode ? [options.codemode] : []),
       ...(options.oauthPoolRecovery ? [options.oauthPoolRecovery] : []),
+      ...(options.mind ? [options.mind] : []),
       options.branchContext,
       applyPatchResultExtension,
       approvalReviewResultExtension,
@@ -2771,6 +2774,9 @@ export class SessionSupervisor {
     const persona: PersonaHolder | undefined = systemPrompt ? { current: systemPrompt } : undefined;
     const resourceLoader = createSessionResourceLoader({
       branchContext: this.branchContextExtension(() => managedRef),
+      ...(!botMode && !secretaryMode && !remote
+        ? { mind: mindExtension(this.restartDataDir(), sessionId) }
+        : {}),
       oauthPoolRecovery: this.oauthPoolRecovery(),
       silentTurnRecovery: silentTurnRecoveryExtension((kind) => {
         if (!managedRef) return;
@@ -3598,7 +3604,15 @@ export class SessionSupervisor {
             }),
           ])),
       ...(exploreFold ? createExploreFoldTools(exploreFold) : []),
-      ...builtin('turn_discard', createTurnDiscardTools(turnDiscard)),
+      ...builtin(
+        'turn_discard',
+        createTurnDiscardTools(
+          turnDiscard,
+          !botMode && !secretaryMode && !remote
+            ? { root: this.restartDataDir(), id: sessionId }
+            : undefined
+        )
+      ),
       ...builtin('background_tasks', createTaskTools(this.bgTasks, sessionId)),
       ...(toolEnabled('goal')
         ? createGoalTools(

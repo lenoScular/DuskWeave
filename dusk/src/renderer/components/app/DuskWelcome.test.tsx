@@ -351,7 +351,7 @@ describe('暮色正式工作台', () => {
   it('基础配置保留对话和生图入口，单独提供默认关闭的电脑操控配置', async () => {
     await click('基础配置', '.dusk-start-nav');
     expect(container.querySelector('[aria-label="基础配置分类"]')?.textContent).toBe(
-      '对话模型生图模型电脑操控'
+      '对话模型生图模型电脑操控记忆整理'
     );
     await click('电脑操控');
     const control = container.querySelector<HTMLButtonElement>(

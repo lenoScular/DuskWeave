@@ -744,6 +744,7 @@ export const IPC_PRODUCT_COVERAGE = {
   AGENT_COMPACT: excluded(
     'Desktop context-window maintenance (/compact and the context panel button); renderer-only, not an Enso capability.'
   ),
+  AGENT_MIND: excluded('Desktop-only session context inspection and project knowledge review.'),
   AGENT_FORK: excluded(
     'Desktop parallel-session fork; renderer Command/Timeline only, not an Enso capability.'
   ),

@@ -1,3 +1,4 @@
+import type { MindRow } from '@shared/mind';
 import type { ContextOccupancy, SessionUsageTotals } from '@shared/types/agent';
 import {
   ArrowDownToLine,
@@ -5,10 +6,17 @@ import {
   ChartPie,
   CircleCheck,
   Database,
+  Hash,
+  Layers3,
   Minimize2,
+  Route,
   X,
 } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { RecallPanel, SegmentPanel } from '../mind/MindContext';
+import { MindTrace } from '../mind/MindTrace';
+import { useMind } from '../mind/useMind';
+import '../mind/mind.css';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -27,9 +35,24 @@ import './duskContextAnalysis.css';
 
 const number = new Intl.NumberFormat('zh-CN');
 
-export function DuskContextAnalysis({ conversationId }: { conversationId: string }) {
+const pages = [
+  ['window', '窗口占用', ChartPie],
+  ['trace', '来源图', Route],
+  ['segments', '分段压缩', Layers3],
+  ['recall', '原文召回', Hash],
+] as const;
+type Page = (typeof pages)[number][0];
+export function DuskContextAnalysis({
+  conversationId,
+  onQuote,
+}: {
+  conversationId: string;
+  onQuote?: (rows: MindRow[]) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState<Page>('window');
   return (
-    <Dialog>
+    <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger
         render={
           <Button
@@ -44,19 +67,52 @@ export function DuskContextAnalysis({ conversationId }: { conversationId: string
         <ChartPie aria-hidden="true" />
       </DialogTrigger>
       <DialogPopup
-        className="dusk-roster-popup dusk-context-analysis sm:max-w-[896px]"
+        className={`dusk-roster-popup dusk-context-analysis ${page === 'trace' ? 'sm:max-w-[1190px]' : 'sm:max-w-[946px]'}`}
         showCloseButton={false}
       >
-        <SessionContext key={conversationId} conversationId={conversationId} />
+        {open && (
+          <SessionContext
+            key={conversationId}
+            conversationId={conversationId}
+            page={page}
+            setPage={setPage}
+            quote={(rows) => {
+              onQuote?.(rows);
+              setOpen(false);
+            }}
+          />
+        )}
       </DialogPopup>
     </Dialog>
   );
 }
 
-function SessionContext({ conversationId }: { conversationId: string }) {
+function SessionContext({
+  conversationId,
+  page,
+  setPage,
+  quote,
+}: {
+  conversationId: string;
+  page: Page;
+  setPage: (p: Page) => void;
+  quote: (rows: MindRow[]) => void;
+}) {
   const conversation = useSessionsStore((state) => state.conversations[conversationId]);
   const occupancy = conversation?.occupancy;
   const usage = conversation?.usageTotals;
+  const { data, run, error, waiting } = useMind(conversationId, page !== 'window');
+  const [target, focus] = useState<MindRow>();
+  const running = conversation?.status === 'running';
+  const wasRunning = useRef(running);
+  useEffect(() => {
+    if (wasRunning.current && !running && page !== 'window') void run({ op: 'read' });
+    wasRunning.current = running;
+  }, [running, page, run]);
+  const locate = (r: MindRow) => {
+    focus(r);
+    setPage('trace');
+  };
   return (
     <>
       <DialogHeader className="px-6 pb-2 pt-5 sm:px-8">
@@ -70,11 +126,66 @@ function SessionContext({ conversationId }: { conversationId: string }) {
               当前会话{conversation?.title ? ` · ${conversation.title}` : ''}
             </DialogDescription>
           </div>
+          <div className="dm dm-tabs ml-auto" role="group" aria-label="上下文视图">
+            {pages.map(([key, name, Icon]) => (
+              <button
+                type="button"
+                aria-pressed={page === key}
+                key={key}
+                onClick={() => setPage(key)}
+              >
+                <Icon />
+                {name}
+              </button>
+            ))}
+          </div>
           <ContextClose />
         </div>
       </DialogHeader>
       <DialogPanel className="px-6 pb-5 pt-2 sm:px-8">
-        {occupancy ? (
+        {page !== 'window' ? (
+          <>
+            {error && (
+              <p role="alert" className="my-2 text-sm text-destructive">
+                {error}{' '}
+                <button type="button" onClick={() => void run({ op: 'read' })}>
+                  刷新
+                </button>
+              </p>
+            )}
+            {data ? (
+              page === 'trace' ? (
+                <MindTrace
+                  id={conversationId}
+                  data={data}
+                  initial={target?.no}
+                  onQuote={quote}
+                  onSegment={(key) => {
+                    focus(data.rows.find((r) => r.group === key));
+                    setPage('segments');
+                  }}
+                  onRead={(row) => {
+                    focus(row);
+                    setPage('recall');
+                  }}
+                  onWindow={() => setPage('window')}
+                />
+              ) : page === 'recall' ? (
+                <RecallPanel data={data} initial={target?.no} locate={locate} onQuote={quote} />
+              ) : (
+                <SegmentPanel
+                  data={data}
+                  initial={target?.group}
+                  run={run}
+                  waiting={waiting}
+                  locate={locate}
+                />
+              )
+            ) : (
+              !error && <p role="status">正在读取当前分支…</p>
+            )}
+          </>
+        ) : occupancy ? (
           <ContextMetrics occupancy={occupancy} usage={usage} />
         ) : (
           <>
@@ -89,7 +200,9 @@ function SessionContext({ conversationId }: { conversationId: string }) {
           </>
         )}
       </DialogPanel>
-      <CompactionFooter conversation={conversation} conversationId={conversationId} />
+      {page === 'window' && (
+        <CompactionFooter conversation={conversation} conversationId={conversationId} />
+      )}
     </>
   );
 }
@@ -195,13 +308,16 @@ function CompactionFooter({
     conversation?.started && attempt && result === attempt.previous && !rejected
   );
   const blocked =
-    !conversation?.started ||
+    !conversation ||
+    (!conversation.started && !conversation.sessionFile) ||
+    conversation.spawning ||
+    conversation.worktreeMissing ||
     conversation.workspaceMigrating ||
     conversation.rewinding ||
     conversation.restoringFiles ||
     conversation.archived ||
     conversation.historyOnly ||
-    !occupancy?.used;
+    (!occupancy?.used && !conversation.sessionFile);
   const completed = !waiting && !phase && !rejected && result?.status === 'success';
   const after = occupancy?.compactionTokensAfter ?? occupancy?.used;
   const freed =
@@ -232,7 +348,9 @@ function CompactionFooter({
                     : '压缩完成 · 聊天记录已保留。'
                   : blocked
                     ? '会话运行且有可用上下文后才能压缩。'
-                    : '用摘要替代较早的对话上下文，不删除聊天记录。';
+                    : !conversation?.started
+                      ? '唤醒会话后执行整窗压缩，不发送新消息。'
+                      : '整窗压缩会覆盖早期片段。只压缩指定内容请使用「分段压缩」。';
   const label =
     phase === 'queued'
       ? '压缩已排队'
@@ -240,7 +358,9 @@ function CompactionFooter({
         ? '压缩中…'
         : waiting
           ? '提交中…'
-          : '主动压缩';
+          : conversation?.sessionFile && !conversation.started
+            ? '唤醒并压缩'
+            : '主动压缩';
 
   async function submit() {
     if (blocked || phase || waiting || requesting.current) return;
@@ -254,7 +374,7 @@ function CompactionFooter({
     try {
       const response = await useSessionsStore
         .getState()
-        .compact(conversationId, undefined, { quiet: true });
+        .compact(conversationId, undefined, { quiet: true, wake: true });
       if (!response.ok)
         setRejected(response.error ? t(response.error) : '压缩请求未受理，请重试。');
     } catch {

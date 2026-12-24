@@ -267,6 +267,19 @@ describe('agent IPC Main identity boundary', () => {
     expect(mocks.dispatchHost.resolveSubagentModel).toBe(resolveSubagentModelSelection);
   });
 
+  it('来源图仅接收桌面主窗口传入的有权主会话 ID，不能传文件或读取任意日志', async () => {
+    const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_MIND)!;
+    expect(handler).toBeTypeOf('function');
+    for (const value of [
+      null,
+      {},
+      { id: 'parent', op: 'read', file: '/etc/fake' },
+      { id: 'unbound', op: 'read' },
+    ]) {
+      expect(await handler(event, value)).toMatchObject({ ok: false });
+    }
+  });
+
   it('desktop rewind requires a persisted entry ID and a current generation', () => {
     const identity = { sessionId: 'parent', generation: '11111111-1111-4111-8111-111111111111' };
     mocks.currentIdentity.mockReturnValue(identity);

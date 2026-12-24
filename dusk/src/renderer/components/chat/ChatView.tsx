@@ -11,6 +11,7 @@ import {
   resolveDuskTeam,
 } from '@shared/duskRoster';
 import { presetOverlay } from '@shared/extensionPlugins/preset';
+import { type MindRow, mindNo } from '@shared/mind';
 import { planPhase } from '@shared/planMode';
 import { projectDisplayName } from '@shared/projectName';
 import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
@@ -41,6 +42,7 @@ import { selectChatCandidateConversations } from '@/stores/sessions/sidebarDirec
 import { useSettingsStore } from '@/stores/settings';
 import { usePluginSlashCommands } from '../../plugins/commands';
 import { ElevationBar } from '../elevation/ElevationPrompt';
+import { quoteRows } from '../mind/traceLayout';
 import { ApprovalBar } from './ApprovalBar';
 import { ApprovalModePicker } from './ApprovalModePicker';
 import { AskBar } from './AskBar';
@@ -96,6 +98,7 @@ const pickSuggestion = (prompt: string) => {
 export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   const { t } = useI18n();
   const [invitationFor, setInvitationFor] = useState<string>();
+  const [references, setReferences] = useState<{ id: string; rows: MindRow[] }>();
   const [designRequest, setDesignRequest] = useState<{
     id: string;
     target: string;
@@ -432,6 +435,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     leader?.name ??
     (!parentTeam ? presets.find((entry) => entry.id === parentPreset)?.name : undefined);
   const duskTask = Boolean(dusk && chrome.displayedParentId);
+  const quotes = dusk && !duskTask && references?.id === chrome.id ? references.rows : [];
   function updateLeaderModel(change: DuskPartnerModel) {
     if (!parentId || !leader) return;
     void useSessionsStore
@@ -703,6 +707,32 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
           <MessageQueue conversationId={chrome.id} queued={chrome.queuedMessages ?? []} />
           {chrome.goal && <GoalBar conversationId={chrome.id} goal={chrome.goal} />}
           <TodoBar key={chrome.id} conversationId={chrome.id} />
+          {quotes.length > 0 && (
+            <div className="dm dm-row py-2" role="group" aria-label="待引用原文">
+              仅随下次普通消息发送
+              {quotes.map((r) => (
+                <button
+                  type="button"
+                  className="dm-pill"
+                  key={r.id}
+                  title={r.text.slice(0, 400)}
+                  aria-label={`移除引用 ${mindNo(r.no)}`}
+                  onClick={() =>
+                    setReferences({
+                      id: chrome.id,
+                      rows: quotes.filter((item) => item.id !== r.id),
+                    })
+                  }
+                >
+                  {mindNo(r.no)} ×
+                </button>
+              ))}
+              <small>约 {quotes.reduce((n, r) => n + r.tokens, 0)} Token</small>
+              <button type="button" onClick={() => setReferences(undefined)}>
+                全部移除
+              </button>
+            </div>
+          )}
           {!dusk && !chrome.displayedParentId && modelBlockMessage && (
             <div
               role="status"
@@ -767,7 +797,26 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
                 dusk && !chrome.displayedParentId ? (
                   <>
                     {modelPicker}
-                    <DuskContextAnalysis key={chrome.id} conversationId={chrome.id} />
+                    <DuskContextAnalysis
+                      key={chrome.id}
+                      conversationId={chrome.id}
+                      onQuote={(rows) => {
+                        const unique = [
+                          ...new Map([...quotes, ...rows].map((row) => [row.id, row])).values(),
+                        ];
+                        if (
+                          unique.length > 50 ||
+                          unique.reduce((n, r) => n + r.text.length, 0) > 48000
+                        ) {
+                          addToast({
+                            type: 'error',
+                            title: '引用超出 50 条或 48,000 字，请减少选择。',
+                          });
+                          return;
+                        }
+                        setReferences({ id: chrome.id, rows: unique });
+                      }}
+                    />
                   </>
                 ) : undefined
               }
@@ -873,15 +922,24 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
                     if (!project) return;
                     // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
                     timelineRef.current?.scrollToBottom();
-                    void useSessionsStore.getState().send(
-                      text,
-                      {
-                        providerId: selectedProviderId,
-                        modelId: effectiveModelId,
-                        cwd: project.path,
-                      },
-                      images
-                    );
+                    const attach = quotes.length > 0 && !text.trimStart().startsWith('/');
+                    if (attach) setReferences(undefined);
+                    void useSessionsStore
+                      .getState()
+                      .send(
+                        attach ? quoteRows(text, quotes) : text,
+                        {
+                          providerId: selectedProviderId,
+                          modelId: effectiveModelId,
+                          cwd: project.path,
+                        },
+                        images,
+                        attach ? chrome.id : undefined
+                      )
+                      .then((error) => {
+                        if (error && attach)
+                          setReferences((previous) => previous ?? { id: chrome.id, rows: quotes });
+                      });
                   },
                 });
                 return true;

@@ -508,6 +508,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
           <DuskRosterPage chromeKind={chromeKind} onBack={() => setShowRoster(false)} />
         ) : showModels ? (
           <DuskModels
+            conversationId={active?.id}
             chromeKind={chromeKind}
             onBack={() => setShowModels(false)}
             key={modelTab}
@@ -519,6 +520,10 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             dusk={{
               chromeKind,
               onModels: openModelSettings,
+              onMemory: () => {
+                setModelTab('memory');
+                setShowModels(true);
+              },
               onRoster: () => setShowRoster(true),
             }}
           />

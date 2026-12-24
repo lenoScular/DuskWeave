@@ -1,6 +1,8 @@
 import type { InlineExtension, ToolDefinition } from '@earendil-works/pi-coding-agent';
 import { PLUGIN_MESSAGE_TYPE } from '@shared/extensionPlugins/protocol';
 import { isReadOnlyCommand } from '@shared/readOnlyCommand';
+import { loadMind } from './mindFiles';
+import { recallMind } from './mindProjection';
 
 const DISCARD = 'turn_discard';
 const RECALL = 'turn_recall';
@@ -203,7 +205,10 @@ export function turnDiscardExtension(state: TurnDiscardState): InlineExtension {
 
 const text = (value: string) => [{ type: 'text' as const, text: value }];
 
-export function createTurnDiscardTools(state: TurnDiscardState): ToolDefinition[] {
+export function createTurnDiscardTools(
+  state: TurnDiscardState,
+  mind?: { root: string; id: string }
+): ToolDefinition[] {
   return [
     {
       name: DISCARD,
@@ -243,14 +248,33 @@ export function createTurnDiscardTools(state: TurnDiscardState): ToolDefinition[
       name: RECALL,
       label: 'Turn recall',
       description:
-        'Read the original content of a delivery or user message previously removed by turn_discard.',
+        'Read the original content of a delivery or user message previously removed by turn_discard.' +
+        (mind
+          ? ' For a segmented summary, verify original conversation text by #0001 or #0001-#0003 (max 12 entries in this session).'
+          : ''),
       parameters: {
         type: 'object',
-        properties: { id: { type: 'string', description: 'Id shown in the discard trace' } },
+        properties: {
+          id: {
+            type: 'string',
+            description: mind
+              ? 'Discard trace ID or a #number from a segmented summary'
+              : 'Id shown in the discard trace',
+          },
+        },
         required: ['id'],
       } as unknown as ToolDefinition['parameters'],
       async execute(_id, params, _signal, _onUpdate, ctx) {
         const id = String((params as { id?: string }).id ?? '').trim();
+        if (mind && id.startsWith('#')) {
+          const stored = loadMind(mind.root, mind.id);
+          if (!stored) throw new Error('该会话尚无可回查的分段摘要。');
+          const original = recallMind(ctx.sessionManager, stored, id);
+          return {
+            content: text(original),
+            details: { range: id, estimatedTokens: Math.ceil(original.length / 4) },
+          };
+        }
         const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];
         return { content: text(recallDiscarded(branch, id)), details: undefined };
       },

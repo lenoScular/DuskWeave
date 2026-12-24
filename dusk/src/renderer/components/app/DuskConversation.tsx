@@ -14,6 +14,7 @@ import {
   FolderOpen,
   Folders,
   Globe,
+  ListChecks,
   Loader2,
   MessageSquareDashed,
   MonitorSmartphone,
@@ -37,6 +38,7 @@ import forest from '@/assets/dusk/dusk-forest.svg';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { WorkState } from '../mind/WorkState';
 import { ConversationFilePanelContext } from './conversationFilePanel';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
@@ -53,13 +55,14 @@ import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
-type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android';
+type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android' | 'work';
 type DesignView = 'list' | 'canvas' | 'vetta';
 type FilePanelPreview = { rel: string; name: string; mode: 'markdown' | 'text' };
 
 export interface DuskConversationActions {
   chromeKind: WindowChromeKind;
   onModels: () => void;
+  onMemory?: () => void;
   onRoster: () => void;
 }
 
@@ -323,6 +326,15 @@ export function DuskConversation({
             aria-label="工作中"
           />
         )}
+        <button
+          type="button"
+          className="dm-work-toggle no-drag"
+          aria-pressed={activeTab === 'work'}
+          onClick={() => (activeTab === 'work' ? closeActivity() : setView('work'))}
+        >
+          <ListChecks size={16} />
+          工作状态
+        </button>
         <DuskActivityToggle
           panelId={activityId}
           open={activeTab !== null}
@@ -371,6 +383,7 @@ export function DuskConversation({
           value={activeTab ?? 'partners'}
           onValueChange={(value) => {
             if (
+              value === 'work' ||
               value === 'partners' ||
               value === 'design' ||
               value === 'files' ||
@@ -386,6 +399,10 @@ export function DuskConversation({
               <TabsTab value="partners">
                 <UsersRound size={16} aria-hidden="true" />
                 在场伙伴
+              </TabsTab>
+              <TabsTab value="work">
+                <ListChecks size={16} aria-hidden="true" />
+                工作状态
               </TabsTab>
               <TabsTab value="files">
                 <Folders size={16} aria-hidden="true" />
@@ -414,6 +431,9 @@ export function DuskConversation({
               <X size={16} aria-hidden="true" />
             </button>
           </div>
+          <TabsPanel value="work" className="dusk-activity-body">
+            {activeTab === 'work' && <WorkState id={sessionId} onMemory={actions.onMemory} />}
+          </TabsPanel>
           <TabsPanel value="partners" className="dusk-activity-body" keepMounted>
             <section
               className="dusk-companions"

@@ -12,6 +12,7 @@ import { ComputerPermissionSettings } from '@/components/settings/ComputerPermis
 import { Switch } from '@/components/ui/switch';
 import { useSettingsStore } from '@/stores/settings';
 import { flushElectronPersist } from '@/stores/settings/storage';
+import { DreamPanel } from '../mind/DreamPanel';
 import { DuskModelCatalogEditor } from './DuskModelCatalogEditor';
 import { mergeDiscoveredModels, modelEndpointLabel } from './duskModelCatalog';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
@@ -31,9 +32,11 @@ const CONFIG_TABS = [
   ['chat', '对话模型'],
   ['image', '生图模型'],
   ['computer', '电脑操控'],
+  ['memory', '记忆整理'],
 ] as const;
 export type DuskConfigTab = (typeof CONFIG_TABS)[number][0];
 interface ConfigProps {
+  conversationId?: string;
   chromeKind: WindowChromeKind;
   onBack: () => void;
   mode: DuskConfigTab;
@@ -50,6 +53,30 @@ const PROTOCOL_LABELS: Record<string, string> = {
 };
 
 export function DuskModels(props: ConfigProps) {
+  if (props.mode === 'memory')
+    return (
+      <div className="dusk-models" data-dusk="models" data-model-mode="memory">
+        <header className="dusk-start-header drag-region" data-enso="title-bar">
+          <span>基础配置 / 记忆整理</span>
+          <WindowControls kind={props.chromeKind} />
+        </header>
+        <div className="dusk-models-content">
+          <h1>记忆整理</h1>
+          <p className="dusk-models-summary">
+            将选定的工作笔记整理成项目知识。只有你确认的内容才会进入新版本。
+          </p>
+          <ConfigTabs mode={props.mode} onTabChange={props.onTabChange} />
+          {props.conversationId ? (
+            <DreamPanel key={props.conversationId} id={props.conversationId} />
+          ) : (
+            <p>先打开本地项目中的会话，再管理其项目记忆。</p>
+          )}
+          <button type="button" className="dusk-model-link mt-5" onClick={props.onBack}>
+            返回会话
+          </button>
+        </div>
+      </div>
+    );
   return props.mode === 'computer' ? (
     <DuskComputerConfig {...props} />
   ) : (

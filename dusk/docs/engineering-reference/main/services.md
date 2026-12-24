@@ -3,6 +3,14 @@
 `src/main/services/` 放不依赖 `ipcMain` 的业务逻辑。三类典型：**扫描外部应用配置**、
 **对外发起网络请求**、**agent worker 的生命周期托管**（`agentHost.ts`）。
 
+## 分段记忆与历史原文
+
+`sessionMind.ts` 在 Main 单写 `agent/mind/`，通过 `sourceAuthority` 解析当前项目、会话、模型与 JSONL。`agent:mind` 只接收严格收窄的操作，不接受路径或模型生成的摘要。只读查看用 `parseSessionEntries` + `SessionManager.inMemory`，不要用 `SessionManager.open`：SDK 会在读取空文件、迁移旧版时重写文件。
+
+原始编号按日志追加顺序分配，回退/分支可能出现空号。`agent/mindProjection.ts` 仅在当前叶子的连续、完整历史轮上替换，原生上下文编辑、未收尾轮、锁定片段都不覆盖。`mindExtension` 在 Pi 的 `context` 事件中修改请求副本，不在 renderer 伪造历史；`turn_recall` 的 `#编号` 只允许查回本会话已压缩片段的可读正文。旧的 discard ID 仍走原权限边界。
+
+项目整理只接收主动选入的脱敏笔记、现有规则和提交标题，定时任务需要显式授权并绑定会话与模型，不能自动发布。发布生成新版本，恢复也是新版本；删除来源会话须清理各版本和会话缓存中的对应副本。项目级策略与工作状态不写 `settings.json`，也不改变既有记忆工具与整窗压缩的存储格式。
+
 ## Bot 宿主的投递边界
 
 - `status: idle` 不是回合终态：worker 还会发送 session-meta、turn-completed。Bot 槽位、结果归属与队列只在终态结算；但中断、命令失败等路径只有 idle/failed，宿主在宽限期后兜底结算并 pump，无宿主轮次的会话回到 idle 时也要 pump，否则排队投递与并发槽永久挂起。

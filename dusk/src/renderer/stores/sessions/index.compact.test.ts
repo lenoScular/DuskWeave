@@ -68,6 +68,26 @@ describe('手动压缩的反馈', () => {
     expect(addToast).not.toHaveBeenCalled();
   });
 
+  it('面板可在冷会话先恢复并等到就绪再压缩，不发送用户消息', async () => {
+    setParent({ started: false, sessionFile: '/example.jsonl', status: 'idle', spawning: false });
+    const store = sessionsModule.useSessionsStore;
+    const resume = store.getState().resumeConversation;
+    const wake = vi.fn(async () => {
+      setParent({ started: true, spawning: false, status: 'idle' });
+    });
+    store.setState({ resumeConversation: wake });
+    try {
+      const result = await store
+        .getState()
+        .compact('parent', undefined, { quiet: true, wake: true });
+      expect(result.ok).toBe(true);
+      expect(wake).toHaveBeenCalledWith('parent');
+      expect(agentCompact).toHaveBeenCalledTimes(1);
+    } finally {
+      store.setState({ resumeConversation: resume });
+    }
+  });
+
   it('正在压缩时不重复调用，并提示正在压缩', async () => {
     setParent({ started: true, compaction: 'running' });
     sessionsModule.useSessionsStore.getState().compact('parent');

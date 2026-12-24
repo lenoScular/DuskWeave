@@ -142,6 +142,7 @@ import { useSubagentRunsStore } from '@/stores/subagentRuns';
 import { PluginArtifactsCard } from '../../plugins/artifactViews';
 import { PluginIcon } from '../../plugins/PluginIcon';
 import { PluginMessageActions, PluginThinkingBody, PluginToolCardSlot } from '../../plugins/slots';
+import { splitQuotedText } from '../mind/traceLayout';
 import { ApprovalReviewBar } from './ApprovalReviewBar';
 import { AskUserResult } from './AskUserResult';
 import { parseAgentNotification, type SubagentNotice } from './agentNotification';
@@ -1080,6 +1081,32 @@ function UserText({
   const { t } = useI18n();
   const host = useChatHost();
   const botHost = Boolean(host?.speaker || host?.botSession);
+  const quoted = !botHost && splitQuotedText(text);
+  if (quoted)
+    return (
+      <div className="flex w-full flex-col items-end gap-2">
+        {quoted.body && (
+          <UserText
+            text={quoted.body}
+            searchQuery={searchQuery}
+            activeNth={activeNth}
+            thumbnails={thumbnails}
+            align={align}
+            hostTaskWrapUp={hostTaskWrapUp}
+          />
+        )}
+        <details className="max-w-[82%] rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer">
+            已引用 {quoted.quotes.length} 条原文 · {quoted.quotes.map((q) => q.no).join(' ')}
+          </summary>
+          {quoted.quotes.map((q) => (
+            <blockquote className="mt-2 whitespace-pre-wrap border-l-2 pl-2" key={q.no}>
+              {q.role} {q.no}　{q.text}
+            </blockquote>
+          ))}
+        </details>
+      </div>
+    );
   // 秘书贴图 / 转图时正文末尾追加的路径行：不露原文，换成缩略图 / 标签 / 提示
   const attached = splitInboundImageBlock(text, thumbnails);
   if (attached) {

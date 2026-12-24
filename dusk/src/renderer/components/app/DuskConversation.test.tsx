@@ -291,6 +291,7 @@ describe('会话面板', () => {
     const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role=tab]')];
     expect(tabs.map((item) => item.textContent)).toEqual([
       '在场伙伴',
+      '工作状态',
       '文件',
       '设计画布',
       '浏览器',

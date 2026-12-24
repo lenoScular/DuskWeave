@@ -345,6 +345,7 @@ export const IPC_CHANNELS = {
   AGENT_REWIND: 'agent:rewind',
   /** 手动压缩会话上下文（/compact 与上下文面板按钮共用） */
   AGENT_COMPACT: 'agent:compact',
+  AGENT_MIND: 'agent:mind',
   AGENT_FORK: 'agent:fork',
   AGENT_DISMISS_COWORKER: 'agent:dismiss-coworker',
   AGENT_HIRE_COWORKER: 'agent:hire-coworker',

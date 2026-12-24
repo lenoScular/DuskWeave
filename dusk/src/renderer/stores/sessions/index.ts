@@ -596,7 +596,7 @@ interface SessionsState {
   compact(
     conversationId: string,
     instructions?: string,
-    options?: { quiet?: boolean }
+    options?: { quiet?: boolean; wake?: boolean }
   ): Promise<AgentActionResult>;
   /** UI 提示过压缩失败后清掉错误，避免重复弹提示 */
   clearCompactionError(conversationId: string): void;
@@ -4340,6 +4340,17 @@ export const useSessionsStore = create<SessionsState>()(
         async compact(conversationId, instructions, options) {
           const conversation = get().conversations[conversationId];
           if (!conversation) return { ok: false, error: 'Session unavailable' };
+          if (
+            options?.wake &&
+            !conversation.started &&
+            !conversation.archived &&
+            canWakeConversationForRewind(conversation)
+          ) {
+            await get().resumeConversation(conversationId);
+            if ((await waitForWorkerReady(conversationId, conversation.sessionFile)) !== 'ready')
+              return { ok: false, error: '唤醒失败，请检查模型和工作区后重试。' };
+            return get().compact(conversationId, instructions, { quiet: options.quiet });
+          }
           const t = (key: string) =>
             translate(normalizeLocale(useSettingsStore.getState().language), key);
           const toast = (toast: { type: 'info' | 'error'; title?: string; description: string }) =>

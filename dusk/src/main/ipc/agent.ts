@@ -267,6 +267,7 @@ import {
   sendImageTool,
 } from './bots';
 import { agentSessionIndex } from './sessionIndex';
+import { registerSessionMind } from './sessionMind';
 import { readPersistedConversation, readSettings, readSshTimeoutSeconds } from './settings';
 import {
   removeRegisteredWorktree,
@@ -315,6 +316,7 @@ const pendingComputer = new Map<string, AbortController>();
 const pendingPluginTools = new Map<string, AbortController>();
 let sourceBindings: ActiveConversationRegistry | null = null;
 let sourceAuthority: SourceAuthorityRegistry | null = null;
+let mind: ReturnType<typeof registerSessionMind> | undefined;
 let botWorkerObserver: ((event: AgentWorkerEvent | { type: 'worker-exited' }) => void) | null =
   null;
 let secretaryDriverObserver:
@@ -2080,6 +2082,8 @@ export function registerAgentHandlers(): void {
   wirePairSessionHost();
   configureMemoryDistill({ complete: distillCompletion });
   const agentDataDir = path.join(app.getPath('userData'), 'agent');
+  mind?.dispose();
+  mind = undefined;
   sourceAuthority = new SourceAuthorityRegistry({
     registryFile: path.join(agentDataDir, 'source-registry.json'),
     safeSessionRoot: path.join(agentDataDir, 'sessions'),
@@ -2089,10 +2093,34 @@ export function registerAgentHandlers(): void {
       return row ? { host: row.host, user: row.user, name: row.name } : null;
     },
     onChanged: (projection) => {
+      mind?.reconcile();
       broadcastToRenderers(IPC_CHANNELS.SOURCE_AUTHORITY_CHANGED, projection);
     },
   });
   sourceAuthority.ensureScratchProject(path.join(app.getPath('userData'), 'scratch'));
+  mind = registerSessionMind({
+    root: agentDataDir,
+    projection: () => sourceAuthority!.rendererProjection(),
+    sender: isMainRenderer,
+    persisted: (id) => agentSessionIndex.persistedConversation(id),
+    busy: (id) => agentSessionIndex.workspaceTreeRunning(id),
+    complete: async (id, systemPrompt, userText, signal) => {
+      const keys = await readStoredOauthCredentialKeys();
+      const model = sourceAuthority?.conversation(id)?.selection;
+      if (!model) throw new Error('Missing session model');
+      const result = resolveModelSelection(model.providerId, model.modelId, keys);
+      if (!result.ok) throw new Error('Unavailable session model');
+      return completeText({
+        systemPrompt,
+        userText,
+        signal,
+        candidates: [result.selection.config],
+        timeoutMs: 60000,
+        maxTokens: 2000,
+        reasoning: 'off',
+      });
+    },
+  });
   // 每个秘书一个隐藏项目：按路径幂等，default 仍是 userData/secretary/workspace
   ensureSecretaryProjects();
   const secretaryImages = new SecretaryImageStore({
@@ -2345,6 +2373,14 @@ export function registerAgentHandlers(): void {
     agentService?.observe(workerEvent);
     botWorkerObserver?.(workerEvent);
     humanTimeouts.observe(workerEvent);
+    if (
+      workerEvent.type === 'turn-completed' &&
+      !workerEvent.aborted &&
+      !workerEvent.awaitingTasks &&
+      !('parent' in workerEvent.identity)
+    ) {
+      mind?.settled(workerEvent.identity.sessionId);
+    }
     if (workerEvent.type === 'turn-completed' || workerEvent.type === 'turn-failed') {
       const file = agentSessionIndex.sessionFile(workerEvent.identity);
       if (file) {
@@ -2364,6 +2400,7 @@ export function registerAgentHandlers(): void {
         workerEvent.sessionFile,
         workerEvent.model
       );
+      mind?.ready(workerEvent.identity.sessionId);
       sourceBindings?.invalidateBindingsForConversation(workerEvent.identity.sessionId);
     }
     // 非 STALE 的 parent-rejected 只来自 spawn 失败：真实原因落主进程日志，renderer 侧会被后续 STALE 掩盖
