@@ -1,7 +1,6 @@
 import type { MindGroup, MindRow } from '@shared/mind';
 import { expect, it } from 'vitest';
 import {
-  buckets,
   buildTrace,
   layoutProjection,
   projectionTotals,
@@ -9,7 +8,6 @@ import {
   segmentRange,
   shownRows,
   splitQuotedText,
-  unitsFor,
 } from './traceLayout';
 
 const rows: MindRow[] = Array.from({ length: 140 }, (_, i) => ({
@@ -33,14 +31,12 @@ const groups: MindGroup[] = rows
     title: r.text,
     refs: [1],
   }));
-it('全局投影不切段；长片段仅细分原文入口，按实际编号定位，所有消息恰好一次', () => {
+it('长片段只有一个分段投影，详情仍可按实际编号定位，所有消息恰好一次', () => {
   const lanes = buildTrace(groups, rows);
   expect(lanes.flatMap((l) => l.rows.map((r) => r.no))).toEqual(rows.map((r) => r.no));
   expect(lanes).toHaveLength(groups.length);
   expect(lanes[0].rows).toHaveLength(80);
-  const blocks = buckets(lanes[0].rows, 159);
-  expect(blocks.length).toBeLessThan(9);
-  expect(blocks.flat()).toEqual(rows.slice(0, 80));
+  expect(layoutProjection([lanes[0].group], 159).tracks).toHaveLength(1);
   expect(segmentRange([rows[0], rows[3], rows[4]])).toBe('#0001、#0004–#0005');
   expect(shownRows(rows, '#79–#81').map((r) => r.no)).toEqual([79, 80, 81]);
   expect(shownRows(rows, '#999')).toEqual([]);
@@ -54,10 +50,14 @@ it('上下轨同尺、同量同宽、编辑移除不画假输入，草稿与已�
   ];
   const { tracks, width } = layoutProjection(input, 980);
   expect(width).toBeCloseTo(980);
-  expect(tracks[0].upper!.width).toBeCloseTo(tracks[1].lower.width);
-  expect(tracks[0].upper!.width).toBeLessThan(tracks[0].lower.width);
-  expect(tracks[1].upper?.width).toBeCloseTo(tracks[1].lower.width);
+  expect(tracks[0].upper!.width).toBeCloseTo(tracks[1].middle.width);
+  expect(tracks[0].upper!.width).toBeCloseTo(tracks[0].lower.width);
+  expect(tracks[0].lower.width).toBeLessThan(tracks[0].middle.width);
+  expect(tracks[1].upper!.width).toBeCloseTo(tracks[1].middle.width);
+  expect(tracks[1].lower.width).toBeLessThan(tracks[1].upper!.width);
   expect(tracks[2].upper).toBeUndefined();
+  expect(tracks[2].lower.width).toBeLessThan(tracks[2].middle.width);
+  expect(tracks[3].upper!.width).toBeCloseTo(tracks[3].lower.width);
   expect(projectionTotals(input)).toMatchObject({
     projected: 320,
     raw: 5220,
@@ -81,15 +81,28 @@ it('数百段仍可点击，三个轨道不重叠，窄屏时上下块仍出现�
       }
   }
 });
-it('原始消息块和连线共用边界，超长分段聚合入口高亮所选编号，跨段不串', () => {
-  const lane = buildTrace(groups, rows)[0];
-  const parts = unitsFor(lane, { x: 100, width: 150 }, rows[33]);
-  expect(parts.filter((part) => part.selected).map((part) => part.row.no)).toEqual([34]);
-  const end = parts[parts.length - 1];
-  expect(parts[0].rect.x).toBe(103);
-  expect(end.rect.x + end.rect.width).toBeCloseTo(247);
-  expect(parts[0].cited).toBe(true);
-  expect(end.cited).toBe(false);
+it('编辑后的投影按实际带入量绘制；超长预览不侵入相邻段或冒充模型输入', () => {
+  const edited = { ...groups[0], kind: 'excluded' as const, projected: 120, after: 0 };
+  const draft = {
+    ...groups[1],
+    kind: 'eligible' as const,
+    tokens: 80,
+    after: 900,
+    summary: '草稿',
+  };
+  for (const viewport of [152, 950]) {
+    const {
+      tracks: [a, b],
+      width,
+    } = layoutProjection([edited, draft], viewport);
+    expect(a.lower.width).toBeCloseTo(a.upper!.width);
+    expect(a.lower.width).toBeLessThan(a.middle.width);
+    expect(b.lower.width).toBeGreaterThan(b.middle.width);
+    expect(b.upper!.width).toBeCloseTo(b.middle.width);
+    expect(a.lower.x + a.lower.width).toBeLessThan(b.lower.x);
+    expect(b.lower.x + b.lower.width).toBeLessThanOrEqual(width + 0.001);
+    expect(b.lower.x + b.lower.width / 2).toBeCloseTo(b.middle.x + b.middle.width / 2);
+  }
 });
 it('引用只在下次发送时追加为带编号的历史资料，不重复，不改变空引用消息', () => {
   expect(quoteRows('原问题', [])).toBe('原问题');
@@ -107,11 +120,12 @@ it('引用只在下次发送时追加为带编号的历史资料，不重复，�
   });
   expect(splitQuotedText(`${result}手工补充`)).toBeNull();
 });
-it('一般长度的分段在较窄视口不应溢出；Token 差异极大时保持上小下大，不能把摘要和原文都截成等宽', () => {
+it('窄视口仍按原段与投影用量缩放，极大的原文与摘要不能截成等宽', () => {
   const first = { ...groups[0], tokens: 850000, after: 13000 };
   const layout = layoutProjection([first], 590);
   expect(layout.width).toBeCloseTo(590);
-  expect(layout.tracks[0].lower.width).toBeCloseTo(590);
+  expect(layout.tracks[0].middle.width).toBeCloseTo(590);
   const many = layoutProjection([first, ...groups], 440);
-  expect(many.tracks[0].upper!.width).toBeLessThan(many.tracks[0].lower.width);
+  expect(many.tracks[0].lower.width).toBeLessThan(many.tracks[0].middle.width);
+  expect(many.tracks[0].upper!.width).toBeCloseTo(many.tracks[0].lower.width);
 });

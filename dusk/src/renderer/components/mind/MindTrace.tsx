@@ -36,6 +36,7 @@ import {
   projectedTokens,
   projectionTotals,
   segmentRange,
+  segmentTokens,
   serial,
   shownRows,
   statusOf,
@@ -61,13 +62,13 @@ function Statistics({ data }: { data: MindSnapshot }) {
   return (
     <dl className="sg-stats" aria-label="当前分支对话历史估算">
       <div>
-        <dt>投影历史</dt>
+        <dt>模型看到</dt>
         <dd>
           {fmt(projected)} <small>Token</small>
         </dd>
       </div>
       <div>
-        <dt>原始历史</dt>
+        <dt>原文总量</dt>
         <dd>{fmt(raw)}</dd>
       </div>
       <div>
@@ -325,7 +326,7 @@ function SegmentDetail({
   }, [active.id]);
   const refs = new Set(g.refs);
   const amount = projectedTokens(g);
-  const next = draft ? g.after : amount;
+  const next = segmentTokens(g);
   const explanation =
     g.kind === 'native'
       ? '整窗压缩生成的摘要，不属于可撤销的分段压缩。'
@@ -395,6 +396,7 @@ function SegmentDetail({
                 <button
                   type="button"
                   className="sg-line"
+                  data-mind-no={r.no}
                   aria-pressed={r === active}
                   onClick={() => select(r)}
                 >
@@ -473,7 +475,7 @@ function SegmentDetail({
         <section className="sg-result">
           <div className="sg-card-title">
             <BookOpen />
-            <h3>{draft ? '摘要预览 · 未应用' : summary ? statusOf(g) : '下轮投影'}</h3>
+            <h3>{draft ? '摘要预览 · 未应用' : summary ? statusOf(g) : '分段投影'}</h3>
             <span className="sg-count">
               {next !== g.tokens && (
                 <>
@@ -700,7 +702,7 @@ export function MindTrace({
         <div className="sg-empty">
           <History />
           <h3>当前分支暂无可读原文</h3>
-          <p>有了完整对话后，历史分段和下轮投影会出现在这里。</p>
+          <p>有了完整对话后，这里会显示模型看到的历史、分段和分段投影。</p>
         </div>
       ) : (
         <>
@@ -757,7 +759,7 @@ export function MindTrace({
                   {name}
                 </span>
               ))}
-            {lane.group.refs.length > 0 && <span className="sg-key-ref">下划线为摘要依据</span>}
+            <span>原文 → 投影（Token）</span>
             <small
               className="ml-auto"
               title="同一非线性尺度，保留最小点击宽度。仅估算当前分支有可读正文的历史段，含工具往返，不含系统、项目记忆与工作状态。不是模型实收账单。"

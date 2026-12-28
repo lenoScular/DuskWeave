@@ -69,6 +69,8 @@ export const serial = (i: number) => `S${String(i + 1).padStart(2, '0')}`;
 export const projectedTokens = (g: MindGroup) =>
   g.projected ?? (isSummary(g) ? g.after : g.kind === 'excluded' ? 0 : g.tokens);
 export const draftOf = (g: MindGroup) => g.kind === 'eligible' && !!g.summary;
+/** 下轨与详情展示同一份投影预览。上轨与统计永远只读已生效的 projectedTokens。 */
+export const segmentTokens = (g: MindGroup) => (draftOf(g) ? g.after : projectedTokens(g));
 export const statusOf = (g: MindGroup) =>
   draftOf(g)
     ? '待确认'
@@ -106,69 +108,38 @@ export interface Track {
   middle: Rect;
   lower: Rect;
 }
-/** 两排使用相同的非线性尺度。整段始终只有一个中间锚点，绝不把草稿当成已压缩。
- * 长历史保持最小点击宽度，超长画布按列对齐，防止滚动后同段两端相隔数屏。 */
+/** 上轨按实际输入顺序排布，中轨按原段大小，投影居中落在对应段下方。
+ * 三轨同尺；列宽取三者最大值，防止较长的草稿或改写覆盖相邻段。 */
 export function layoutProjection(groups: MindGroup[], viewport: number) {
-  const min = 58,
+  const min = 84,
     gap = 7;
   const weight = (t: number) => Math.sqrt(Math.max(0, t));
-  const upper = groups.map(projectedTokens),
-    lower = groups.map((g) => g.tokens);
-  const budget = (sizes: number[]) => {
-    const total = sizes.reduce((n, t) => n + weight(t), 0);
-    const count = sizes.filter((t) => t > 0).length;
-    return total ? (viewport + gap - count * (min + gap)) / total : Infinity;
-  };
-  const k = Math.min(budget(upper), budget(lower));
-  const overflow = k <= 0 || groups.length * (min + gap + 12) > viewport + gap;
+  const columns = groups.map((g) => Math.max(g.tokens, projectedTokens(g), segmentTokens(g)));
+  const space = viewport + gap - groups.length * (min + gap);
+  const total = columns.reduce((n, t) => n + weight(t), 0);
+  const k = total ? space / total : 0;
+  const overflow = space < groups.length * 12;
   // 长会话用对数而非硬截断，避免大段原文和缩小后的摘要在图中一样宽。
   const size = (t: number) =>
-    min +
-    (overflow ? Math.log1p(Math.max(0, t) / 40) * 20 : weight(t) * (Number.isFinite(k) ? k : 0));
+    min + (overflow ? Math.log1p(Math.max(0, t) / 40) * 20 : weight(t) * k);
   const tracks: Track[] = [];
   let top = 0,
-    bottom = 0;
+    left = 0;
   for (const [index, g] of groups.entries()) {
-    const upperWidth = upper[index] > 0 ? size(upper[index]) : 0;
-    const lowerWidth = size(g.tokens);
-    const col = Math.max(upperWidth, lowerWidth);
-    const a = upperWidth
-      ? { x: top + (overflow ? (col - upperWidth) / 2 : 0), width: upperWidth }
-      : undefined;
-    const b = { x: bottom + (overflow ? (col - lowerWidth) / 2 : 0), width: lowerWidth };
-    tracks.push({ upper: a, lower: b, middle: { ...b } });
-    if (overflow) top = bottom = bottom + col + gap;
-    else {
-      if (a) top += a.width + gap;
-      bottom += b.width + gap;
-    }
-  }
-  return { tracks, width: Math.max(viewport, top - gap, bottom - gap) };
-}
-
-/** 仅合并过密的原文点击区，明细和键盘仍逐条可达。 */
-export function buckets(rows: MindRow[], width: number) {
-  const minWidth = (rows.at(-1)?.no ?? 0) > 99 ? 43 : 29;
-  const count = Math.min(rows.length, Math.max(1, Math.floor(width / minWidth)));
-  return Array.from({ length: count }, (_, i) =>
-    rows.slice(Math.floor((i * rows.length) / count), Math.floor(((i + 1) * rows.length) / count))
-  );
-}
-
-/** 原文按钮和色带都读同一组坐标，避免间距累积后指向相邻消息。 */
-export function unitsFor(lane: Lane, lower: Rect, active: MindRow) {
-  const units = buckets(lane.rows, lower.width);
-  const gutter = 2;
-  const width = (lower.width - 6 - gutter * (units.length - 1)) / units.length;
-  const citations = new Set(lane.group.refs);
-  return units.map((items, i) => {
-    const selected = items.includes(active);
-    return {
-      items,
-      selected,
-      row: selected ? active : items[0],
-      cited: items.some((r) => citations.has(r.no)),
-      rect: { x: lower.x + 3 + i * (width + gutter), width },
+    const col = size(columns[index]);
+    const centered = (t: number) => {
+      const width = size(t);
+      return { x: left + (col - width) / 2, width };
     };
-  });
+    const actual = projectedTokens(g);
+    const upper = actual > 0 ? centered(actual) : undefined;
+    // 长会话按列对齐，避免滚动时同一段的模型输入与分段投影相隔数屏。
+    if (upper && !overflow) {
+      upper.x = top;
+      top += upper.width + gap;
+    }
+    tracks.push({ upper, middle: centered(g.tokens), lower: centered(segmentTokens(g)) });
+    left += col + gap;
+  }
+  return { tracks, width: Math.max(viewport, left - gap) };
 }
