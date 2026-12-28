@@ -15,6 +15,36 @@ import {
 const roster = resolveDuskRoster(undefined);
 
 describe('暮色正式名册', () => {
+  it('个人覆盖只保留受邀集群的普通成员，剔除代表、跨组角色和凭据；人员变化后再收窄', () => {
+    const group = roster.parties.find((p) => p.id === DUSK_DESIGN_ID)!;
+    const [a, b, c] = group.members.filter((m) => m.id !== group.representativeId);
+    const model = { providerId: 'p', modelId: 'model-A' };
+    const byMember = {
+      [group.representativeId!]: { model },
+      [DUSK_YUNSHEN_ID]: { model },
+      [a.id]: { model: { ...model, apiKey: 'drop' }, tools: 'all' },
+      [b.id]: { thinkingLevel: 'high' },
+      [c.id]: { thinkingLevel: 'bad' },
+      unknown: { model },
+    };
+    const input = {
+      invitedIds: [group.id, DUSK_YUNSHEN_ID],
+      partnerModels: { [group.id]: { members: {}, byMember }, [DUSK_YUNSHEN_ID]: { byMember } },
+    };
+    const saved = resolveDuskTeam(input, roster.parties);
+    expect(saved.partnerModels).toEqual({
+      [group.id]: {
+        members: {},
+        byMember: { [a.id]: { model }, [b.id]: { thinkingLevel: 'high' } },
+      },
+    });
+    expect(
+      resolveDuskTeam(saved, [{ ...group, representativeId: a.id, members: [a] }]).partnerModels
+    ).toEqual({ [group.id]: { members: {} } });
+    expect(
+      resolveDuskTeam({ ...saved, invitedIds: [] }, roster.parties).partnerModels
+    ).toBeUndefined();
+  });
   it('预置三个集群，成员编制和代表与原型一致', () => {
     expect(roster.parties.map((party) => party.name)).toEqual([
       '云深',
@@ -233,5 +263,28 @@ describe('暮色正式名册', () => {
       addressed: false,
       text: '请核对目录',
     });
+  });
+
+  it('两个用模档仅属于受邀集群，保存时收窄模型引用和思考档', () => {
+    const model = { providerId: 'anthropic', modelId: 'claude' };
+    const team = resolveDuskTeam(
+      {
+        invitedIds: [DUSK_YUNSHEN_ID, DUSK_DEVELOPMENT_ID, DUSK_DESIGN_ID],
+        partnerModels: {
+          [DUSK_YUNSHEN_ID]: { members: { model } },
+          [DUSK_DEVELOPMENT_ID]: {
+            members: { model: { ...model, apiKey: 'discard' }, thinkingLevel: 'high' },
+          },
+          [DUSK_DESIGN_ID]: { model, members: {} },
+          unknown: { members: { model } },
+        },
+      },
+      roster.parties
+    );
+    expect(team.partnerModels).toEqual({
+      [DUSK_DEVELOPMENT_ID]: { members: { model, thinkingLevel: 'high' } },
+      [DUSK_DESIGN_ID]: { model, members: {} },
+    });
+    expect(resolveDuskTeam(JSON.parse(JSON.stringify(team)), roster.parties)).toEqual(team);
   });
 });

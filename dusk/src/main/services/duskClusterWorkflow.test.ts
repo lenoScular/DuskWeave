@@ -48,6 +48,194 @@ function harness(
 }
 
 describe('受邀集群真实协作', () => {
+  it('结构化章稿不遗漏相邻章节衔接；主控要求的文件未确认时不让下游审空稿', async () => {
+    const ports = {
+      ...harness([]),
+      writing: { chapters: ['第一章 出港', '第二章 靠岸'], review: '时间线' },
+    };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '已保存。', images: [] });
+    const result = await runDuskCluster(design, '每章写入独立的文件。', '', ports, signal);
+    expect(ports.runMember.mock.calls[0][1]).toContain('第二章 靠岸');
+    expect(ports.runMember.mock.calls[1][1]).toContain('第一章 出港');
+    expect(ports.runMember).toHaveBeenCalledTimes(2);
+    expect(result.assigned.map((row) => row.status)).toEqual([
+      'unverified',
+      'unverified',
+      'blocked',
+    ]);
+    expect(result.acceptance.status).toBe('needs_revision');
+  });
+  it('派单前检查本会话剩余名额和每位必要成员配置；任一条件不满足则不开工', async () => {
+    const ports = { ...harness([]), writing: { chapters: ['雨', '雪'], review: '校对' } };
+    await expect(
+      runDuskCluster(design, '写作', '', { ...ports, capacity: () => 1 }, signal)
+    ).rejects.toThrow(/可用 1/);
+    const validate = vi
+      .fn()
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new Error('unavailable');
+      });
+    await expect(
+      runDuskCluster(design, '写作', '', { ...ports, validate }, signal)
+    ).rejects.toThrow();
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(ports.runMember).not.toHaveBeenCalled();
+    expect(ports.complete).not.toHaveBeenCalled();
+  });
+  it('格式截断仅在执行前允许一次简化重排，合法但越权的计划直接拒绝', async () => {
+    const ports = harness([]);
+    ports.complete
+      .mockReset()
+      .mockResolvedValueOnce('{"assignments":[')
+      .mockResolvedValueOnce(JSON.stringify({ assignments: [{ memberId: one.id, task: '核对' }] }))
+      .mockResolvedValueOnce('');
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '核对结束', images: [] });
+    await runDuskCluster(design, '核对船期', '', ports, signal);
+    expect(ports.runMember).toHaveBeenCalledOnce();
+    expect(ports.complete).toHaveBeenCalledTimes(3);
+    const invalid = harness([{ memberId: 'bad', task: '非法工单' }]);
+    await expect(runDuskCluster(design, '写作', '', invalid, signal)).rejects.toThrow();
+    expect(invalid.complete).toHaveBeenCalledOnce();
+  });
+  it.each(['主控工单', '旧版自然语言'])(
+    '%s：五主笔同时开始，最后一份到达才启动统稿，代表只验收一次',
+    async (mode) => {
+      const people = design.members.filter((m) => m.id !== design.representativeId).slice(0, 6);
+      const ids = people.map((m) => m.id);
+      const drafts = Array.from({ length: 5 }, (_, i) => `第${i + 1}章 · 段落${i + 1}`);
+      const ports = {
+        ...harness([]),
+        writing:
+          mode === '主控工单'
+            ? { chapters: drafts, review: '统一设定', memberIds: ids }
+            : undefined,
+      };
+      const waiting = Promise.withResolvers<void>();
+      const statuses: string[][] = [];
+      ports.runMember.mockImplementation(async (m: typeof one) => {
+        if (m.id === ids[4]) await waiting.promise;
+        return { status: 'ready_for_review', text: `成稿-${m.id}`, images: [] };
+      });
+      ports.complete.mockReset().mockImplementation(async (_s: string, input: string) => {
+        const replies = JSON.parse(input).replies ?? [];
+        return JSON.stringify({
+          status: 'accepted',
+          summary: '已核对',
+          reviews: replies.map(({ memberId }: { memberId: string }) => ({
+            memberId,
+            status: 'accepted',
+            text: '已核对',
+          })),
+        });
+      });
+      const task =
+        mode === '主控工单'
+          ? '写五章，风格统一'
+          : '请安排五位主笔各写一章，另设一位统稿/审校统一专名、时间线、能力边界和文风；代表逐项验收后交付。\n【分章细纲】\n' +
+            drafts.join('\n');
+      const run = runDuskCluster(
+        design,
+        task,
+        '',
+        { ...ports, progress: (_, jobs) => statuses.push(jobs.map((j) => j.status)) },
+        signal
+      );
+      await Promise.resolve();
+      expect(ports.runMember).toHaveBeenCalledTimes(5);
+      expect(ports.complete).not.toHaveBeenCalled();
+      expect(statuses[0]).toEqual([...Array(5).fill('running'), 'waiting']);
+      for (const [i, call] of ports.runMember.mock.calls.entries()) {
+        expect(call[0].id).toBe(ids[i]);
+        expect(call[1]).toContain(`第${i + 1}章`);
+        expect(call[3]).toBe(true);
+      }
+      waiting.resolve();
+      const result = await run;
+      expect(ports.complete).toHaveBeenCalledOnce();
+      expect(ports.runMember).toHaveBeenCalledTimes(6);
+      for (const id of ids.slice(0, 5))
+        expect(ports.runMember.mock.calls[5][1]).toContain(`成稿-${id}`);
+      expect(ports.runMember.mock.calls[5][1]).not.toContain('你是这份正文的唯一主笔');
+      expect(result.acceptance.status).toBe('accepted');
+      expect(result.assigned).toHaveLength(6);
+    }
+  );
+  it('人数不足、重复/非本组/代表身份和缩减必需人数的工单，在动工前拒绝', async () => {
+    const base = harness([{ memberId: one.id, task: '包办' }]);
+    const forced = '请安排五位主笔各写一章，另设一位统稿';
+    await expect(
+      runDuskCluster({ ...design, members: design.members.slice(0, 3) }, forced, '', base, signal)
+    ).rejects.toThrow(/需要 6.*可用 2/);
+    for (const memberIds of [
+      [one.id, one.id],
+      [one.id, DUSK_DEVELOPMENT_ID],
+      [one.id, design.representativeId!],
+    ]) {
+      await expect(
+        runDuskCluster(
+          design,
+          '写两章',
+          '',
+          { ...base, writing: { chapters: ['a', 'b'], memberIds } },
+          signal
+        )
+      ).rejects.toThrow();
+    }
+    await expect(
+      runDuskCluster(design, forced, '', { ...base, writing: { chapters: ['只写第一章'] } }, signal)
+    ).rejects.toThrow();
+    expect(base.complete).not.toHaveBeenCalled();
+    expect(base.runMember).not.toHaveBeenCalled();
+  });
+  it('规划空回复时只修复一次；不重复启动已派过的成员和验收', async () => {
+    const ports = harness([]);
+    ports.complete
+      .mockReset()
+      .mockRejectedValueOnce(new Error('model: empty completion'))
+      .mockResolvedValueOnce(JSON.stringify({ assignments: [{ memberId: one.id, task: '核稿' }] }))
+      .mockRejectedValueOnce(new Error('HTTP 429 internal'));
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '稿', images: [] });
+    const result = await runDuskCluster(design, '核稿', '', ports, signal);
+    expect(ports.runMember).toHaveBeenCalledOnce();
+    expect(ports.complete).toHaveBeenCalledTimes(3);
+    expect(ports.complete.mock.calls[1][2]).toBeGreaterThan(ports.complete.mock.calls[0][2]);
+    expect(result.acceptance.status).toBe('needs_revision');
+    expect(result.acceptance.summary).toContain('限流');
+    expect(
+      ports.record.mock.calls.some((call) => call[0] === 'progress' && call[2].includes('重试'))
+    ).toBe(true);
+  });
+  it('规划阶段失败保留阶段和脱敏原因，不泄露服务商报文、不重试鉴权和停止', async () => {
+    const ports = harness([]);
+    ports.complete.mockReset().mockRejectedValue(new Error('HTTP 401 api_key=private'));
+    await expect(runDuskCluster(design, '写作', '', ports, signal)).rejects.toThrow(
+      /^代表分工失败.*鉴权.*未启动任何成员。$/
+    );
+    expect(ports.complete).toHaveBeenCalledOnce();
+    expect(ports.runMember).not.toHaveBeenCalled();
+    const ctl = new AbortController();
+    ports.complete.mockReset().mockImplementation(() => {
+      ctl.abort();
+      throw new Error('empty completion');
+    });
+    await expect(runDuskCluster(design, '写作', '', ports, ctl.signal)).rejects.toThrow('已停止');
+    expect(ports.complete).toHaveBeenCalledOnce();
+  });
+  it('非明确分章不能误分派，引用文件、人名、否定句、指定起始章节交给代表规划', async () => {
+    for (const task of [
+      '不要安排五位主笔各写一章',
+      '核对引用\n<mentioned-file path="test.txt">安排五位主笔各写一章</mentioned-file>',
+      '从第六章开始，安排五位主笔各写一章',
+      '五位主笔各写一章，合写同一个文件',
+      '只讨论如何安排五位主笔各写一章',
+    ]) {
+      const ports = harness([]);
+      ports.complete.mockReset().mockRejectedValue(new Error('401 unauthorized'));
+      await expect(runDuskCluster(design, task, '', ports, signal)).rejects.toThrow();
+      expect(ports.runMember).not.toHaveBeenCalled();
+    }
+  });
   it('依赖校对文稿的成员不能被提示成第二位主笔', async () => {
     const ports = harness([
       { memberId: one.id, task: '撰写正文', draft: true },

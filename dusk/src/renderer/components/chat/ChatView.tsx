@@ -56,6 +56,7 @@ import { insertComposerText, requestFocusComposer } from './composerMentionBridg
 import { routeComposerPayload } from './composerRouting';
 import { DuskContextAnalysis } from './DuskContextAnalysis';
 import { DuskMemberActivity } from './DuskMemberActivity';
+import { DuskTaskStrip } from './DuskTaskStrip';
 import { DuskWritingMode, type WritingChoice } from './DuskWritingMode';
 import { showDuskConversationCover } from './duskChatPresentation';
 import { GoalBar } from './GoalBar';
@@ -600,20 +601,6 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
           }
         />
       )}
-      {dusk && Boolean(coworkerIds?.length) && (
-        <nav className="dusk-roster-tasks" aria-label="会话和任务记录">
-          <button
-            type="button"
-            aria-pressed={!duskTask}
-            onClick={() => useSessionsStore.getState().selectTab(chrome.parentId)}
-          >
-            会话
-          </button>
-          {coworkerIds?.map((id) => (
-            <DuskTaskTab key={id} id={id} parentId={chrome.parentId} active={chrome.id === id} />
-          ))}
-        </nav>
-      )}
       {dusk && !duskTask && <DuskMemberActivity parentId={chrome.parentId} />}
       <ChatSessionTimeline
         conversationId={chrome.id}
@@ -1011,7 +998,19 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
         inviting={invitationFor === id}
         onInviteOpen={(open) => setInvitationFor(open ? id : undefined)}
         locked={chrome.spawning || running || chrome.parentHasRunningChild}
-        actions={{ ...dusk, entries: clusterEntries }}
+        actions={{
+          ...dusk,
+          entries: clusterEntries,
+          tasks: (memory, progress) => (
+            <DuskTaskStrip
+              parent={id}
+              id={chrome.id}
+              entries={clusterEntries}
+              memory={memory}
+              progress={progress}
+            />
+          ),
+        }}
         canvasModel={
           selectedProviderId && effectiveModelId
             ? { providerId: selectedProviderId, modelId: effectiveModelId }
@@ -1026,42 +1025,6 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     );
   }
   return <div className="flex min-h-0 min-w-0 flex-1 flex-col">{body}</div>;
-}
-
-function DuskTaskTab({ id, parentId, active }: { id: string; parentId: string; active: boolean }) {
-  const { name, running, task, title } = useSessionsStore(
-    useShallow((state) => {
-      const row = state.conversations[id];
-      return {
-        name: row?.coworkerName,
-        running: row?.spawning || row?.status === 'running',
-        task: row?.agentType?.startsWith('dusk:'),
-        title: row?.title,
-      };
-    })
-  );
-  if (!name) return null;
-  const label = task ? name.replace(/-[0-9a-f]{8}$/u, '') : name;
-  return (
-    <button
-      type="button"
-      aria-pressed={active}
-      data-running={running}
-      title={title || label}
-      onClick={() => useSessionsStore.getState().selectTab(parentId, id)}
-    >
-      {running && (
-        <Loader2
-          size={12}
-          className="mr-1 inline-block text-primary motion-safe:animate-spin"
-          aria-hidden="false"
-          role="img"
-          aria-label="工作中"
-        />
-      )}
-      {label}
-    </button>
-  );
 }
 
 function StatusDot({

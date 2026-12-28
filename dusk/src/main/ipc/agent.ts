@@ -8,6 +8,7 @@ import { type ChildSessionIdentity, isUuid, type SessionIdentity } from '@shared
 import { conversationCwd } from '@shared/conversationCwd';
 import type { DuskFlow } from '@shared/duskFlow';
 import { duskActor } from '@shared/duskRoster';
+import type { DuskWriting } from '@shared/duskWriting';
 import type { InterruptedTurn } from '@shared/exitInterrupt';
 import type { PluginSessionStatus, SessionStatusPayload } from '@shared/extensionPlugins/events';
 import { normalizeLocale } from '@shared/i18n';
@@ -1728,16 +1729,22 @@ async function runDuskClusterControl(
   identity: SessionIdentity,
   clusterId: string,
   task: string,
-  signal: AbortSignal
+  signal: AbortSignal,
+  writing?: DuskWriting
 ): Promise<AgentControlToolResponse> {
-  const start = startDuskClusterControl(identity, clusterId, { text: task, images: [] }, signal);
+  const start = startDuskClusterControl(
+    identity,
+    clusterId,
+    { text: task, images: [], writing },
+    signal
+  );
   return start.ok ? start.outcome : { ...start, code: 'runtime-unavailable' };
 }
 
 function startDuskClusterControl(
   identity: SessionIdentity,
   clusterId: string,
-  input: { text: string; images: AttachedImage[] },
+  input: { text: string; images: AttachedImage[]; writing?: DuskWriting },
   callerSignal?: AbortSignal
 ): { ok: true; outcome: Promise<AgentControlToolResponse> } | { ok: false; error: string } {
   const id = identity.sessionId;
@@ -1781,7 +1788,12 @@ async function executeDuskCluster(
   identity: SessionIdentity,
   target: NonNullable<ReturnType<typeof readDuskDispatchTarget>>,
   source: NonNullable<ReturnType<ActiveConversationRegistry['resolveParentSource']>>,
-  { text: task, images, manual }: { text: string; images: AttachedImage[]; manual: boolean },
+  {
+    text: task,
+    images,
+    manual,
+    writing,
+  }: { text: string; images: AttachedImage[]; manual: boolean; writing?: DuskWriting },
   active: () => boolean,
   signal: AbortSignal
 ): Promise<AgentControlToolResponse> {
@@ -1848,11 +1860,12 @@ async function executeDuskCluster(
           projectId: source.parentProjectId,
           duskManual: true,
           duskClusterId: clusterId,
+          // 传任务开始时的集群配置；成员解析时只取成员档（旧档除外）。
           duskPartnerModel: partnerModel ?? {},
         }
       );
       if (!resolved.ok || !resolved.config || !resolved.expectedModel)
-        throw new Error('集群成员不可用。');
+        throw new DuskClusterError('集群成员不可用，请检查在场伙伴的成员用模配置。');
       return {
         config: resolved.config,
         model: resolved.expectedModel,
@@ -1864,14 +1877,21 @@ async function executeDuskCluster(
       task,
       [rules, persona].filter(Boolean).join('\n'),
       {
-        complete: (systemPrompt, userText, maxTokens, abort, reviewImages) =>
+        writing,
+        capacity: () => agentSessionIndex.duskCapacity(identity),
+        validate: memberConfig,
+        complete: (systemPrompt, userText, maxTokens, abort, reviewImages, stage) =>
           completeText({
             systemPrompt,
             userText,
             maxTokens,
             signal: abort,
             candidates: [selected.selection.config],
-            ...(partnerModel?.thinkingLevel ? { reasoning: partnerModel.thinkingLevel } : {}),
+            ...(stage === 'repair'
+              ? { reasoning: 'low' as const }
+              : partnerModel?.thinkingLevel
+                ? { reasoning: partnerModel.thinkingLevel }
+                : {}),
             timeoutMs: 90_000,
             ...(images.length || reviewImages?.length
               ? {
@@ -1971,7 +1991,11 @@ async function executeDuskCluster(
         ? '集群协作已停止。'
         : error instanceof DuskClusterError
           ? error.message
-          : '集群未能提交完整验收回执；已记录的成员回报仍可查看。未确认的事项不得当作已完成。';
+          : flow.phase === 'planning'
+            ? '代表分工失败，未启动任何成员。请检查集群配置后再试。'
+            : flow.phase === 'checking'
+              ? '代表验收失败，已保留回执，请勿重复派单。'
+              : '集群执行中断，已记录的成员回报仍可查看。未确认的事项不得当作已完成。';
     if (active()) {
       try {
         record('error', representative.name, message);
@@ -2009,11 +2033,20 @@ async function runAgentControl(
             role: party.role,
             representative: duskActor(party)?.name,
             members: party.members.length,
+            workers: party.members
+              .filter((m) => m.id !== party.representativeId)
+              .map(({ id, name, role }) => ({ id, name, role })),
           })),
         },
       };
     }
-    return runDuskClusterControl(identity, request.clusterId, request.task, signal);
+    return runDuskClusterControl(
+      identity,
+      request.clusterId,
+      request.task,
+      signal,
+      request.writing
+    );
   }
   if (dusk)
     return {

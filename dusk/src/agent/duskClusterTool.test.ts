@@ -1,9 +1,92 @@
+import { portableSchemaIssues } from '@shared/tools/portableSchema';
+import { parseAgentControlToolRequest } from '@shared/types/agent';
 import { describe, expect, it, vi } from 'vitest';
+import * as cluster from './duskClusterTool';
 import { createDuskClusterTool } from './duskClusterTool';
 
 const clusterId = '80ed2689-a9b3-4a73-9000-d02010000004';
 
 describe('暮色集群工具', () => {
+  it('委托失败后本轮不能静默代写、执行命令或反复委托，仍可查证；新用户消息解除限制', async () => {
+    const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
+    const branch = [{ type: 'message', id: 'one', message: { role: 'user' } }];
+    const ctx = { sessionManager: { getBranch: () => branch } };
+    const hook = cluster.duskDelegationGuard;
+    expect(hook).toBeDefined();
+    await hook.factory({
+      on: (type: string, handler: (e: unknown, ctx: unknown) => unknown) =>
+        handlers.set(type, handler),
+    } as never);
+    const fail = (operation: string, isError: boolean) =>
+      handlers.get('tool_result')!(
+        { toolName: 'dusk_cluster', input: { operation }, isError },
+        ctx
+      );
+    const call = (toolName: string) => handlers.get('tool_call')!({ toolName }, ctx);
+    fail('list', true);
+    fail('delegate', false);
+    expect(call('write')).toBeUndefined();
+    fail('delegate', true);
+    for (const name of [
+      'apply_patch',
+      'write',
+      'edit',
+      'bash',
+      'dusk_cluster',
+      'codemode',
+      'mcp-other',
+    ])
+      expect(call(name)).toMatchObject({ block: true });
+    expect(call('read')).toBeUndefined();
+    expect(call('ask_user')).toBeUndefined();
+    branch.push({ type: 'message', id: 'two', message: { role: 'user' } });
+    expect(call('write')).toBeUndefined();
+    // 工具调用成功但成员失败、验收没过，也不是主控接管的授权。
+    const review = (status: string) =>
+      handlers.get('tool_result')!(
+        {
+          toolName: 'dusk_cluster',
+          input: { operation: 'delegate' },
+          isError: false,
+          details: { acceptance: { status } },
+        },
+        ctx
+      );
+    review('accepted');
+    expect(call('apply_patch')).toBeUndefined();
+    review('needs_revision');
+    expect(call('apply_patch')).toMatchObject({ block: true });
+  });
+  it('工具校验前解析结构化分章并传给 Main；拒绝越界、伪造工具、重复和错误人数', async () => {
+    const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const tool = createDuskClusterTool(invoke);
+    const writing = { chapters: ['开篇', '入城'], review: '对照人物' };
+    const fields = {
+      operation: 'delegate',
+      clusterId,
+      task: '写两章',
+      writing: JSON.stringify({ chapters: [' 开篇 ', '入城'], review: ' 对照人物 ' }),
+    };
+    expect(tool.prepareArguments?.(fields)).toEqual({ ...fields, writing });
+    expect(portableSchemaIssues(tool.parameters, tool.name)).toEqual([]);
+    await tool.execute('id', fields, undefined, undefined, {} as never);
+    const request = { operation: 'dusk-cluster-delegate', clusterId, task: '写两章', writing };
+    expect(invoke).toHaveBeenCalledWith(request, undefined);
+    for (const value of [
+      null,
+      {},
+      { chapters: ['a', ' a'] },
+      { chapters: [''] },
+      { chapters: [2] },
+      { chapters: ['x'], memberIds: ['bad'] },
+      { ...writing, memberIds: [clusterId] },
+      { ...writing, tools: 'all' },
+      { ...writing, review: ' ' },
+      { chapters: Array.from({ length: 10 }, (_, i) => String(i)), review: '核对' },
+    ])
+      expect(parseAgentControlToolRequest({ ...request, writing: value })).toBeNull();
+    expect(parseAgentControlToolRequest({ operation: 'dusk-cluster-list', writing })).toBeNull();
+  });
   it('直接写只约束当前用户消息，阻止主控误派单，不沿用旧轮次偏好', async () => {
     const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
     const tool = createDuskClusterTool(invoke);

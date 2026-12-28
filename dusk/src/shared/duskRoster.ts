@@ -67,9 +67,16 @@ export interface DuskTeam {
   modelExplicit?: boolean;
 }
 
-export interface DuskPartnerModel {
+export interface DuskModelPreference {
   model?: DefaultModelRef;
   thinkingLevel?: ThinkingLevel;
+}
+
+export interface DuskPartnerModel extends DuskModelPreference {
+  /** 仅集群可用。缺省保留旧版共用档；空对象表示成员独立沿用默认值。 */
+  members?: DuskModelPreference;
+  /** 仅限当前集群非代表成员。每一项按字段覆盖 members；不能借此指定权限或凭据。 */
+  byMember?: Record<string, DuskModelPreference>;
 }
 
 export const DEFAULT_DUSK_ROSTER: DuskRosterConfig = {
@@ -96,6 +103,15 @@ function readModel(input: unknown): DefaultModelRef | undefined {
   const providerId = text(row?.providerId, 160);
   const modelId = text(row?.modelId, 200);
   return providerId && modelId ? { providerId, modelId } : undefined;
+}
+
+function readModelPreference(row: Record<string, unknown> | undefined): DuskModelPreference {
+  const model = readModel(row?.model);
+  const level = row?.thinkingLevel;
+  return {
+    ...(model ? { model } : {}),
+    ...(isModelThinkingLevelOverride(level) ? { thinkingLevel: level } : {}),
+  };
 }
 
 export function validDuskName(name: string): boolean {
@@ -337,7 +353,7 @@ export function resolveDuskTeam(
     : input === undefined && legacyLeader
       ? [legacyLeader]
       : [];
-  const allowed = new Set(parties.filter(duskActor).map((party) => party.id));
+  const allowed = new Map(parties.filter(duskActor).map((party) => [party.id, party]));
   const invitedIds = [
     ...new Set(
       ids.slice(0, 100).filter((id): id is string => typeof id === 'string' && allowed.has(id))
@@ -352,12 +368,23 @@ export function resolveDuskTeam(
   const partnerModels: Record<string, DuskPartnerModel> = {};
   for (const id of invitedIds) {
     const value = asObject(rawModels?.[id]);
-    const model = readModel(value?.model);
-    const thinkingLevel = value?.thinkingLevel;
-    if (!model && !isModelThinkingLevelOverride(thinkingLevel)) continue;
+    const preference = readModelPreference(value);
+    const party = allowed.get(id);
+    const members = party?.kind === 'cluster' ? asObject(value?.members) : undefined;
+    if (!preference.model && !preference.thinkingLevel && !members) continue;
+    const overrides = members && asObject(value?.byMember);
+    const byMember: Record<string, DuskModelPreference> = {};
+    if (party && overrides) {
+      for (const member of party.members) {
+        if (member.id === party.representativeId) continue;
+        const own = readModelPreference(asObject(overrides[member.id]));
+        if (own.model || own.thinkingLevel) byMember[member.id] = own;
+      }
+    }
     partnerModels[id] = {
-      ...(model ? { model } : {}),
-      ...(isModelThinkingLevelOverride(thinkingLevel) ? { thinkingLevel } : {}),
+      ...preference,
+      ...(members ? { members: readModelPreference(members) } : {}),
+      ...(Object.keys(byMember).length ? { byMember } : {}),
     };
   }
   return {

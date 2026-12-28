@@ -22,6 +22,7 @@ export interface PanelMemory {
   design?: string;
   position?: VettaPosition;
   work?: { run: string; member?: string; notes: boolean };
+  hiddenTasks?: Set<string>;
 }
 
 export interface RecentTab {

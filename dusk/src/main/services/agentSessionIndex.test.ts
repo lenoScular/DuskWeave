@@ -379,9 +379,12 @@ describe('AgentSessionIndex generation and reservation authority', () => {
       );
     const slots = Array.from({ length: 10 }, (_, i) => reserve(i));
     expect(slots.every((entry) => entry.ok)).toBe(true);
+    expect(sessions.duskCapacity(parent)).toBe(0);
+    expect(sessions.duskCapacity({ ...parent, generation: 'stale' })).toBe(0);
     expect(reserve(10)).toMatchObject({ ok: false, code: 'capacity-reached' });
     const ordinary = index();
     ordinary.prepareParent(parent);
+    expect(ordinary.duskCapacity(parent)).toBe(10);
     const extra = Array.from({ length: 6 }, (_, i) =>
       ordinary.reserveChild(
         parent,

@@ -28,6 +28,47 @@ const dev = `dusk:${DUSK_DEVELOPMENT_ID}` as const;
 const team = { invitedIds: [DUSK_DEVELOPMENT_ID, DUSK_YUNSHEN_ID], leaderId: DUSK_YUNSHEN_ID };
 
 describe('暮色手工派发 Main 校验', () => {
+  it('个人模型和思考分别继承成员档，不继承代表；旧会话仍沿用原共用设置', () => {
+    const party = resolveDuskRoster({}).parties.find((p) => p.id === DUSK_DEVELOPMENT_ID)!;
+    const [writer, editor, other] = party.members.filter((m) => m.id !== party.representativeId);
+    const model = { providerId: 'rep', modelId: 'rep-model' };
+    const all = { providerId: 'all', modelId: 'common' };
+    const own = { providerId: 'one', modelId: 'writer' };
+    data.settings = {};
+    data.row = {
+      duskTeam: {
+        ...team,
+        partnerModels: {
+          [party.id]: {
+            model,
+            thinkingLevel: 'low',
+            members: { model: all, thinkingLevel: 'high' },
+            byMember: { [writer.id]: { model: own }, [editor.id]: { thinkingLevel: 'medium' } },
+          },
+        },
+      },
+    };
+    const snapshot = duskDispatchTarget({}, data.row, dev)?.partnerModel;
+    expect(duskManualDefinition(dev, 'parent')?.definition).toMatchObject({
+      ...model,
+      thinkingLevel: 'low',
+    });
+    data.row = {
+      duskTeam: { ...team, partnerModels: { [party.id]: { model, thinkingLevel: 'low' } } },
+    };
+    const config = (id: string) =>
+      duskClusterMemberDefinition(party.id, id, 'parent', snapshot)?.definition;
+    expect(config(writer.id)).toMatchObject({ ...own, thinkingLevel: 'high' });
+    expect(config(editor.id)).toMatchObject({ ...all, thinkingLevel: 'medium' });
+    expect(config(other.id)).toMatchObject({ ...all, thinkingLevel: 'high' });
+    expect(config(party.representativeId!)).toBeUndefined();
+    expect(duskClusterMemberDefinition(party.id, writer.id, 'parent')?.definition).toMatchObject({
+      ...model,
+      thinkingLevel: 'low',
+    });
+    data.row = { duskTeam: { invitedIds: [] } };
+    expect(config(writer.id)).toBeUndefined();
+  });
   it('不能绕过持久化邀请名单或从子会话继续派活', () => {
     expect(duskDispatchTarget({}, { duskTeam: { invitedIds: [] } }, dev)).toBeUndefined();
     expect(duskDispatchTarget({}, { parentId: 'parent', duskTeam: team }, dev)).toBeUndefined();
@@ -150,5 +191,67 @@ describe('暮色手工派发 Main 校验', () => {
     data.row = { duskTeam: { ...configured, invitedIds: [DUSK_DEVELOPMENT_ID] } };
     expect(duskManualDefinition(key, 'parent')).toBeUndefined();
     expect(duskRootPrompt('parent')).toEqual({ ok: true, prompt: null });
+  });
+
+  it('代表分工与验收使用代表档，其余成员统一使用另一家模型与思考档', () => {
+    const party = resolveDuskRoster({}).parties.find(({ id }) => id === DUSK_DEVELOPMENT_ID)!;
+    const members = party.members.filter(({ id }) => id !== party.representativeId);
+    const representativeModel = { providerId: 'anthropic', modelId: 'claude' };
+    const memberModel = { providerId: 'openai', modelId: 'gpt' };
+    data.settings = {};
+    const configured = {
+      model: representativeModel,
+      thinkingLevel: 'high' as const,
+      members: { model: memberModel, thinkingLevel: 'low' as const },
+    };
+    data.row = { duskTeam: { ...team, partnerModels: { [party.id]: configured } } };
+    const target = duskDispatchTarget(data.settings, data.row, dev);
+    expect(target?.partnerModel).toMatchObject({
+      model: representativeModel,
+      thinkingLevel: 'high',
+    });
+    expect(duskManualDefinition(dev, 'parent')?.definition).toMatchObject({
+      ...representativeModel,
+      thinkingLevel: 'high',
+    });
+    for (const member of members) {
+      expect(
+        duskClusterMemberDefinition(party.id, member.id, 'parent', target?.partnerModel)?.definition
+      ).toMatchObject({ ...memberModel, modelMode: 'fixed', thinkingLevel: 'low', tools: 'all' });
+    }
+  });
+
+  it('成员显式沿用默认时，不继承代表模型，也不各自挑不同的角色默认', () => {
+    const party = resolveDuskRoster({}).parties.find(({ id }) => id === DUSK_DEVELOPMENT_ID)!;
+    const cardModel = { providerId: 'old', modelId: 'per-member' };
+    const clusterModel = { providerId: 'google', modelId: 'gemini' };
+    data.settings = {
+      duskRoster: {
+        entries: [
+          {
+            ...party,
+            model: clusterModel,
+            members: party.members.map((m) => ({ ...m, model: cardModel })),
+          },
+        ],
+      },
+    };
+    data.row = {
+      duskTeam: {
+        ...team,
+        partnerModels: {
+          [party.id]: {
+            model: { providerId: 'anthropic', modelId: 'claude' },
+            thinkingLevel: 'high',
+            members: {},
+          },
+        },
+      },
+    };
+    for (const member of party.members.filter(({ id }) => id !== party.representativeId)) {
+      const definition = duskClusterMemberDefinition(party.id, member.id, 'parent')?.definition;
+      expect(definition).toMatchObject(clusterModel);
+      expect(definition?.thinkingLevel).toBeUndefined();
+    }
   });
 });

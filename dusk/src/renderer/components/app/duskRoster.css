@@ -146,6 +146,9 @@
 .dusk-editor-fields label { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 .dusk-editor-fields textarea { resize: vertical; }
 .dusk-editor-wide { grid-column: 1/-1; }
+.dusk-model-groups .dusk-editor-fields { grid-template-columns: minmax(0,1.65fr) minmax(116px,1fr); min-width:0; gap:9px 14px; }
+.dusk-model-groups .dusk-editor-fields label { grid-column:auto; }
+.dusk-model-groups select { min-width:0; max-width:100%; text-overflow:ellipsis; }
 .dusk-editor-fields summary { margin: 6px 0; color: var(--dusk-primary); }
 .dusk-roster-popup :is(button, select, textarea, input):focus-visible { outline: 2px solid var(--dusk-primary); outline-offset: 3px; }
 .dusk-roster-popup .dusk-roster-search input:focus-visible { outline: none; }
@@ -157,10 +160,18 @@
 .dusk-companion-invite { margin-top: 22px; color: var(--dusk-primary); border-color: color-mix(in srgb,var(--dusk-primary) 35%,transparent); }
 .dusk-companion-note { color: var(--dusk-quiet); font-size: 12px; margin-top: 23px; padding-top: 16px; border-top: 1px solid var(--dusk-line); }
 .dusk-companion-note button { margin-top: 8px; }
-.dusk-roster-tasks { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 8px 32px 0; min-height: 36px; }
-.dusk-roster-tasks button { flex: none; padding: 4px 8px; border-radius: var(--dusk-radius); font-size: 12px; color: var(--dusk-muted); }
-.dusk-roster-tasks button[aria-pressed='true'], .dusk-roster-tasks button:hover { color: var(--dusk-ink); background: var(--dusk-raised); }
-.dusk-roster-tasks [data-running='true']::after { content: ' · 进行中'; color: var(--dusk-primary); }
+.dusk-conversation-head { grid-column: 1 / -1; min-width:0; }
+.dusk-roster-tasks { display:flex;align-items:center;gap:6px;overflow-x:auto;scrollbar-width:thin;padding:6px 22px; border-bottom:1px solid var(--dusk-line);background:var(--dusk-surface); }
+.dusk-roster-tasks button,.dusk-task-chip { display:inline-flex;align-items:center; flex:none; border-radius:9px;white-space:nowrap; font-size:12px; color:var(--dusk-muted); }
+.dusk-roster-tasks button {gap:6px; padding:6px 9px;}
+.dusk-roster-tasks :is(.dusk-root-tab[aria-pressed=true],.dusk-task-chip[data-selected],button:hover) {background:var(--dusk-raised);color:var(--dusk-primary);}
+.dusk-roster-tasks b {font-weight:550;color:var(--dusk-ink);max-width:112px;overflow:hidden;text-overflow:ellipsis;}
+.dusk-roster-tasks small {font-size:11px;}
+.dusk-task-chip {border:1px solid var(--dusk-line);}
+.dusk-task-chip[data-selected] {border-color:var(--dusk-primary);}
+.dusk-task-chip[data-error] :is(svg,small) {color:var(--destructive);}
+.dusk-roster-tasks .dusk-hide-task {padding:6px 5px;margin-right:2px;}
+.dusk-root-tab {position:sticky;left:0;z-index:1;background:var(--dusk-surface);}
 .dusk-member-live-panel { flex: none; padding: 7px 32px 9px; min-width: 0; }
 .dusk-member-live-panel h2 { margin: 0 0 4px; font-size: 12px; font-weight: 600; color: var(--dusk-ink); }
 .dusk-member-live-panel h2 span { margin-inline-start: 8px; color: var(--dusk-muted); font-weight: 400; }

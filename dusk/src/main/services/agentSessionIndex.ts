@@ -379,6 +379,16 @@ export class AgentSessionIndex {
     return current && isSameGeneration(current.identity, identity) ? current.model : undefined;
   }
 
+  /** 批量派单前的预检。实际启动仍由 reserveChild 在同一代内逐个占位。 */
+  duskCapacity(parent: SessionIdentity): number {
+    const session = this.sessions.get(parent.sessionId);
+    if (!session || !isSameGeneration(session.identity, parent)) return 0;
+    return Math.max(
+      0,
+      DUSK_CLUSTER_MEMBER_LIMIT - session.coworkers.size - this.parentReservations(parent).length
+    );
+  }
+
   reserveChild(
     parent: SessionIdentity,
     typeKey: AgentTypeKey,

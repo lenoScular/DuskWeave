@@ -237,7 +237,7 @@ import {
   writeDetachedTasksManifest,
 } from './detachedTasksManifest';
 import { omitNamedTools } from './disallowedTools';
-import { createDuskClusterTool } from './duskClusterTool';
+import { createDuskClusterTool, duskDelegationGuard } from './duskClusterTool';
 import { createNormalizedEditTool } from './editTool';
 import { type CompactCancel, formatCompactCancel, takeCompactCancel } from './ensoCompact/cancel';
 import type { EnsoCompactOptions } from './ensoCompact/types';
@@ -693,6 +693,7 @@ function sessionAgentsFilesOverride(
 function createSessionResourceLoader(options: {
   branchContext: InlineExtension;
   mind?: InlineExtension;
+  duskGuard?: InlineExtension;
   silentTurnRecovery: InlineExtension;
   oauthPoolRecovery?: InlineExtension;
   cwd: string;
@@ -754,6 +755,7 @@ function createSessionResourceLoader(options: {
     ...(skillPaths.length > 0 ? { additionalSkillPaths: skillPaths } : {}),
     // noExtensions 只挡磁盘上的项目/全局扩展；inline factory 不受影响，图片修剪对所有会话生效
     extensionFactories: [
+      ...(options.duskGuard ? [options.duskGuard] : []),
       ...(options.codemode ? [options.codemode] : []),
       ...(options.oauthPoolRecovery ? [options.oauthPoolRecovery] : []),
       ...(options.mind ? [options.mind] : []),
@@ -2773,6 +2775,9 @@ export class SessionSupervisor {
     const reminders = new SystemReminderRegistry();
     const persona: PersonaHolder | undefined = systemPrompt ? { current: systemPrompt } : undefined;
     const resourceLoader = createSessionResourceLoader({
+      ...(duskClusterTools && !botMode && !secretaryMode && !remote
+        ? { duskGuard: duskDelegationGuard }
+        : {}),
       branchContext: this.branchContextExtension(() => managedRef),
       ...(!botMode && !secretaryMode && !remote
         ? { mind: mindExtension(this.restartDataDir(), sessionId) }

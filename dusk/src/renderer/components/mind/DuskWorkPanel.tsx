@@ -74,11 +74,18 @@ export function DuskWorkPanel({
           )}
           <div className="dm-row">
             <h3>{current.cluster}</h3>
-            <span className="dm-pill ml-auto">{phaseLabels[phase]}</span>
+            <span className="dm-pill ml-auto">
+              {phase === 'error' && !jobs.length ? '分工失败' : phaseLabels[phase]}
+            </span>
           </div>
           <p className="dm-note">
             {current.speaker} · 代表　{new Date(current.at).toLocaleTimeString()} 更新
           </p>
+          {phase === 'planning' && current.stage === 'progress' && (
+            <p className="dm-note" role="status">
+              {current.text}
+            </p>
+          )}
           {jobs.length > 0 && (
             <Members
               jobs={jobs}
@@ -104,7 +111,11 @@ export function DuskWorkPanel({
             <div className="dm-box mt-3">
               <h3>
                 <MessageSquareText />
-                {phase === 'direct' ? '代表自答 · 无成员验收' : '代表反馈'}
+                {phase === 'error' && !jobs.length
+                  ? '未启动成员'
+                  : phase === 'direct'
+                    ? '代表自答 · 无成员验收'
+                    : '代表反馈'}
               </h3>
               <div className="my-2">
                 <Markdown text={current.text} />

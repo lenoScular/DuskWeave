@@ -61,6 +61,7 @@ const ACTIVITY_MAX_WIDTH_PERCENT = 80;
 export interface DuskConversationActions {
   entries?: readonly import('@shared/types/agent').AgentSessionCustomEntry[];
   panelMemory?: PanelMemory;
+  tasks?: (memory: PanelMemory, open: (run: string, member?: string) => void) => ReactNode;
   recent?: (
     rename: (name: string, save: (next: string) => void) => void,
     view: ActivityTab | null
@@ -132,6 +133,11 @@ export function DuskConversation({
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
   const [view, setView] = useState<ActivityTab | null>(memory.view ?? null);
   const [progressRequest, showProgress] = useState(0);
+  function openProgress(run: string, member?: string) {
+    memory.work = { run, member, notes: false };
+    showProgress((n) => n + 1);
+    setView('work');
+  }
   const lastActivityView = useRef<ActivityTab>(memory.last ?? 'partners');
   const [designView, setDesignView] = useState<DesignView>(memory.designView ?? 'list');
   const [preview, setPreview] = useState<FilePanelPreview | undefined>(memory.preview);
@@ -343,56 +349,59 @@ export function DuskConversation({
       data-canvas-open={canvasOpen || undefined}
       data-markdown-open={filePreviewOpen || undefined}
     >
-      <header
-        className="dusk-start-header dusk-conversation-header drag-region"
-        data-enso="title-bar"
-      >
-        {actions.recent?.(startRename, view)}
-        {!actions.recent && (
-          <>
-            <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
-              <ScopeIcon size={16} aria-hidden="true" />
-              {scope ?? '临时会话'}
-            </span>
-            <ChevronRight size={14} aria-hidden="true" />
-            <button
-              type="button"
-              className="dusk-conversation-rename no-drag"
-              aria-label="重命名当前会话"
-              title="重命名会话"
-              onClick={() => startRename(title, onRename)}
-            >
-              <span>{title}</span>
-              <Pencil size={14} aria-hidden="true" />
-            </button>
-            {working && (
-              <Loader2
-                size={14}
-                className="shrink-0 text-primary motion-safe:animate-spin"
-                aria-hidden="false"
-                role="img"
-                aria-label="工作中"
-              />
-            )}
-          </>
-        )}
-        <button
-          type="button"
-          className="dm-work-toggle no-drag"
-          aria-pressed={activeTab === 'work'}
-          onClick={() => (activeTab === 'work' ? closeActivity() : setView('work'))}
+      <div className="dusk-conversation-head">
+        <header
+          className="dusk-start-header dusk-conversation-header drag-region"
+          data-enso="title-bar"
         >
-          <ListChecks size={16} />
-          工作状态
-        </button>
-        <DuskActivityToggle
-          panelId={activityId}
-          open={activeTab !== null}
-          buttonRef={toggle}
-          onToggle={() => (activeTab ? closeActivity() : setView(lastActivityView.current))}
-        />
-        <WindowControls kind={actions.chromeKind} />
-      </header>
+          {actions.recent?.(startRename, view)}
+          {!actions.recent && (
+            <>
+              <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
+                <ScopeIcon size={16} aria-hidden="true" />
+                {scope ?? '临时会话'}
+              </span>
+              <ChevronRight size={14} aria-hidden="true" />
+              <button
+                type="button"
+                className="dusk-conversation-rename no-drag"
+                aria-label="重命名当前会话"
+                title="重命名会话"
+                onClick={() => startRename(title, onRename)}
+              >
+                <span>{title}</span>
+                <Pencil size={14} aria-hidden="true" />
+              </button>
+              {working && (
+                <Loader2
+                  size={14}
+                  className="shrink-0 text-primary motion-safe:animate-spin"
+                  aria-hidden="false"
+                  role="img"
+                  aria-label="工作中"
+                />
+              )}
+            </>
+          )}
+          <button
+            type="button"
+            className="dm-work-toggle no-drag"
+            aria-pressed={activeTab === 'work'}
+            onClick={() => (activeTab === 'work' ? closeActivity() : setView('work'))}
+          >
+            <ListChecks size={16} />
+            工作状态
+          </button>
+          <DuskActivityToggle
+            panelId={activityId}
+            open={activeTab !== null}
+            buttonRef={toggle}
+            onToggle={() => (activeTab ? closeActivity() : setView(lastActivityView.current))}
+          />
+          <WindowControls kind={actions.chromeKind} />
+        </header>
+        {actions.tasks?.(memory, openProgress)}
+      </div>
       <section className="dusk-conversation-main" aria-label="会话">
         {actions.recent && (
           <div className="dusk-session-crumbs">
@@ -422,13 +431,7 @@ export function DuskConversation({
           </div>
         )}
         <ConversationFilePanelContext.Provider value={openFileInPanel}>
-          <DuskProgressContext.Provider
-            value={(run) => {
-              memory.work = { run, notes: false };
-              showProgress((n) => n + 1);
-              setView('work');
-            }}
-          >
+          <DuskProgressContext.Provider value={openProgress}>
             {children}
           </DuskProgressContext.Provider>
         </ConversationFilePanelContext.Provider>
@@ -568,6 +571,13 @@ export function DuskConversation({
                   ]
                     .filter(Boolean)
                     .join(' · ');
+                  const memberLabel = [
+                    settings?.members?.model?.modelId,
+                    settings?.members?.thinkingLevel &&
+                      `思考：${DUSK_THINKING_LABELS[settings.members.thinkingLevel]}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ');
                   return (
                     <div
                       key={party.id}
@@ -585,10 +595,29 @@ export function DuskConversation({
                                 ? '传奇 · 会话主控'
                                 : '传奇 · 独立发言'}
                           </small>
-                          {configLabel && (
-                            <small className="dusk-partner-model-summary" title={configLabel}>
-                              {configLabel}
-                            </small>
+                          {party.kind === 'cluster' && settings?.members ? (
+                            <>
+                              <small
+                                className="dusk-partner-model-summary"
+                                title={configLabel || '沿用默认'}
+                              >
+                                代表：{configLabel || '沿用默认'}
+                              </small>
+                              <small
+                                className="dusk-partner-model-summary"
+                                title={memberLabel || '沿用默认'}
+                              >
+                                成员：{memberLabel || '沿用默认'}
+                                {settings.byMember &&
+                                  ` · ${Object.keys(settings.byMember).length} 人单独设置`}
+                              </small>
+                            </>
+                          ) : (
+                            configLabel && (
+                              <small className="dusk-partner-model-summary" title={configLabel}>
+                                {configLabel}
+                              </small>
+                            )
                           )}
                         </div>
                       </div>
@@ -779,6 +808,9 @@ export function DuskConversation({
             partner.id === team.leaderId || (team.modelExplicit && partner.kind === 'legend')
               ? conversationModel
               : (duskActor(partner)?.model ?? partner.model ?? conversationModel)
+          }
+          inheritedMemberModel={
+            team.modelExplicit ? conversationModel : (partner.model ?? conversationModel)
           }
           onClose={() => setConfiguring(undefined)}
           onSave={(value) =>

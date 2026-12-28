@@ -31,6 +31,7 @@ import type { DefaultModelRef } from '../defaultModel';
 import { type DuskFlow, isDuskFlow } from '../duskFlow';
 import { isDuskReceiptFiles } from '../duskReceiptFiles';
 import { parseDuskReviewImages } from '../duskReviewImages';
+import { type DuskWriting, parseDuskWriting } from '../duskWriting';
 import type { ExitKind } from '../exitInterrupt';
 import { parsePluginArtifactInfo } from '../extensionPlugins/artifacts';
 import type {
@@ -727,7 +728,7 @@ export type AgentServiceResult<T> =
 
 export type AgentControlToolRequest =
   | { operation: 'dusk-cluster-list' }
-  | { operation: 'dusk-cluster-delegate'; clusterId: string; task: string }
+  | { operation: 'dusk-cluster-delegate'; clusterId: string; task: string; writing?: DuskWriting }
   | {
       operation: 'spawn';
       mode: AgentMode;
@@ -824,18 +825,22 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
   const parsers = {
     'dusk-cluster-list': (value: Record<string, unknown>): AgentControlToolRequest | null =>
       hasExactKeys(value, ['operation']) ? { operation: 'dusk-cluster-list' } : null,
-    'dusk-cluster-delegate': (value: Record<string, unknown>): AgentControlToolRequest | null =>
-      hasExactKeys(value, ['operation', 'clusterId', 'task']) &&
-      isUuid(value.clusterId) &&
-      typeof value.task === 'string' &&
-      value.task.trim().length > 0 &&
-      value.task.length <= 12000
+    'dusk-cluster-delegate': (value: Record<string, unknown>): AgentControlToolRequest | null => {
+      const writing = value.writing === undefined ? undefined : parseDuskWriting(value.writing);
+      return writing !== null &&
+        hasOnlyKeys(value, ['operation', 'clusterId', 'task', 'writing']) &&
+        isUuid(value.clusterId) &&
+        typeof value.task === 'string' &&
+        value.task.trim().length > 0 &&
+        value.task.length <= 12000
         ? {
             operation: 'dusk-cluster-delegate',
             clusterId: value.clusterId,
             task: value.task.trim(),
+            ...(writing ? { writing } : {}),
           }
-        : null,
+        : null;
+    },
     spawn: (value: Record<string, unknown>): AgentControlToolRequest | null => {
       return hasOnlyKeys(value, [
         'operation',

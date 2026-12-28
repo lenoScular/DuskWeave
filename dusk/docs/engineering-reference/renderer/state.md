@@ -182,6 +182,8 @@ renderer 侧的 `messages` 不可依赖。
 
 顶部「最近打开」不是最近活跃排序。`DuskWelcome` 仅按本窗口实际选中的根会话维护标签，固定和关闭均不改侧栏或任务。`DuskConversation` 切换时仍卸载；`PanelMemory` 只留页签、宽度和阅读/画布定位，不留正文、授权框和引擎租约。恢复时重新核对所属项目、目录与浏览器页归属；收起的画布不能因切回会话而后台重建。
 
+第二行任务栏独立于根会话标签。以 `flow.runId`、成员 ID 和 `agent-dispatch` 的子会话标识及代际关联，未实际启动的代表/等待项打开对应分工，不伪造子会话。成员回收后可通过 `agent.readChildRun` 只读回看；收起标签不解雇、不删除成果。
+
 写入 `settings.json` 的内容由 persist 的 `partialize` 决定。因此：
 
 - **大段文本不要进 store** —— 指令文件内容存 `userData/instructions/<id>.md`，
