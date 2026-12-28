@@ -4,6 +4,10 @@ import { createContext, useContext } from 'react';
 export type OpenConversationFile = (rel: string) => void;
 
 export const ConversationFilePanelContext = createContext<OpenConversationFile | null>(null);
+export const DuskProgressContext = createContext<((run: string) => void) | null>(null);
+export function useDuskProgress() {
+  return useContext(DuskProgressContext);
+}
 
 export function useConversationFilePanel(): OpenConversationFile | null {
   return useContext(ConversationFilePanelContext);

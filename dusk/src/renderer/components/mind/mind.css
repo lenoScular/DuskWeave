@@ -90,6 +90,10 @@
 .dm-work-toggle[aria-pressed=true],.dm-work-toggle:hover {background:var(--dusk-raised);color:var(--dusk-primary);}
 .dusk-start-header .dm-work-toggle+.dusk-activity-toggle {margin-left:0;}
 .dm-work .dm-box {background:var(--tint);padding:13px;}
+.dm-work .dm-member-job {display:flex;align-items:center;min-width:0;gap:9px;margin:0;padding:8px;}
+.dm-work .dm-member-job b {max-width:26%;}
+.dm-work .dm-member-job .dusk-roster-stamp {width:30px;height:30px;}
+.dm-work .dm-member-job small {white-space:nowrap;}
 .dm-work button[role=checkbox] {color:var(--dusk-ink);}
 .dm-work button[role=checkbox] svg {color:var(--accent);}
 .dm-progress {height:4px;margin:9px 0 16px;background:var(--dusk-raised);border-radius:5px;overflow:hidden;}

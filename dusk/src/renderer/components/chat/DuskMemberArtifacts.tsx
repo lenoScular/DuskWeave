@@ -6,6 +6,7 @@ import {
   type DuskFileTarget,
   duskFileName,
 } from '@/components/app/DuskFilePreview';
+import { useConversationFilePanel } from '../app/conversationFilePanel';
 import { MarkdownLinkContext } from './Markdown';
 
 export function DuskMemberArtifacts({
@@ -16,6 +17,7 @@ export function DuskMemberArtifacts({
   files?: readonly string[];
 }) {
   const scope = useContext(MarkdownLinkContext);
+  const openFile = useConversationFilePanel();
   const [preview, setPreview] = useState<DuskFileTarget>();
   if (!images.length && !files.length) return null;
   return (
@@ -36,12 +38,14 @@ export function DuskMemberArtifacts({
             className="inline-flex max-w-full items-center gap-1.5 self-start rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-foreground hover:bg-accent"
             aria-label={`预览文件：${rel}`}
             onClick={() =>
-              setPreview({
-                kind: 'workspace',
-                conversationId: scope.conversationId,
-                projectId: scope.projectId,
-                rel,
-              })
+              openFile && /\.(?:txt|md|markdown)$/iu.test(rel)
+                ? openFile(rel)
+                : setPreview({
+                    kind: 'workspace',
+                    conversationId: scope.conversationId,
+                    projectId: scope.projectId,
+                    rel,
+                  })
             }
           >
             <FileText className="size-3.5 shrink-0" aria-hidden="true" />

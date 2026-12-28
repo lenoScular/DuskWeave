@@ -1,6 +1,7 @@
 import { agentTypeDisplayName } from '@shared/builtinAgents';
 import { conversationDotTone } from '@shared/conversationDotTone';
 import { scopedDefaultModels } from '@shared/defaultModel';
+import { forDuskMode } from '@shared/duskFlow';
 import {
   type DuskPartnerModel,
   duskActor,
@@ -55,6 +56,7 @@ import { insertComposerText, requestFocusComposer } from './composerMentionBridg
 import { routeComposerPayload } from './composerRouting';
 import { DuskContextAnalysis } from './DuskContextAnalysis';
 import { DuskMemberActivity } from './DuskMemberActivity';
+import { DuskWritingMode, type WritingChoice } from './DuskWritingMode';
 import { showDuskConversationCover } from './duskChatPresentation';
 import { GoalBar } from './GoalBar';
 import { MarkdownLinkContext } from './Markdown';
@@ -98,6 +100,7 @@ const pickSuggestion = (prompt: string) => {
 export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   const { t } = useI18n();
   const [invitationFor, setInvitationFor] = useState<string>();
+  const [choice, choose] = useState<{ id: string; mode: WritingChoice }>();
   const [references, setReferences] = useState<{ id: string; rows: MindRow[] }>();
   const [designRequest, setDesignRequest] = useState<{
     id: string;
@@ -132,6 +135,9 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     (state) => state.conversations[chrome?.parentId ?? '']?.coworkerIds
   );
   const rosterConfig = useSettingsStore((state) => state.duskRoster);
+  const clusterEntries = useSessionsStore((state) =>
+    dusk && chrome?.parentId ? state.conversations[chrome.parentId]?.customEntries : undefined
+  );
   const parentTeam = useSessionsStore(
     (state) => state.conversations[chrome?.parentId ?? '']?.duskTeam
   );
@@ -179,6 +185,10 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     selectChatCandidateConversations(state.conversations)
   );
   const parentId = chrome?.parentId;
+  useEffect(() => {
+    setDesignRequest((previous) => (previous?.id === parentId ? previous : undefined));
+    setInvitationFor((previous) => (previous === parentId ? previous : undefined));
+  }, [parentId]);
   const parentProjectId = chrome?.parentProjectId;
   const chatCandidates = useMemo(
     () =>
@@ -435,6 +445,8 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     leader?.name ??
     (!parentTeam ? presets.find((entry) => entry.id === parentPreset)?.name : undefined);
   const duskTask = Boolean(dusk && chrome.displayedParentId);
+  const mode: WritingChoice =
+    dusk && !duskTask && choice?.id === chrome.id ? choice.mode : { kind: 'auto' };
   const quotes = dusk && !duskTask && references?.id === chrome.id ? references.rows : [];
   function updateLeaderModel(change: DuskPartnerModel) {
     if (!parentId || !leader) return;
@@ -461,13 +473,26 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     }
 
     const address = parseDuskAddress(payload.text, present);
-    if (!payload.recipient && !address.addressed) return;
-    const typeKey = payload.recipient?.typeKey;
+    const directed = Boolean(payload.recipient || address.addressed);
+    const selected =
+      !directed && mode.kind === 'team' && !payload.text.trimStart().startsWith('/')
+        ? mode.target
+        : undefined;
+    if (!directed && !selected) return;
+    if (selected && quotes.length) {
+      addToast({
+        type: 'error',
+        title: '未发送',
+        description: '引用的历史原文仅可发送给主控，请移除引用或切换为自动。',
+      });
+      return Promise.resolve(false);
+    }
+    const typeKey = selected ? `dusk:${selected}` : payload.recipient?.typeKey;
     const party = typeKey
       ? present.find((entry) => `dusk:${entry.id}` === typeKey)
       : present.find((entry) => entry.id === (address.addressed ? address.id : null));
     const text = payload.recipient ? payload.text : address.text;
-    if (!party || !duskActor(party)) {
+    if (!party || !duskActor(party) || (selected && party.kind !== 'cluster')) {
       addToast({
         type: 'error',
         title: '未发送',
@@ -486,7 +511,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       .dispatchAgent(
         `dusk:${party.id}`,
         {
-          text: text.trim() || '请查看附件。',
+          text: forDuskMode(text.trim() || '请查看附件。', selected ? 'team' : 'auto'),
           images: payload.images,
           fileMentions: payload.mentions.flatMap((mention) =>
             mention.kind === 'file' ? [{ id: mention.id, relativePath: mention.relativePath }] : []
@@ -495,6 +520,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
         parentSelectedModel
       )
       .then((result) => {
+        if (result.accepted) choose((current) => (current === choice ? undefined : current));
         if (!result.accepted)
           addToast({ type: 'error', title: '任务没有发送', description: result.message });
         return result.accepted;
@@ -822,6 +848,14 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               }
               toolbar={
                 <>
+                  {dusk && !duskTask && (
+                    <DuskWritingMode
+                      mode={mode}
+                      hasLeader={Boolean(leader)}
+                      clusters={present.filter((p) => p.kind === 'cluster' && duskActor(p))}
+                      onChange={(next) => choose({ id: chrome.id, mode: next })}
+                    />
+                  )}
                   {!chrome.displayedParentId && (
                     <>
                       {!dusk && (
@@ -882,7 +916,9 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               onSend={(payload) => {
                 if (
                   dusk &&
-                  (payload.recipient || parseDuskAddress(payload.text, present).addressed)
+                  (payload.recipient ||
+                    parseDuskAddress(payload.text, present).addressed ||
+                    (mode.kind === 'team' && !payload.text.trimStart().startsWith('/')))
                 )
                   return false;
                 if (dusk && parentTeam && !team.leaderId) {
@@ -923,11 +959,14 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
                     // 发送后强制回到跟随（ref-chat-b 的 post-submit scroll）
                     timelineRef.current?.scrollToBottom();
                     const attach = quotes.length > 0 && !text.trimStart().startsWith('/');
+                    const outgoing = forDuskMode(text, mode.kind);
+                    const direct = outgoing !== text;
+                    if (direct) choose(undefined);
                     if (attach) setReferences(undefined);
                     void useSessionsStore
                       .getState()
                       .send(
-                        attach ? quoteRows(text, quotes) : text,
+                        attach ? quoteRows(outgoing, quotes) : outgoing,
                         {
                           providerId: selectedProviderId,
                           modelId: effectiveModelId,
@@ -937,6 +976,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
                         attach ? chrome.id : undefined
                       )
                       .then((error) => {
+                        if (error && direct) choose((current) => current ?? choice);
                         if (error && attach)
                           setReferences((previous) => previous ?? { id: chrome.id, rows: quotes });
                       });
@@ -957,7 +997,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     const id = chrome.parentId;
     return (
       <DuskConversation
-        key={id}
+        key={JSON.stringify([id, project?.id])}
         sessionId={id}
         openDesignRequest={designRequest?.id === id ? designRequest : undefined}
         scope={project && project.kind !== 'scratch' ? projectDisplayName(project) : undefined}
@@ -971,7 +1011,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
         inviting={invitationFor === id}
         onInviteOpen={(open) => setInvitationFor(open ? id : undefined)}
         locked={chrome.spawning || running || chrome.parentHasRunningChild}
-        actions={dusk}
+        actions={{ ...dusk, entries: clusterEntries }}
         canvasModel={
           selectedProviderId && effectiveModelId
             ? { providerId: selectedProviderId, modelId: effectiveModelId }

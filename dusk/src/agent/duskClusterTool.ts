@@ -1,4 +1,5 @@
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
+import { directTag } from '@shared/duskFlow';
 import { parseDuskReviewImages } from '@shared/duskReviewImages';
 import { toolParameters } from '@shared/tools/portableSchema';
 import {
@@ -45,7 +46,7 @@ export function createDuskClusterTool(
       additionalProperties: false,
     }),
     prepareArguments: normalized as ToolDefinition['prepareArguments'],
-    async execute(_id, value, signal) {
+    async execute(_id, value, signal, _onUpdate, ctx) {
       const fields = normalized(value);
       const request = parseAgentControlToolRequest({
         ...fields,
@@ -53,6 +54,17 @@ export function createDuskClusterTool(
           typeof fields.operation === 'string' ? `dusk-cluster-${fields.operation}` : undefined,
       });
       if (!request) throw new Error('请使用 list，或携带集群 ID 和任务调用 delegate。');
+      if (request.operation === 'dusk-cluster-delegate') {
+        const latest = ctx.sessionManager
+          ?.getBranch()
+          .findLast((e) => e.type === 'message' && e.message.role === 'user');
+        if (latest?.type === 'message' && latest.message.role === 'user') {
+          const content = latest.message.content;
+          const text =
+            typeof content === 'string' ? content : content.find((c) => c.type === 'text')?.text;
+          if (text?.startsWith(directTag)) throw new Error('本条要求主控直接写，不委托集群。');
+        }
+      }
       const result = await invoke(request, signal);
       if (!result.ok) throw new Error(result.error);
       const payload = result.value;

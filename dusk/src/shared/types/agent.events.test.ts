@@ -107,6 +107,32 @@ describe('custom entry and snapshot projection', () => {
     };
     expect(parseAgentSessionCustomEntry(marker)).toEqual(marker);
     expect(parseAgentSessionCustomEntry(note)).toEqual(note);
+    const step = {
+      memberId: speaker.id,
+      name: '主笔',
+      task: '写初稿',
+      status: 'running',
+      optional: false,
+      after: [],
+    };
+    const progress = {
+      ...note,
+      stage: 'progress',
+      flow: { runId: note.id, jobs: [step], phase: 'working' },
+    };
+    expect(parseAgentSessionCustomEntry(progress)).toEqual(progress);
+    for (const jobs of [
+      [{ ...step, optional: 1 }],
+      [{ ...step, status: 'lie' }],
+      [step, step],
+      [{ ...step, after: [step.memberId] }],
+      [{ ...step, tools: 'all' }],
+    ]) {
+      expect(
+        parseAgentSessionCustomEntry({ ...progress, flow: { ...progress.flow, jobs } })
+      ).toBeNull();
+    }
+    expect(parseAgentSessionCustomEntry({ ...note, stage: 'progress' })).toBeNull();
     expect(parseAgentSessionCustomEntry({ ...note, speakerId: speaker.id })).toEqual({
       ...note,
       speakerId: speaker.id,

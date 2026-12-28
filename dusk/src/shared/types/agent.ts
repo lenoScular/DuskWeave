@@ -28,6 +28,7 @@ import {
 } from '../capabilities/types';
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
 import type { DefaultModelRef } from '../defaultModel';
+import { type DuskFlow, isDuskFlow } from '../duskFlow';
 import { isDuskReceiptFiles } from '../duskReceiptFiles';
 import { parseDuskReviewImages } from '../duskReviewImages';
 import type { ExitKind } from '../exitInterrupt';
@@ -1235,7 +1236,8 @@ export type AgentSessionCustomEntry =
       cluster: string;
       speaker: string;
       speakerId?: string;
-      stage: 'request' | 'plan' | 'summary' | 'review' | 'error';
+      stage: 'request' | 'plan' | 'summary' | 'review' | 'error' | 'progress';
+      flow?: DuskFlow;
       text: string;
       at: number;
     }
@@ -3635,7 +3637,19 @@ const agentSessionCustomEntryParsers = {
       : null;
   },
   'dusk-cluster-note': (value: Record<string, unknown>): AgentSessionCustomEntry | null =>
-    hasOnlyKeys(value, ['kind', 'id', 'cluster', 'speaker', 'speakerId', 'stage', 'text', 'at']) &&
+    hasOnlyKeys(value, [
+      'kind',
+      'id',
+      'cluster',
+      'speaker',
+      'speakerId',
+      'stage',
+      'text',
+      'at',
+      'flow',
+    ]) &&
+    (value.flow === undefined || isDuskFlow(value.flow)) &&
+    (value.stage !== 'progress' || value.flow !== undefined) &&
     (value.speakerId === undefined || isUuid(value.speakerId)) &&
     isUuid(value.id) &&
     isNonEmptyString(value.cluster) &&
@@ -3644,6 +3658,7 @@ const agentSessionCustomEntryParsers = {
     value.speaker.length <= 120 &&
     (value.stage === 'request' ||
       value.stage === 'plan' ||
+      value.stage === 'progress' ||
       value.stage === 'summary' ||
       value.stage === 'review' ||
       value.stage === 'error') &&
@@ -3658,6 +3673,7 @@ const agentSessionCustomEntryParsers = {
           speaker: value.speaker,
           ...(value.speakerId ? { speakerId: value.speakerId } : {}),
           stage: value.stage,
+          ...(value.flow ? { flow: value.flow } : {}),
           text: value.text,
           at: value.at,
         }

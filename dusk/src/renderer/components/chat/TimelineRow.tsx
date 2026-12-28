@@ -3,6 +3,7 @@ import { parseBotInjectedMessage } from '@shared/bots/injectedMessage';
 import { stripBotNotesUpdate } from '@shared/bots/notes';
 import { stripBrowserElementBlocks } from '@shared/browser/designAnnotation';
 import { isBtwIsolationPrompt } from '@shared/btw';
+import { directBody } from '@shared/duskFlow';
 import { interruptNotice } from '@shared/exitInterrupt';
 import { toLocalImageUrl } from '@shared/localImage';
 import { type PlanNoteKind, parsePlanMessage, splitPlanPrefix } from '@shared/planMode';
@@ -142,6 +143,7 @@ import { useSubagentRunsStore } from '@/stores/subagentRuns';
 import { PluginArtifactsCard } from '../../plugins/artifactViews';
 import { PluginIcon } from '../../plugins/PluginIcon';
 import { PluginMessageActions, PluginThinkingBody, PluginToolCardSlot } from '../../plugins/slots';
+import { useDuskProgress } from '../app/conversationFilePanel';
 import { splitQuotedText } from '../mind/traceLayout';
 import { ApprovalReviewBar } from './ApprovalReviewBar';
 import { AskUserResult } from './AskUserResult';
@@ -1416,7 +1418,9 @@ export const TimelineRow = memo(function TimelineRow({
     case 'user': {
       const fromMain = item.text ? isFromMainAgent(item.text) : false;
       const isCollapsed = item.collapsed === true;
-      const copyText = item.hostTaskWrapUp ? withoutTaskWrapUp(item.text) : item.text;
+      const direct = !secretarySession ? directBody(item.text) : undefined;
+      const shown = direct ?? item.text;
+      const copyText = item.hostTaskWrapUp ? withoutTaskWrapUp(shown) : shown;
       return (
         <div
           data-enso="message-user"
@@ -1430,9 +1434,14 @@ export const TimelineRow = memo(function TimelineRow({
               className="max-h-48 max-w-full rounded-lg border object-contain"
             />
           ))}
-          {item.text && (
+          {direct && (
+            <small className="rounded-md bg-muted px-2 py-0.5 text-muted-foreground">
+              主控直接写
+            </small>
+          )}
+          {shown && (
             <UserText
-              text={item.text}
+              text={shown}
               searchQuery={searchQuery}
               activeNth={activeNth}
               thumbnails={item.images.length}
@@ -1698,14 +1707,16 @@ function ResumedReplyRow({
 
 function SessionCustomRow({ entry }: { entry: AgentSessionCustomEntry }) {
   const { t } = useI18n();
+  const openProgress = useDuskProgress();
   if (entry.kind === 'oauth-account-selected') return <OauthAccountRow entry={entry} />;
   if (entry.kind === 'dusk-chat-speaker') return null;
   if (entry.kind === 'dusk-cluster-note') {
+    if (entry.stage === 'progress') return null;
     const labels = {
       request: '收到委托',
       plan: '决定分工',
       summary: '汇总答复',
-      review: '呈交传奇验收',
+      review: entry.flow?.phase === 'direct' ? '代表自答' : '代表验收结果',
       error: '协作未完成',
     };
     return (
@@ -1713,6 +1724,17 @@ function SessionCustomRow({ entry }: { entry: AgentSessionCustomEntry }) {
         {entry.stage === 'request' ? (
           <p className="pl-[50px] text-xs text-muted-foreground">
             {entry.speaker} · {entry.cluster} · {labels[entry.stage]}
+            {openProgress && entry.flow && (
+              <button
+                type="button"
+                className="ml-3 text-primary hover:underline"
+                onClick={() => {
+                  if (entry.flow) openProgress(entry.flow.runId);
+                }}
+              >
+                查看分工 →
+              </button>
+            )}
           </p>
         ) : (
           <DuskChatLine

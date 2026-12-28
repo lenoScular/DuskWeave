@@ -44,8 +44,10 @@ import {
 } from '@/stores/settings/sidebarOrderStorage';
 import { DuskActivityToggle } from './DuskConversationActivity';
 import { type DuskConfigTab, DuskModels } from './DuskModels';
+import { DuskRecentBar } from './DuskRecentBar';
 import { DuskRosterPage } from './DuskRosterPage';
 import { DuskSessionActions } from './DuskSessionActions';
+import { type CloseKind, closeTabs, type RecentTab, reconcileTabs } from './duskRecent';
 import { UpdateButton } from './UpdateButton';
 import { useDuskSidebarSort } from './useDuskSidebarSort';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
@@ -103,6 +105,63 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
   );
   const folder = folders.find((p) => p.id === folderId);
   const scope = folder ? projectDisplayName(folder) : '暮色工作台';
+  const [recent, setRecent] = useState<RecentTab[]>([]);
+  const currentId = active?.parentId ?? active?.id;
+  const tabs = reconcileTabs(recent, ready ? currentId : undefined, (id) => {
+    const row = conversations[id];
+    if (!row || row.parentId || row.btwParentId || row.archived || archived.has(row.projectId))
+      return;
+    const project = projects.find((p) => p.id === row.projectId);
+    if (!project || project.kind === 'secretary' || (project.kind === 'scratch' && !scratchEnabled))
+      return;
+    return project.id;
+  });
+  if (tabs !== recent) setRecent(tabs);
+  const currentTab = tabs.find((t) => t.id === currentId);
+
+  function openSession(id: string) {
+    void perform(async () => {
+      await useSessionsStore.getState().selectConversation(id);
+      setFolderId(undefined);
+      setShowHome(false);
+      setShowModels(false);
+      setShowRoster(false);
+    }, '打开会话失败');
+  }
+
+  function closeRecent(id: string, kind: CloseKind) {
+    void perform(async () => {
+      const next = closeTabs(tabs, id, kind);
+      if (!next.tabs.some((t) => t.id === currentId)) {
+        if (next.fallback) await useSessionsStore.getState().selectConversation(next.fallback);
+        else setShowHome(true);
+      }
+      setRecent(next.tabs);
+    }, '切换会话失败');
+  }
+
+  function describe(id: string) {
+    const row = conversations[id];
+    const project = projects.find((p) => p.id === row?.projectId);
+    const working =
+      row?.spawning ||
+      row?.status === 'running' ||
+      row?.coworkerIds?.some((childId) => {
+        const child = conversations[childId];
+        return (
+          child &&
+          !child.ended &&
+          (child.spawning ||
+            child.status === 'running' ||
+            child.backgroundTasks?.some((task) => task.status === 'running'))
+        );
+      });
+    return {
+      title: row?.title || '新会话',
+      scope: project && project.kind !== 'scratch' ? projectDisplayName(project) : '临时会话',
+      working,
+    };
+  }
   const icons = { size: 16, 'aria-hidden': true } as const;
 
   async function perform(action: () => Promise<void>, failure: string) {
@@ -216,20 +275,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
         : project
           ? projectDisplayName(project)
           : '会话历史';
-      const title = conversation?.title || '新会话';
-      const working =
-        conversation?.spawning ||
-        conversation?.status === 'running' ||
-        conversation?.coworkerIds?.some((childId) => {
-          const child = conversations[childId];
-          return (
-            child &&
-            !child.ended &&
-            (child.spawning ||
-              child.status === 'running' ||
-              child.backgroundTasks?.some((task) => task.status === 'running'))
-          );
-        });
+      const { title, working } = describe(id);
       return (
         <li key={id} className="dusk-session-entry" {...drag.target}>
           <button
@@ -238,15 +284,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
             className="dusk-session-row"
             title={title}
             aria-current={active?.id === id ? 'true' : undefined}
-            onClick={() =>
-              void perform(async () => {
-                await useSessionsStore.getState().selectConversation(id);
-                setFolderId(undefined);
-                setShowHome(false);
-                setShowModels(false);
-                setShowRoster(false);
-              }, '打开会话失败')
-            }
+            onClick={() => openSession(id)}
           >
             {working ? (
               <Loader2
@@ -519,6 +557,27 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
           <ChatView
             dusk={{
               chromeKind,
+              panelMemory: currentTab?.panel,
+              recent: currentTab
+                ? (rename, view) => (
+                    <DuskRecentBar
+                      tabs={tabs}
+                      active={currentTab.id}
+                      view={view}
+                      describe={describe}
+                      select={openSession}
+                      close={closeRecent}
+                      pin={(id) =>
+                        setRecent(tabs.map((t) => (t.id === id ? { ...t, pinned: !t.pinned } : t)))
+                      }
+                      rename={(id) =>
+                        rename(describe(id).title, (name) =>
+                          useSessionsStore.getState().renameConversation(id, name)
+                        )
+                      }
+                    />
+                  )
+                : undefined,
               onModels: openModelSettings,
               onMemory: () => {
                 setModelTab('memory');

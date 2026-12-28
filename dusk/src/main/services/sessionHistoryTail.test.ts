@@ -93,6 +93,42 @@ it('成员产物只来自当前轮内置生图回执，不采用正文或任意�
   ).toEqual({ text: '验收回执', images: [image] });
 });
 
+it('文稿仅来自本轮成功写入的全文，后续编辑让旧稿失效', () => {
+  const cwd = path.resolve('work');
+  const messages = [
+    { role: 'user', content: [] },
+    {
+      role: 'assistant',
+      content: [
+        {
+          type: 'toolCall' as const,
+          id: 'w',
+          name: 'write',
+          arguments: { path: '正文.md', content: '正文末句' },
+        },
+      ],
+    },
+    { role: 'toolResult', toolName: 'write', toolCallId: 'w', content: [] },
+  ];
+  expect(projectDuskMemberReply(messages, 'scratch', cwd)).toMatchObject({
+    written: [{ rel: '正文.md', content: '正文末句' }],
+  });
+  expect(
+    projectDuskMemberReply(
+      [
+        ...messages,
+        {
+          role: 'assistant',
+          content: [{ type: 'toolCall', id: 'e', name: 'edit', arguments: { path: '正文.md' } }],
+        },
+        { role: 'toolResult', toolCallId: 'e', toolName: 'edit', content: [] },
+      ],
+      'scratch',
+      cwd
+    ).written
+  ).toEqual([]);
+});
+
 it('成员交付仅收集成功调用确认的工作区文件，不采信模型自述或越界路径', () => {
   const tool = (id: string, name: string, file: string) => ({
     type: 'toolCall' as const,

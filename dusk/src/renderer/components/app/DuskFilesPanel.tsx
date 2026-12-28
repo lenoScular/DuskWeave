@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { DuskFilePreview, type DuskFileTarget } from './DuskFilePreview';
 import { DuskSessionArtifacts } from './DuskSessionArtifacts';
+import type { PanelMemory } from './duskRecent';
 
 type Scope = { conversationId: string; projectId: string };
 
@@ -24,6 +25,7 @@ export function DuskFilesPanel({
   title,
   scratch = false,
   working = false,
+  memory,
   onOpenMarkdown,
 }: {
   conversationId: string;
@@ -31,6 +33,7 @@ export function DuskFilesPanel({
   title?: string;
   scratch?: boolean;
   working?: boolean;
+  memory?: PanelMemory;
   onOpenMarkdown?: (target: { rel: string; name: string }) => void;
 }) {
   const [revision, setRevision] = useState(0);
@@ -96,6 +99,7 @@ export function DuskFilesPanel({
       <div className="min-h-0 flex-1 overflow-auto px-1.5 pb-2">
         <section aria-label={folderName}>
           <Directory
+            memory={memory}
             scope={{ conversationId, projectId }}
             rel=""
             depth={0}
@@ -124,6 +128,7 @@ export function DuskFilesPanel({
 }
 
 interface DirectoryProps {
+  memory?: PanelMemory;
   scope: Scope;
   rel: string;
   depth: number;
@@ -132,9 +137,9 @@ interface DirectoryProps {
   onOpen: (file: string) => void;
 }
 
-function Directory({ scope, rel, depth, revision, selected, onOpen }: DirectoryProps) {
+function Directory({ scope, rel, depth, revision, selected, onOpen, memory }: DirectoryProps) {
   const { conversationId, projectId } = scope;
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(memory?.folders?.has(rel) ?? false);
   const [result, setResult] = useState<FilesListResult>();
   const open = depth === 0 || expanded;
   // 刷新仅重读已展开的目录；不扫描未展开的项目子树。
@@ -177,6 +182,7 @@ function Directory({ scope, rel, depth, revision, selected, onOpen }: DirectoryP
           <li key={`${kind}:${child}`}>
             {kind === 'dir' ? (
               <Directory
+                memory={memory}
                 scope={scope}
                 rel={child}
                 depth={depth + 1}
@@ -212,7 +218,14 @@ function Directory({ scope, rel, depth, revision, selected, onOpen }: DirectoryP
           style={indent(depth - 1)}
           aria-expanded={expanded}
           title={rel}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => {
+            if (memory) {
+              memory.folders ??= new Set();
+              if (expanded) memory.folders.delete(rel);
+              else memory.folders.add(rel);
+            }
+            setExpanded(!expanded);
+          }}
         >
           <Arrow className="size-3 shrink-0" aria-hidden="true" />
           <Icon className="size-3.5 shrink-0 text-primary" aria-hidden="true" />

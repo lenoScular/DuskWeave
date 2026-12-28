@@ -402,6 +402,8 @@ describe('暮色受邀对象手工执行', () => {
         readReply: async () => ({
           text: '{"status":"ready_for_review","text":"已完成"}',
           images: [],
+          files: ['chapter.md'],
+          written: [{ rel: 'chapter.md', content: '完整结尾' }],
         }),
       });
     vi.useFakeTimers();
@@ -438,7 +440,11 @@ describe('暮色受邀对象手工执行', () => {
       }
       expect(
         (await jobs).every(
-          (job) => job.status === 'fulfilled' && job.value.status === 'ready_for_review'
+          (job) =>
+            job.status === 'fulfilled' &&
+            job.value.status === 'ready_for_review' &&
+            job.value.files?.[0] === 'chapter.md' &&
+            job.value.written?.[0]?.content === '完整结尾'
         )
       ).toBe(true);
       expect(fixture.dismissed).toHaveLength(10);

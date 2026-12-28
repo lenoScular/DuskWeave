@@ -24,6 +24,21 @@
   .dusk-conversation { transition: none; }
 }
 .dusk-conversation-main { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow: hidden; }
+.dusk-recents, .dusk-recent-tab, .dusk-recents button, .dusk-session-crumbs { display:flex; min-width:0; align-items:center; gap:6px; font-size:13px; }
+.dusk-recents { flex:1; container-type:inline-size; padding-right:10px; }
+.dusk-recents svg, .dusk-session-crumbs svg { flex:none; }
+.dusk-recents-list { flex:none; padding:6px; border-radius:9px; white-space:nowrap; }
+.dusk-recent-tab { height:35px; padding:0 5px 0 9px; border:1px solid transparent; border-radius:10px; max-width:149px; }
+.dusk-recent-tab svg { width:14px; height:14px; }
+.dusk-recent-tab:hover, .dusk-recents-list:hover, .dusk-tab-actions:hover { background:var(--dusk-raised); color:var(--dusk-primary); }
+.dusk-recent-tab[data-selected=true] { color:var(--dusk-primary); background:var(--dusk-raised); border-color:var(--dusk-line); font-weight:600; }
+.dusk-tab-name { flex:1; height:100%; }
+.dusk-tab-name span,.dusk-session-crumbs > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dusk-tab-actions { flex:none; width:21px; height:24px; justify-content:center; border-radius:5px; opacity:0; }
+.dusk-recent-tab:is(:hover,:focus-within,[data-selected=true]) .dusk-tab-actions { opacity:1; }
+.dusk-session-crumbs { flex:none; height:40px; padding:0 24px; color:var(--dusk-muted); }
+.dusk-session-crumbs > span { max-width:44%; }
+@container (max-width:340px) { .dusk-recents-list span { display:none; } }
 .dusk-start-header.dusk-conversation-header { grid-column: 1 / -1; min-width: 0; gap: 12px; }
 .dusk-start-header.dusk-conversation-header [data-window-controls] { margin-left: 0; }
 .dusk-start-header .dusk-activity-toggle { margin-left: auto; }

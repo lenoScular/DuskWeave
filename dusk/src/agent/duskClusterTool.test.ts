@@ -4,6 +4,30 @@ import { createDuskClusterTool } from './duskClusterTool';
 const clusterId = '80ed2689-a9b3-4a73-9000-d02010000004';
 
 describe('暮色集群工具', () => {
+  it('直接写只约束当前用户消息，阻止主控误派单，不沿用旧轮次偏好', async () => {
+    const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const tool = createDuskClusterTool(invoke);
+    const request = { operation: 'delegate', clusterId, task: '润色开篇' };
+    const branch = [
+      {
+        type: 'message',
+        message: {
+          role: 'user',
+          content: [{ type: 'text', text: '【本条：主控直接写，不委托集群】\n润色开篇' }],
+        },
+      },
+      { type: 'message', message: { role: 'assistant', content: [] } },
+    ];
+    const ctx = { sessionManager: { getBranch: () => branch } } as never;
+    await expect(tool.execute('id', request, undefined, undefined, ctx)).rejects.toThrow('直接写');
+    expect(invoke).not.toHaveBeenCalled();
+    branch.push({
+      type: 'message',
+      message: { role: 'user', content: [{ type: 'text', text: '请交给集群' }] },
+    });
+    await tool.execute('next', request, undefined, undefined, ctx);
+    expect(invoke).toHaveBeenCalledOnce();
+  });
   it('归一化后向 Main 传明确的集群标识和任务', async () => {
     const invoke = vi.fn(async () => ({ ok: true as const, value: { summary: '完成' } }));
     const tool = createDuskClusterTool(invoke);

@@ -180,6 +180,8 @@ renderer 侧的 `messages` 不可依赖。
 `dusk-session-order:<projectId>`，归档列表使用 `dusk-archived-session-order`。通过
 `sidebarOrderStorage` 读写 ID，不改 `sessions.order`、项目归属或最后活跃时间；搜索时只交换可见槽位。
 
+顶部「最近打开」不是最近活跃排序。`DuskWelcome` 仅按本窗口实际选中的根会话维护标签，固定和关闭均不改侧栏或任务。`DuskConversation` 切换时仍卸载；`PanelMemory` 只留页签、宽度和阅读/画布定位，不留正文、授权框和引擎租约。恢复时重新核对所属项目、目录与浏览器页归属；收起的画布不能因切回会话而后台重建。
+
 写入 `settings.json` 的内容由 persist 的 `partialize` 决定。因此：
 
 - **大段文本不要进 store** —— 指令文件内容存 `userData/instructions/<id>.md`，

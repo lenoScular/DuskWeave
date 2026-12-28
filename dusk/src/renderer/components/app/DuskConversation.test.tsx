@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DuskConversation } from './DuskConversation';
+import type { PanelMemory } from './duskRecent';
 
 vi.mock('@/components/chat/ModelPicker', () => ({
   resolvePickerCapabilities: () => ({ reasoning: true }),
@@ -57,6 +58,7 @@ const design = { id: 'a'.repeat(64), name: '双主题稿', relativePath: '双主
 let root: Root;
 let container: HTMLElement;
 const onInviteOpen = vi.fn();
+let memory: PanelMemory | undefined;
 
 beforeEach(() => {
   const { window } = parseHTML('<html><body><div id="root"></div></body></html>');
@@ -115,6 +117,7 @@ beforeEach(() => {
   container = window.document.getElementById('root') as unknown as HTMLElement;
   root = createRoot(container);
   onInviteOpen.mockClear();
+  memory = undefined;
 });
 
 afterEach(async () => {
@@ -146,7 +149,7 @@ async function render(
         locked={false}
         inviting={false}
         onInviteOpen={onInviteOpen}
-        actions={{ chromeKind: 'linux', onRoster: vi.fn(), onModels: vi.fn() }}
+        actions={{ chromeKind: 'linux', onRoster: vi.fn(), onModels: vi.fn(), panelMemory: memory }}
         onTeam={async () => null}
         onRename={vi.fn()}
       >
@@ -174,6 +177,79 @@ async function mouse(target: EventTarget, type: string, clientX: number) {
 }
 
 describe('会话面板', () => {
+  it('顶部切出后恢复文件、阅读位置和字号，不把正文存在面板里；关闭后返回仍收起', async () => {
+    const saved: PanelMemory = {};
+    memory = saved;
+    await render('原稿', false, 'p');
+    await act(async () => toggle()!.click());
+    await act(async () => activityTab('文件').click());
+    const click = async (selector: string) =>
+      act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+    await click('[title=docs]');
+    await click('[title="docs/结果.md"]');
+    const body = () => container.querySelector<HTMLElement>('.dusk-markdown-preview');
+    const reader = body()!;
+    reader.scrollTop = 125;
+    await act(async () => {
+      reader.dispatchEvent(new window.Event('scroll'));
+    });
+    memory = {};
+    await render('另一个', false, 'p');
+    expect(body()).toBeNull();
+    memory = saved;
+    await render('原稿', false, 'p');
+    expect(body()?.scrollTop).toBe(125);
+    expect(JSON.stringify(saved)).not.toContain('真实文件正文');
+    await click('[aria-label="放大正文"]');
+    const size = body()!.style.fontSize;
+    await act(async () => toggle()!.click());
+    memory = {};
+    await render('另一个', false, 'p');
+    memory = saved;
+    await render('原稿', false, 'p');
+    expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => toggle()!.click());
+    expect(body()?.style.fontSize).toBe(size);
+    expect(size).toBeTruthy();
+  });
+  it('缓存的 Vetta 稿件重开前重新核对目录，缺失时回到列表', async () => {
+    const saved: PanelMemory = {};
+    memory = saved;
+    await render('图', false, 'p', false, { target: '', sequence: 1 });
+    memory = {};
+    await render('文', false, 'p');
+    memory = saved;
+    await render('图', false, 'p');
+    expect(vetta()?.dataset.design).toBe(design.id);
+    memory = {};
+    await render('文', false, 'p');
+    vi.mocked(window.electronAPI.vettaDesign).mockResolvedValueOnce({ ok: true, value: [] });
+    memory = saved;
+    await render('图', false, 'p');
+    expect(vetta()).toBeNull();
+    expect(container.textContent).toContain('没有 .vetd');
+  });
+  it('回到已收起设计的标签，不在后台重新构建画布，直到用户重新展开', async () => {
+    memory = { last: 'design', view: null, designView: 'vetta', design: design.id };
+    await render('隐藏画布', false, 'p');
+    expect(vetta()).toBeNull();
+    expect(window.electronAPI.vettaDesign).not.toHaveBeenCalled();
+    await act(async () => toggle()!.click());
+    expect(vetta()?.dataset.design).toBe(design.id);
+  });
+  it('在设计列表切走后返回，不为已退出的画布重建隐藏租约', async () => {
+    memory = { last: 'design', view: 'design', designView: 'list', design: design.id };
+    await render('列表', false, 'project');
+    expect(designItem()).not.toBeNull();
+    expect(vetta()).toBeNull();
+  });
+  it('已关闭的浏览器页不会回退为其他页，切换后不恢复其他会话的页面', async () => {
+    memory = { view: 'browser', browserTab: 'other-tab' };
+    await render('浏览器会话', false, 'p');
+    expect(container.querySelector('[data-browser-tab]')?.getAttribute('data-browser-tab')).toBe(
+      'dusk-browser:浏览器会话'
+    );
+  });
   it('会话主控只能选在场的传奇，集群和未受邀传奇不出现在选项里', async () => {
     const { parties } = resolveDuskRoster({});
     await render('主控会话', false, undefined, false, undefined, {

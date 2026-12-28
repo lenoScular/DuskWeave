@@ -85,6 +85,7 @@ describe('暮色手工派发 Main 校验', () => {
       ok: true,
       prompt: expect.stringContaining('会话主控「云深」'),
     });
+    expect(duskRootPrompt('parent')).toMatchObject({ prompt: expect.stringContaining('一位主笔') });
     data.row = {};
     expect(duskRootPrompt('parent')).toEqual({ ok: true });
     data.row = { duskTeam: { invitedIds: [], leaderId: null } };

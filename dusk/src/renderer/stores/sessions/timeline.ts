@@ -1677,7 +1677,11 @@ export function buildTimeline(
   >[] = [];
   for (const entry of customEntries) {
     if (entry.kind === 'tool-batch-label') batchLabels.set(entry.callId, entry.label);
-    else if (entry.kind !== 'dusk-chat-speaker') rowEntries.push(entry);
+    else if (
+      entry.kind !== 'dusk-chat-speaker' &&
+      !(entry.kind === 'dusk-cluster-note' && entry.stage === 'progress')
+    )
+      rowEntries.push(entry);
   }
   const builtItems = buildMessageTimeline(
     messages,

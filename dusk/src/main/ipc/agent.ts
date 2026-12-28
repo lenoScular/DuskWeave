@@ -6,6 +6,7 @@ import { app, ipcMain, powerMonitor, type RendererContents } from '@platform';
 import { browserSessionKey } from '@shared/bots/browser';
 import { type ChildSessionIdentity, isUuid, type SessionIdentity } from '@shared/builtinAgents';
 import { conversationCwd } from '@shared/conversationCwd';
+import type { DuskFlow } from '@shared/duskFlow';
 import { duskActor } from '@shared/duskRoster';
 import type { InterruptedTurn } from '@shared/exitInterrupt';
 import type { PluginSessionStatus, SessionStatusPayload } from '@shared/extensionPlugins/events';
@@ -1769,7 +1770,7 @@ function startDuskClusterControl(
       identity,
       target,
       source,
-      { ...input, images: images.filter((image) => image !== null) },
+      { ...input, images: images.filter((image) => image !== null), manual: !callerSignal },
       active,
       signal
     ).finally(slot.release),
@@ -1780,7 +1781,7 @@ async function executeDuskCluster(
   identity: SessionIdentity,
   target: NonNullable<ReturnType<typeof readDuskDispatchTarget>>,
   source: NonNullable<ReturnType<ActiveConversationRegistry['resolveParentSource']>>,
-  { text: task, images }: { text: string; images: AttachedImage[] },
+  { text: task, images, manual }: { text: string; images: AttachedImage[]; manual: boolean },
   active: () => boolean,
   signal: AbortSignal
 ): Promise<AgentControlToolResponse> {
@@ -1792,6 +1793,7 @@ async function executeDuskCluster(
   const id = identity.sessionId;
   const { party: cluster, actor: representative, partnerModel } = target;
   const clusterId = cluster.id;
+  let flow: DuskFlow = { runId: randomUUID(), jobs: [], phase: 'planning' };
   const record = (stage: DuskClusterStage, speaker: string, text: string) => {
     if (
       !appendSessionCustomEntry(identity, {
@@ -1800,6 +1802,7 @@ async function executeDuskCluster(
         cluster: cluster.name,
         speaker,
         speakerId: representative.id,
+        flow: stage === 'error' ? { ...flow, phase: 'error' } : flow,
         stage,
         text: text.slice(0, 12_000),
         at: Date.now(),
@@ -1835,6 +1838,27 @@ async function executeDuskCluster(
     const rules = duskRoleNotes(cluster);
     if (persona === undefined || rules === undefined)
       throw new DuskClusterError('集群档案无法读取。');
+    const memberConfig = (memberId: string) => {
+      const resolved = resolveAgentTypeSpawnConfig(
+        `dusk:${memberId}`,
+        parent.selection,
+        credentials,
+        {
+          parentSessionId: id,
+          projectId: source.parentProjectId,
+          duskManual: true,
+          duskClusterId: clusterId,
+          duskPartnerModel: partnerModel ?? {},
+        }
+      );
+      if (!resolved.ok || !resolved.config || !resolved.expectedModel)
+        throw new Error('集群成员不可用。');
+      return {
+        config: resolved.config,
+        model: resolved.expectedModel,
+        tools: resolved.expectedToolIds ?? [],
+      };
+    };
     const result = await runDuskCluster(
       cluster,
       task,
@@ -1861,28 +1885,35 @@ async function executeDuskCluster(
         loadReviewImage: loadDuskClusterReviewImage,
         current,
         record,
-        runMember: async (member, memberTask, abort) => {
+        hasAttachments: images.length > 0,
+        manual,
+        progress: (phase, jobs) => {
+          const previous = flow.phase;
+          flow = { runId: flow.runId, jobs, phase };
+          if (phase === 'checking' || (phase === 'working' && previous === 'working'))
+            record('progress', representative.name, '更新分工进度');
+        },
+        suggest: async (member, memberTask, abort) => {
           if (!current() || abort.aborted) throw new Error('集群协作已停止。');
-          const resolved = resolveAgentTypeSpawnConfig(
-            `dusk:${member.id}`,
-            parent.selection,
-            credentials,
-            {
-              parentSessionId: id,
-              projectId: source.parentProjectId,
-              duskManual: true,
-              duskClusterId: clusterId,
-              duskPartnerModel: partnerModel ?? {},
-            }
-          );
-          if (!resolved.ok || !resolved.config || !resolved.expectedModel)
-            throw new Error('集群成员不可用。');
+          const { config } = memberConfig(member.id);
+          const notes = duskRoleNotes(member);
+          if (notes === undefined) throw new DuskClusterError('成员档案无法读取。');
+          return completeText({
+            systemPrompt: `你是${member.name}，职责：${member.role}。${notes}\n只给可选的简短文字建议，不能调用工具、写稿或声称核实过外部资料。`,
+            userText: memberTask,
+            candidates: [config.model],
+            maxTokens: 900,
+            timeoutMs: 90_000,
+            signal: abort,
+            reasoning: config.thinkingLevel,
+          });
+        },
+        runMember: async (member, memberTask, abort, draft) => {
+          if (!current() || abort.aborted) throw new Error('集群协作已停止。');
           return dispatchService!.runDuskMember({
             parent: identity,
             source,
-            config: resolved.config,
-            model: resolved.expectedModel,
-            tools: resolved.expectedToolIds ?? [],
+            ...memberConfig(member.id),
             task: memberTask,
             images,
             current,
@@ -1894,6 +1925,23 @@ async function executeDuskCluster(
               const reply = projectDuskMemberReply(messages, scratch, cwd);
               return {
                 ...reply,
+                // 仅比较本轮成功写入的文稿与磁盘是否一致，绝不把磁盘读取内容作为新输入。
+                written: draft
+                  ? reply.written?.filter(({ rel, content }) => {
+                      const file = resolveLocalUnderCwd(cwd, rel);
+                      if (!file || redactSecrets(content) !== content) return false;
+                      try {
+                        const stat = lstatSync(file);
+                        return (
+                          stat.isFile() &&
+                          stat.size === Buffer.byteLength(content) &&
+                          readFileSync(file, 'utf8') === content
+                        );
+                      } catch {
+                        return false;
+                      }
+                    })
+                  : undefined,
                 files: (reply.files ?? []).filter((relative) => {
                   const target = resolveLocalUnderCwd(cwd, relative);
                   try {

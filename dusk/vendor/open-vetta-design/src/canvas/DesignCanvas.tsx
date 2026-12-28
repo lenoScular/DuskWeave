@@ -103,6 +103,7 @@ export type CanvasSelection =
 export type FrameCapture = (frameId: string) => Promise<string>;
 
 interface DesignCanvasProps {
+	position?: { canvas?: VetdManifest['canvas']; selection?: string[] };
 	session: DesignSession;
 	/** 当前设计的备注（与 session 同生命周期，CanvasTab 创建）。 */
 	notes: NotesStore;
@@ -297,6 +298,7 @@ function readUndoState(session: DesignSession): {
 }
 
 export function DesignCanvas({
+	position,
 	session,
 	notes,
 	cwd,
@@ -333,7 +335,13 @@ export function DesignCanvas({
 	const [openNoteId, setOpenNoteId] = useState<string | null>(null);
 	const openNoteIdRef = useRef(openNoteId);
 	openNoteIdRef.current = openNoteId;
-	const [selection, setSelection] = useState<CanvasSelection>(null);
+	const [selection, setSelection] = useState<CanvasSelection>(() => {
+		const ids = position?.selection?.filter(id => storedManifest.frames.some(frame => frame.id === id));
+		return ids?.length ? { kind: 'frames', ids } : null;
+	});
+	useEffect(() => {
+		if (position) position.selection = selectedFrameIds(selection);
+	}, [position, selection]);
 	const selectionRef = useRef(selection);
 	selectionRef.current = selection;
 	/** 追问 popover 开着。开着期间选中被钉住（见 onHmrUpdated），不能被热更新清掉。 */
@@ -468,11 +476,17 @@ export function DesignCanvas({
 	 * 这里额外挂 onPaint：平移的每一帧都要按新的可见范围核对裁剪矩形。
 	 */
 	const view = useViewport({
-		initial: { ...session.manifest.canvas },
-		onCommit: (next) => session.saveViewport(next),
+		initial: { ...(position?.canvas ?? session.manifest.canvas) },
+		onCommit: (next) => {
+			if (position) position.canvas = { ...next };
+			return session.saveViewport(next);
+		},
 		onPaint: syncCullRect,
 	});
 	const { viewport, viewportRef, containerRef, worldRef, sizeRef, toWorld } = view;
+	useEffect(() => () => {
+		if (position) position.canvas = { ...viewportRef.current };
+	}, [position, viewportRef]);
 	// 画布容器的宽度档位：底部工具栏、右上角按钮组、左上角标题据此收紧，免得窄时互相挤出视口。
 	const density = useWidthLevel(containerRef, densityOf, DEFAULT_DENSITY);
 

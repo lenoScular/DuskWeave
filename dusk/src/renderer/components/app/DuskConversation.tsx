@@ -31,6 +31,7 @@ import {
   Suspense,
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react';
@@ -38,8 +39,8 @@ import forest from '@/assets/dusk/dusk-forest.svg';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
-import { WorkState } from '../mind/WorkState';
-import { ConversationFilePanelContext } from './conversationFilePanel';
+import { DuskWorkPanel } from '../mind/DuskWorkPanel';
+import { ConversationFilePanelContext, DuskProgressContext } from './conversationFilePanel';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
 import { DuskCanvas } from './DuskCanvas';
@@ -50,16 +51,20 @@ import { DuskMarkdownPreview } from './DuskMarkdownPreview';
 import { DUSK_THINKING_LABELS, DuskPartnerModelDialog } from './DuskPartnerModelDialog';
 import { DuskStamp } from './DuskRosterArt';
 import { DuskVettaDesignTab, useVettaDesignCatalog, VettaCanvas } from './DuskVettaDesign';
+import type { ActivityTab, DesignView, FilePanelPreview, PanelMemory } from './duskRecent';
 import { isMarkdownPath } from './markdownPreview';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskConversation.css';
 
 const ACTIVITY_MAX_WIDTH_PERCENT = 80;
-type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android' | 'work';
-type DesignView = 'list' | 'canvas' | 'vetta';
-type FilePanelPreview = { rel: string; name: string; mode: 'markdown' | 'text' };
 
 export interface DuskConversationActions {
+  entries?: readonly import('@shared/types/agent').AgentSessionCustomEntry[];
+  panelMemory?: PanelMemory;
+  recent?: (
+    rename: (name: string, save: (next: string) => void) => void,
+    view: ActivityTab | null
+  ) => ReactNode;
   chromeKind: WindowChromeKind;
   onModels: () => void;
   onMemory?: () => void;
@@ -111,37 +116,72 @@ export function DuskConversation({
   const conversation = useRef<HTMLDivElement>(null);
   const activity = useRef<HTMLElement>(null);
   const dragWidth = useRef(0);
-  const [activityWidth, setActivityWidth] = useState<number>();
+  const [memory] = useState<PanelMemory>(() => actions.panelMemory ?? {});
+  const [activityWidth, setActivityWidth] = useState(memory.width);
+  const saveName = useRef(onRename);
+  function startRename(value: string, save: (name: string) => void) {
+    saveName.current = save;
+    setName(value);
+    rename.current?.showModal();
+  }
   const [name, setName] = useState(title);
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
   const [configuring, setConfiguring] = useState<string>();
   const [browserTab, setBrowserTab] = useState<string>();
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
-  const [view, setView] = useState<ActivityTab | null>(null);
-  const lastActivityView = useRef<ActivityTab>('partners');
-  const [designView, setDesignView] = useState<DesignView>('list');
-  const [preview, setPreview] = useState<FilePanelPreview>();
+  const [view, setView] = useState<ActivityTab | null>(memory.view ?? null);
+  const [progressRequest, showProgress] = useState(0);
+  const lastActivityView = useRef<ActivityTab>(memory.last ?? 'partners');
+  const [designView, setDesignView] = useState<DesignView>(memory.designView ?? 'list');
+  const [preview, setPreview] = useState<FilePanelPreview | undefined>(memory.preview);
+  const restoring = useRef(memory.preview);
   const [markdownBody, setMarkdownBody] = useState<{ content?: string; error?: string }>({});
-  const [selectedDesign, setSelectedDesign] = useState<string>();
+  const [selectedDesign, setSelectedDesign] = useState(memory.design);
   const [requestError, setRequestError] = useState('');
   const [canvasMounted, setCanvasMounted] = useState(false);
+  const [designVisited, setDesignVisited] = useState(false);
+  const [vettaMounted, setVettaMounted] = useState(false);
   const activeTab = inviting ? 'partners' : view;
   const legacyOpen = activeTab === 'design' && designView === 'canvas';
+  useEffect(() => {
+    if (activeTab === 'design') setDesignVisited(true);
+    if (legacyOpen) setCanvasMounted(true);
+  }, [legacyOpen, activeTab]);
   const vettaOpen =
     activeTab === 'design' && designView === 'vetta' && selectedDesign !== undefined;
+  useEffect(() => {
+    if (vettaOpen) setVettaMounted(true);
+  }, [vettaOpen]);
   const canvasOpen = legacyOpen || vettaOpen;
   const filePreviewOpen = activeTab === 'files' && preview !== undefined;
   const activityId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const canvas = useDuskCanvasDocument(sessionId, activeTab === 'design' || canvasMounted);
+  // 恢复收起的标签时不扫描目录、不新建隐藏的预览租约。已打开过的本次挂载由 keepMounted 保留。
   const catalog = useVettaDesignCatalog(
     sessionId,
-    (activeTab ?? lastActivityView.current) === 'design' ||
-      selectedDesign !== undefined ||
-      openDesignRequest !== undefined
+    designVisited || activeTab === 'design' || openDesignRequest !== undefined
   );
   const handledOpen = useRef<number>(undefined);
+  useLayoutEffect(() => {
+    Object.assign(memory, {
+      view,
+      last: view ?? lastActivityView.current,
+      width: activityWidth,
+      preview,
+      designView,
+      design: selectedDesign,
+    });
+    if (browserTab) memory.browserTab = browserTab;
+  }, [memory, view, activityWidth, preview, designView, selectedDesign, browserTab]);
+  const validDesign = selectedDesign && catalog.designs?.some((item) => item.id === selectedDesign);
+  useEffect(() => {
+    if (selectedDesign && (catalog.error || (catalog.designs && !validDesign))) {
+      setSelectedDesign(undefined);
+      setDesignView('list');
+    }
+  }, [selectedDesign, validDesign, catalog.designs, catalog.error]);
   useEffect(() => {
     if (!openDesignRequest || handledOpen.current === openDesignRequest.sequence) return;
     setView('design');
@@ -166,24 +206,27 @@ export function DuskConversation({
   }, [openDesignRequest, catalog.designs, catalog.error]);
 
   useEffect(() => {
-    if (!preview || !projectId) return;
+    if (!preview || !projectId || activeTab !== 'files') return;
     let current = true;
+    const unreadable = () => {
+      if (!current) return;
+      if (restoring.current === preview) setPreview(undefined);
+      else setMarkdownBody({ error: '文件不可读，可能已移动或删除。' });
+    };
     setMarkdownBody({});
     window.electronAPI.workspaceFiles
       .read({ conversationId: sessionId, projectId, rel: preview.rel })
       .then((result) => {
         if (!current) return;
-        setMarkdownBody(
-          !result.ok ? { error: '文件不可读，可能已移动或删除。' } : { content: result.content }
-        );
+        if (!result.ok) return unreadable();
+        restoring.current = undefined;
+        setMarkdownBody({ content: result.content });
       })
-      .catch(() => {
-        if (current) setMarkdownBody({ error: '文件不可读，可能已移动或删除。' });
-      });
+      .catch(unreadable);
     return () => {
       current = false;
     };
-  }, [preview, projectId, sessionId]);
+  }, [preview, projectId, sessionId, activeTab]);
 
   useEffect(() => {
     const api = window.electronAPI.browser;
@@ -210,14 +253,19 @@ export function DuskConversation({
       if (active) setBrowserTab((current) => current ?? initial);
     };
     void window.electronAPI.browser.listSearchableTabs().then(
-      (tabs) =>
-        setInitial(tabs.find((tab) => tab.conversationId === sessionId)?.tabId ?? emptyBrowserTab),
+      (tabs) => {
+        const owned = tabs.filter((tab) => tab.conversationId === sessionId);
+        setInitial(
+          (memory.browserTab ? owned.find((tab) => tab.tabId === memory.browserTab) : owned[0])
+            ?.tabId ?? emptyBrowserTab
+        );
+      },
       () => setInitial(emptyBrowserTab)
     );
     return () => {
       active = false;
     };
-  }, [activeTab, browserTab, emptyBrowserTab, sessionId]);
+  }, [activeTab, browserTab, emptyBrowserTab, sessionId, memory]);
 
   function closeActivity() {
     if (activeTab) lastActivityView.current = activeTab;
@@ -299,32 +347,34 @@ export function DuskConversation({
         className="dusk-start-header dusk-conversation-header drag-region"
         data-enso="title-bar"
       >
-        <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
-          <ScopeIcon size={16} aria-hidden="true" />
-          {scope ?? '临时会话'}
-        </span>
-        <ChevronRight size={14} aria-hidden="true" />
-        <button
-          type="button"
-          className="dusk-conversation-rename no-drag"
-          aria-label="重命名当前会话"
-          title="重命名会话"
-          onClick={() => {
-            setName(title);
-            rename.current?.showModal();
-          }}
-        >
-          <span>{title}</span>
-          <Pencil size={14} aria-hidden="true" />
-        </button>
-        {working && (
-          <Loader2
-            size={14}
-            className="shrink-0 text-primary motion-safe:animate-spin"
-            aria-hidden="false"
-            role="img"
-            aria-label="工作中"
-          />
+        {actions.recent?.(startRename, view)}
+        {!actions.recent && (
+          <>
+            <span className={`dusk-conversation-scope${scope ? '' : ' dusk-scope-loose'}`}>
+              <ScopeIcon size={16} aria-hidden="true" />
+              {scope ?? '临时会话'}
+            </span>
+            <ChevronRight size={14} aria-hidden="true" />
+            <button
+              type="button"
+              className="dusk-conversation-rename no-drag"
+              aria-label="重命名当前会话"
+              title="重命名会话"
+              onClick={() => startRename(title, onRename)}
+            >
+              <span>{title}</span>
+              <Pencil size={14} aria-hidden="true" />
+            </button>
+            {working && (
+              <Loader2
+                size={14}
+                className="shrink-0 text-primary motion-safe:animate-spin"
+                aria-hidden="false"
+                role="img"
+                aria-label="工作中"
+              />
+            )}
+          </>
         )}
         <button
           type="button"
@@ -344,6 +394,22 @@ export function DuskConversation({
         <WindowControls kind={actions.chromeKind} />
       </header>
       <section className="dusk-conversation-main" aria-label="会话">
+        {actions.recent && (
+          <div className="dusk-session-crumbs">
+            <ScopeIcon size={14} />
+            <span>{scope ?? '临时会话'}</span>
+            <ChevronRight size={13} />
+            <button
+              type="button"
+              className="dusk-conversation-rename"
+              aria-label="重命名当前会话"
+              onClick={() => startRename(title, onRename)}
+            >
+              <span>{title}</span>
+              <Pencil size={13} />
+            </button>
+          </div>
+        )}
         {showCover && (
           <div className="dusk-conversation-cover-space">
             <section className="dusk-conversation-cover" aria-label="会话封面">
@@ -356,7 +422,15 @@ export function DuskConversation({
           </div>
         )}
         <ConversationFilePanelContext.Provider value={openFileInPanel}>
-          {children}
+          <DuskProgressContext.Provider
+            value={(run) => {
+              memory.work = { run, notes: false };
+              showProgress((n) => n + 1);
+              setView('work');
+            }}
+          >
+            {children}
+          </DuskProgressContext.Provider>
         </ConversationFilePanelContext.Provider>
       </section>
       <aside
@@ -432,7 +506,15 @@ export function DuskConversation({
             </button>
           </div>
           <TabsPanel value="work" className="dusk-activity-body">
-            {activeTab === 'work' && <WorkState id={sessionId} onMemory={actions.onMemory} />}
+            {activeTab === 'work' && (
+              <DuskWorkPanel
+                entries={actions.entries}
+                key={progressRequest}
+                id={sessionId}
+                memory={memory}
+                onMemory={actions.onMemory}
+              />
+            )}
           </TabsPanel>
           <TabsPanel value="partners" className="dusk-activity-body" keepMounted>
             <section
@@ -607,7 +689,12 @@ export function DuskConversation({
                 />
               </div>
             )}
-            {selectedDesign !== undefined && (
+            {vettaOpen && !catalog.designs && !catalog.error && (
+              <p className="p-6 text-sm" role="status">
+                正在核对设计稿…
+              </p>
+            )}
+            {(vettaOpen || vettaMounted) && selectedDesign !== undefined && validDesign && (
               <div className="dusk-activity-canvas-view" hidden={!vettaOpen}>
                 <Suspense
                   fallback={
@@ -617,6 +704,7 @@ export function DuskConversation({
                   }
                 >
                   <VettaCanvas
+                    memory={memory}
                     sessionId={sessionId}
                     designs={catalog.designs ?? []}
                     current={selectedDesign}
@@ -631,6 +719,7 @@ export function DuskConversation({
             {/* 文件树常驻：预览打开时不重置展开目录和选中项。 */}
             <div className="dusk-activity-files-tree" hidden={preview !== undefined}>
               <DuskFilesPanel
+                memory={memory}
                 key={projectId}
                 conversationId={sessionId}
                 projectId={projectId}
@@ -648,6 +737,7 @@ export function DuskConversation({
             </div>
             {preview && (
               <DuskMarkdownPreview
+                memory={memory}
                 key={preview.rel}
                 name={preview.name}
                 path={preview.rel}
@@ -725,7 +815,7 @@ export function DuskConversation({
           onSubmit={(event) => {
             event.preventDefault();
             if (!name.trim()) return;
-            onRename(name.trim());
+            saveName.current(name.trim());
             rename.current?.close();
           }}
         >

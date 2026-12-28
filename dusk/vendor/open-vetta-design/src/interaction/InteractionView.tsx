@@ -22,6 +22,7 @@ import { useNavBridge } from "./nav-bridge";
 import { fitScale, stageGlow, themeStagePrimary, toolbarLevel } from "./stage";
 
 interface InteractionViewProps {
+	position?: { frame?: string };
 	port: number;
 	session: DesignSession;
 	/** 当前是否在交互模式。不在时整块隐藏但保持挂载，iframe 的路径和滚动位置都留着。 */
@@ -77,7 +78,7 @@ function useThemePrimary(session: DesignSession, revision: number): string | nul
  * 由 frame 源码里的 `<Link to>` 完成，走引擎的真实路由。视口始终是首页画框的设计尺寸，
  * 放不下就整体等比缩小，页面布局不会因面板窄而变形。
  */
-export function InteractionView({ port, session, active, trailingSlot }: InteractionViewProps) {
+export function InteractionView({ port, session, active, trailingSlot, position }: InteractionViewProps) {
 	const { t } = useTranslation();
 	const revision = useSessionRevision(session);
 	const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -104,7 +105,11 @@ export function InteractionView({ port, session, active, trailingSlot }: Interac
 	 * iframe 的 src 不能随换页变：换页走客户端路由，重设 src 会整页重载。它只在外观类别
 	 * 切换（外壳换了一棵树，iframe 必然重挂）时按当前路径重算，这样切换后停在原页面。
 	 */
-	const pathRef = useRef("/");
+	const initial = frames.find(frame => frame.id === position?.frame)?.id;
+	const pathRef = useRef(initial && initial !== 'index' ? `/${encodeURIComponent(initial)}` : "/");
+	useEffect(() => {
+		if (position && nav?.frameId) position.frame = nav.frameId;
+	}, [nav?.frameId, position]);
 	pathRef.current = nav?.path ?? pathRef.current;
 	const hasFrames = homeId !== null;
 	// biome-ignore lint/correctness/useExhaustiveDependencies: 只在外观类别变化时重算，路径读 ref

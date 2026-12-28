@@ -6,6 +6,8 @@ export interface DuskMemberReport {
   status: DuskMemberReportStatus;
   text: string;
   images: readonly string[];
+  files?: readonly string[];
+  written?: readonly { rel: string; content: string }[];
 }
 
 export type DuskReviewStatus = 'accepted' | 'needs_clarification' | 'needs_revision';
@@ -16,8 +18,8 @@ interface DuskReviewRow {
   text: string;
 }
 
-function jsonObject(text: string): Record<string, unknown> | null {
-  if (text.length > 24_000) return null;
+function jsonObject(text: string, limit = 24_000): Record<string, unknown> | null {
+  if (text.length > limit) return null;
   try {
     const value: unknown = JSON.parse(
       text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i, '$1')
@@ -34,8 +36,15 @@ export function readDuskMemberReport(
   text: string,
   images: readonly string[] = []
 ): DuskMemberReport & { status: DuskMemberReceiptStatus } {
-  const row = jsonObject(text);
+  const row = jsonObject(text, 96_000);
   const status = row?.status;
+  const body = typeof row?.text === 'string' ? row.text.trim() : text.trim();
+  if (body.length > 32_000 || text.length > 96_000)
+    return {
+      status: status === 'needs_clarification' ? 'needs_clarification' : 'unverified',
+      text: `${body.slice(0, 31900)}\n[回执已截断，未核实全文，不可验收]`,
+      images,
+    };
   if (
     row &&
     Object.keys(row).length === 2 &&
@@ -43,8 +52,8 @@ export function readDuskMemberReport(
     row.text.trim() &&
     (status === 'ready_for_review' || status === 'needs_clarification' || status === 'blocked')
   )
-    return { status, text: row.text.trim().slice(0, 8_000), images };
-  return { status: 'unverified', text: text.trim().slice(0, 8_000) || '未提交验收说明。', images };
+    return { status, text: row.text.trim(), images };
+  return { status: 'unverified', text: body || '未提交验收说明。', images };
 }
 
 export function parseDuskClusterReview(

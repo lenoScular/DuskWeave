@@ -249,7 +249,7 @@ export class AgentDispatchService {
     readReply(
       sessionFile: string,
       cwd: string
-    ): Promise<{ text?: string; images: readonly string[]; files?: readonly string[] } | undefined>;
+    ): Promise<(Omit<DuskMemberReport, 'status' | 'text'> & { text?: string }) | undefined>;
   }): Promise<DuskMemberReport> {
     const { parent, source, config, task, signal } = input;
     const check = () => {
@@ -350,7 +350,11 @@ export class AgentDispatchService {
         })
       )
         throw new Error('无法写入成员回复。');
-      return report;
+      return {
+        ...report,
+        ...(reply?.files?.length ? { files: reply.files } : {}),
+        ...(reply?.written?.length ? { written: reply.written } : {}),
+      };
     } catch (error) {
       const reason = signal.aborted
         ? '成员任务已停止。'

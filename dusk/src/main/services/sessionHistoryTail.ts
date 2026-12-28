@@ -108,13 +108,22 @@ export function findHistoryMessage(
   return message ? { index, message } : null;
 }
 
-function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string): string[] {
-  const observed = new Map<string, { name: string; file: string }>();
+function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string) {
+  const observed = new Map<string, { name: string; file: string; content?: string }>();
+  const drafts = new Map<string, string>();
   const files = new Set<string>();
-  const update = (file: string, deleted = false) => {
+  const update = (file: string, deleted = false, content?: string) => {
     if (path.win32.isAbsolute(file) && !path.isAbsolute(file)) return;
     const relative = path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
     if (!isDuskReceiptFile(relative)) return;
+    drafts.delete(relative);
+    if (
+      !deleted &&
+      content?.trim() &&
+      content.length <= 32000 &&
+      /\.(?:md|txt|markdown)$/iu.test(relative)
+    )
+      drafts.set(relative, content);
     if (deleted) files.delete(relative);
     else files.add(relative);
   };
@@ -124,17 +133,37 @@ function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string): strin
         if (part.type !== 'toolCall' || !['write', 'edit'].includes(part.name)) continue;
         const args = part.arguments;
         if (args && typeof args === 'object' && 'path' in args && typeof args.path === 'string')
-          observed.set(part.id, { name: part.name, file: args.path });
+          observed.set(part.id, {
+            name: part.name,
+            file: args.path,
+            content:
+              part.name === 'write' && 'content' in args && typeof args.content === 'string'
+                ? args.content
+                : undefined,
+          });
       }
     }
     if (message.role !== 'toolResult') continue;
     if (message.toolName === 'apply_patch') {
-      for (const change of message.fileChanges ?? []) update(change.path, change.type === 'delete');
+      for (const change of message.fileChanges ?? [])
+        update(
+          change.path,
+          change.type === 'delete',
+          !message.isError && change.type === 'add' ? change.newText : undefined
+        );
     }
     const call = message.toolCallId ? observed.get(message.toolCallId) : undefined;
-    if (call && call.name === message.toolName && message.isError !== true) update(call.file);
+    if (call && call.name === message.toolName && message.isError !== true)
+      update(call.file, false, call.content);
   }
-  return [...files].slice(0, DUSK_RECEIPT_FILE_LIMIT);
+  const confirmed = [...files].slice(0, DUSK_RECEIPT_FILE_LIMIT);
+  return {
+    files: confirmed,
+    written: confirmed.flatMap((rel) => {
+      const content = drafts.get(rel);
+      return content ? [{ rel, content }] : [];
+    }),
+  };
 }
 
 /** 只采用本轮工具真实回执；候选不可来自模型正文。 */
@@ -170,7 +199,7 @@ export function projectDuskMemberReply(
       })
     ),
   ].slice(0, 10);
-  return { text, images, ...(cwd ? { files: duskWrittenFiles(turn, cwd) } : {}) };
+  return { text, images, ...(cwd ? duskWrittenFiles(turn, cwd) : {}) };
 }
 
 /** 暮色协作记录是主会话的普通 custom 条目，冷启动也应恢复。 */

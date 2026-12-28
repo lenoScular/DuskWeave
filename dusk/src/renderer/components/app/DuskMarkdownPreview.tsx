@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
@@ -7,6 +7,7 @@ import remarkGfm from 'remark-gfm';
 import { markdownComponents } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import type { PanelMemory } from './duskRecent';
 import { findMarkdownMatches } from './markdownPreview';
 
 const REMARK_PLUGINS = [remarkGfm];
@@ -23,6 +24,7 @@ export function DuskMarkdownPreview({
   source,
   readError,
   onClose,
+  memory,
 }: {
   name: string;
   path?: string;
@@ -30,12 +32,28 @@ export function DuskMarkdownPreview({
   source?: string;
   readError?: string;
   onClose?: () => void;
+  memory?: PanelMemory;
 }) {
+  const [reader] = useState(() => {
+    const rel = path ?? name;
+    return memory?.reader?.rel === rel
+      ? memory.reader
+      : { rel, top: 0, size: mode === 'text' ? 12 : 14 };
+  });
+  const [size, resize] = useState(reader.size);
   const [query, setQuery] = useState('');
   const [current, setCurrent] = useState(0);
   const text = source ?? '';
   const matches = useMemo(() => findMarkdownMatches(text, query), [text, query]);
   const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (memory) memory.reader = reader;
+    if (body.current && source !== undefined) body.current.scrollTop = reader.top;
+  }, [source, reader, memory]);
+  function adjust(delta: number) {
+    reader.size = size + delta;
+    resize(reader.size);
+  }
   useEffect(() => {
     const root = body.current;
     if (!root) return;
@@ -114,6 +132,26 @@ export function DuskMarkdownPreview({
             <p className="truncate text-[10px] text-muted-foreground">{path}</p>
           )}
         </div>
+        <div className="flex text-xs">
+          <Button
+            aria-label="缩小正文"
+            variant="ghost"
+            size="icon-sm"
+            disabled={size <= 10}
+            onClick={() => adjust(-2)}
+          >
+            A−
+          </Button>
+          <Button
+            aria-label="放大正文"
+            variant="ghost"
+            size="icon-sm"
+            disabled={size >= 24}
+            onClick={() => adjust(2)}
+          >
+            A+
+          </Button>
+        </div>
         <div className="flex items-center gap-1 rounded-md border border-border/70 bg-background/70 pr-1 pl-2">
           <Search className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
@@ -188,6 +226,10 @@ export function DuskMarkdownPreview({
       )}
       <div
         ref={body}
+        style={{ fontSize: `${size}px` }}
+        onScroll={(event) => {
+          reader.top = event.currentTarget.scrollTop;
+        }}
         className={cn('dusk-markdown-preview min-h-0 flex-1 overflow-auto px-4 pt-3 pb-8')}
       >
         {mode === 'markdown' ? (
@@ -199,7 +241,7 @@ export function DuskMarkdownPreview({
             {text}
           </ReactMarkdown>
         ) : (
-          <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed">
+          <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono leading-relaxed">
             {text}
           </pre>
         )}
