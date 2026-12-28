@@ -1,432 +1,642 @@
-import { type MindRow, type MindSnapshot, mindNo } from '@shared/mind';
+import {
+  type MindGroup,
+  type MindRow,
+  type MindSnapshot,
+  type MindState,
+  mindNo,
+} from '@shared/mind';
 import {
   ArrowLeft,
   ArrowRight,
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Eye,
+  FileText,
   FolderClock,
   History,
   Info,
   Layers3,
+  LockKeyhole,
   MessageSquareText,
+  Pin,
   Quote,
   Search,
+  Split,
+  Unlock,
 } from 'lucide-react';
-import { type CSSProperties, useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ProjectTrace } from './MindContext';
+import { SegmentMap } from './SegmentMap';
 import {
   buildTrace,
+  draftOf,
   fmt,
   isSummary,
-  kindLabel,
   type Lane,
-  range,
+  projectedTokens,
+  projectionTotals,
+  segmentRange,
+  serial,
   shownRows,
+  statusOf,
+  toneOf,
   who,
 } from './traceLayout';
+import type { MindController } from './useMind';
+import './segmentMap.css';
 
-interface Props {
+interface Props extends Pick<MindController, 'run' | 'waiting'> {
   id: string;
   data: MindSnapshot;
   initial?: number;
   onRead: (row: MindRow) => void;
   onQuote: (rows: MindRow[]) => void;
-  onSegment: (key: string) => void;
   onWindow: () => void;
+  onLocate?: (row: MindRow) => void;
 }
-type Point = { no: number; source?: string; fixed?: boolean };
-type Bounds = [number, number];
-const pos = ([a, b]: Bounds): CSSProperties => ({ left: `${a / 10}%`, width: `${(b - a) / 10}%` });
-function band([l, r]: Bounds, [a, b]: Bounds, top: number, bottom: number) {
-  const y = (top + bottom) / 2;
-  return `M${l},${top} C${l},${y} ${a},${y} ${a},${bottom} H${b} C${b},${y} ${r},${y} ${r},${top} Z`;
-}
-const part = ([a, b]: Bounds, index: number, total: number): Bounds => [
-  a + ((b - a) * index) / total,
-  a + ((b - a) * (index + 1)) / total,
-];
-const palette = ['blue', 'purple', 'mint', 'amber', 'iris'];
-function Diagram({
-  lanes,
-  active,
-  select,
-  project,
-}: {
-  lanes: Lane[];
-  active?: MindRow;
-  select: (row: MindRow) => void;
-  project?: boolean;
-}) {
-  const [hover, setHover] = useState<MindRow>();
-  const all = lanes.flatMap((l) => l.rows);
-  const focus = hover ?? active;
-  let start = 0;
-  const sizes = lanes.map((l) => Math.sqrt(l.rows.length));
-  const sum = sizes.reduce((a, b) => a + b, 0);
-  const items = lanes.map(({ group: g, rows }, i) => {
-    const upper = part([0, 1000], i, lanes.length);
-    const center = part(upper, 0, 1);
-    const mid: Bounds = [
-      center[0] + (center[1] - center[0]) * 0.065,
-      center[1] - (center[1] - center[0]) * 0.065,
-    ];
-    const width = 1000 * (0.46 / lanes.length + (0.54 * sizes[i]) / sum);
-    const lower: Bounds = [start, start + width];
-    start += width;
-    const chosen = focus?.group === g.key;
-    const target = rows.find((r) => g.refs.includes(r.no)) ?? rows[0];
-    const caption = project
-      ? g.title
-      : g.kind === 'excluded'
-        ? '未确认'
-        : isSummary(g)
-          ? kindLabel[g.kind]
-          : '原文直达';
-    const compact = isSummary(g);
-    const color = g.kind === 'excluded' ? 'grey' : palette[i];
-    return { g, rows, upper, mid, lower, chosen, target, caption, compact, color };
-  });
+type Point = { no: number; source?: string; work?: boolean };
+
+function Statistics({ data }: { data: MindSnapshot }) {
+  const { raw, projected, saved, compressed, drafts } = projectionTotals(data.groups);
   return (
-    <div className="dm-graph" onMouseLeave={() => setHover(undefined)}>
-      <div className="dm-axis">
-        <b>
-          <Eye />
-          模型输入
-        </b>
-        <b>
-          {project ? <BookOpen /> : <Layers3 />}
-          {project ? '项目记忆' : '分段摘要'}
-        </b>
-        <b>
-          <History />
-          {project ? '来源会话' : '历史原文'}
-        </b>
+    <dl className="sg-stats" aria-label="当前分支对话历史估算">
+      <div>
+        <dt>投影历史</dt>
+        <dd>
+          {fmt(projected)} <small>Token</small>
+        </dd>
       </div>
-      <div className="dm-flow">
-        <svg viewBox="0 0 1000 280" preserveAspectRatio="none" aria-hidden="true">
-          {items.map(({ g, upper, mid, lower, rows, chosen, color, compact, target }) =>
-            g.kind === 'excluded' ? null : (
-              <g key={g.key} data-hue={color} data-selected={chosen}>
-                <path
-                  onPointerUp={() => select(target)}
-                  d={band(
-                    compact
-                      ? [upper[0] * 0.8 + upper[1] * 0.2, upper[0] * 0.2 + upper[1] * 0.8]
-                      : upper,
-                    mid,
-                    45,
-                    compact ? 116 : 147
-                  )}
-                />
-                {rows.map((r, j) => (
-                  <path
-                    onPointerUp={() => select(r)}
-                    key={r.id}
-                    className={r.id === focus?.id ? 'chosen' : ''}
-                    d={band(
-                      part(mid, j, rows.length),
-                      part(lower, j, rows.length),
-                      compact ? 153 : 147,
-                      229
-                    )}
-                  />
-                ))}
-              </g>
-            )
-          )}
-        </svg>
-        {items.map(({ g, rows, upper, mid, lower, chosen, target, caption, compact, color }) => (
-          <div data-hue={color} key={g.key} data-selected={chosen}>
-            {g.kind !== 'excluded' && (
-              <button
-                type="button"
-                className="dm-top"
-                title={g.title}
-                style={pos(upper)}
-                aria-pressed={g.key === active?.group}
-                onClick={() => select(target)}
-              >
-                <strong>
-                  {project ? '项目规则' : compact ? `${caption} · ${mindNo(g.first)}` : g.title}
-                </strong>
-                <span>
-                  {project ? `${rows.length} 条` : `约 ${fmt(compact ? g.after : g.tokens)} Token`}
-                </span>
-              </button>
-            )}
-            {g.kind === 'excluded' ? (
-              <span className="dm-bridge" style={pos(mid)}>
-                {project ? '未带入' : '已有上下文编辑'}
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="dm-bridge"
-                data-folded={compact}
-                style={pos(mid)}
-                title={g.title}
-                onClick={() => select(target)}
-              >
-                {compact ? (
-                  <>
-                    <Layers3 />
-                    <span>{project ? '已发布' : g.title}</span>
-                  </>
-                ) : (
-                  '原文直达'
-                )}
-              </button>
-            )}
-            <div className="dm-grains" style={pos(lower)}>
-              {rows.map((r) => (
-                <button
-                  type="button"
-                  key={r.id}
-                  data-mind-no={project ? undefined : r.no}
-                  title={project ? r.text : `${mindNo(r.no)} · ${who(r)} · ${r.text.slice(0, 120)}`}
-                  aria-label={project ? r.text : `定位 ${mindNo(r.no)}`}
-                  data-role={r.role}
-                  aria-pressed={r.id === active?.id}
-                  onMouseEnter={() => setHover(r)}
-                  onMouseLeave={() => setHover(undefined)}
-                  onClick={() => {
-                    setHover(undefined);
-                    select(r);
-                  }}
-                  onKeyDown={(e) => {
-                    if (!['ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-                    const dest = all[all.indexOf(r) + (e.key === 'ArrowLeft' ? -1 : 1)];
-                    if (!dest) return;
-                    e.preventDefault();
-                    select(dest);
-                    if (!project)
-                      e.currentTarget
-                        .closest('.dm-flow')
-                        ?.querySelector<HTMLButtonElement>(`[data-mind-no="${dest.no}"]`)
-                        ?.focus();
-                  }}
-                >
-                  <i />
-                </button>
-              ))}
-            </div>
-            <button
-              className="dm-range"
-              type="button"
-              style={pos(lower)}
-              onClick={() => select(target)}
-              title={g.title}
-            >
-              {project ? caption : `${mindNo(rows[0].no)} – ${mindNo(rows[rows.length - 1].no)}`}
+      <div>
+        <dt>原始历史</dt>
+        <dd>{fmt(raw)}</dd>
+      </div>
+      <div>
+        <dt>{saved >= 0 ? '摘要节省' : '摘要增加'}</dt>
+        <dd>{fmt(Math.abs(saved))}</dd>
+      </div>
+      <div>
+        <dt>原文消息</dt>
+        <dd>{fmt(data.rows.length)}</dd>
+      </div>
+      <div>
+        <dt>已压缩 / 总段数</dt>
+        <dd>
+          {compressed}
+          <small> / {data.groups.length}</small>
+        </dd>
+      </div>
+      {drafts > 0 && (
+        <div>
+          <dt>待确认</dt>
+          <dd>{drafts}</dd>
+        </div>
+      )}
+    </dl>
+  );
+}
+
+function SearchBox({ lanes, locate }: { lanes: Lane[]; locate: (r: MindRow) => void }) {
+  const [term, setTerm] = useState('');
+  const query = term.trim();
+  const matches = useMemo(() => {
+    if (!query) return [];
+    const id = /^s(\d+)$/i.exec(query);
+    if (id) {
+      const lane = lanes[Number(id[1]) - 1];
+      return lane ? [lane.rows[0]] : [];
+    }
+    return shownRows(
+      lanes.flatMap((l) => l.rows),
+      query
+    ).slice(0, 30);
+  }, [lanes, query]);
+  function go(r: MindRow) {
+    locate(r);
+    setTerm('');
+  }
+  return (
+    <div
+      className="dm-lookup sg-search"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setTerm('');
+      }}
+    >
+      <Search />
+      <input
+        aria-label="查找分段或原文"
+        type="search"
+        placeholder="段号、#编号或关键词"
+        value={term}
+        onChange={(e) => setTerm(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && matches[0]) {
+            e.preventDefault();
+            go(matches[0]);
+          }
+          if (e.key === 'Escape' && term) {
+            setTerm('');
+            e.stopPropagation();
+          }
+        }}
+      />
+      {query && (
+        <div className="dm-hits">
+          {matches.map((r) => (
+            <button key={r.id} type="button" onClick={() => go(r)}>
+              {mindNo(r.no)} · {who(r)}　{r.text.slice(0, 60)}
             </button>
-          </div>
-        ))}
-      </div>
+          ))}
+          {!matches.length && '当前分支没有匹配的原文'}
+        </div>
+      )}
     </div>
   );
 }
 
-function ProjectTrace({
+function SegmentActions({
   data,
-  id,
-  source,
-  select,
-  back,
-}: {
-  data: MindSnapshot;
-  id: string;
-  source: string;
-  select: (p: Point) => void;
-  back: () => void;
-}) {
-  const [history, setHistory] = useState<MindSnapshot>();
-  const [issue, setIssue] = useState('');
-  const [term, setTerm] = useState('');
-  const [offset, setOffset] = useState(0);
-  const rules = data.state.knowledge?.rules ?? [];
-  const index = data.sessions.findIndex((s) => s.id === source);
-  const page = Math.max(0, Math.floor(index / 5) * 5);
-  const lanes: Lane[] = data.sessions.slice(page, page + 5).map((s) => {
-    const hits = rules.filter((r) => r.source === s.id);
-    const group: Lane['group'] = {
-      key: s.id,
-      title: s.title,
-      first: 0,
-      last: 0,
-      tokens: 0,
-      after: 0,
-      kind: hits.length ? 'summary' : 'excluded',
-      refs: [],
-    };
-    const values = hits.length ? hits : [{ text: '未带入', id: s.id }];
-    return {
-      group,
-      rows: values.map((r, i) => ({
-        id: r.id,
-        text: r.text,
-        role: 'user',
-        time: 0,
-        group: s.id,
-        no: i,
-        tokens: 0,
-      })),
-    };
-  });
-  const chosen = lanes.find((l) => l.group.key === source);
-  const links = rules.filter((r) => r.source === source);
-  const matches = shownRows(history?.rows ?? [], term);
-  async function open(query: string) {
-    setIssue('');
-    setTerm(query);
-    setOffset(0);
-    if (history) return;
-    try {
-      const result = await window.electronAPI.agent.mind({ id, op: 'history', source });
-      if (result.ok) setHistory(result.value);
-      else setIssue(result.error);
-    } catch {
-      setIssue('未能打开来源会话。');
-    }
-  }
+  group,
+  run,
+  waiting,
+}: { group: MindGroup } & Pick<Props, 'run' | 'data' | 'waiting'>) {
+  const { groups, state, busy } = data;
+  const blocked = waiting || data.pending || !!state.queued;
+  const eligible = group.kind === 'eligible';
+  const draft = draftOf(group);
+  const key = group.key;
+  const start = groups.indexOf(group);
+  const more = groups.slice(start, start + 50);
+  const stop = more.findIndex((g) => g.kind !== 'eligible' || g.summary || g.bundle);
+  const following = more.slice(1, stop === -1 ? undefined : stop);
+  const op = busy ? 'queue' : draft ? 'apply' : 'preview';
+  const saving = group.tokens - group.after;
+  return (
+    <div className="sg-actions">
+      {group.bundle && group.kind !== 'summary' && (
+        <button
+          className="dm-btn"
+          type="button"
+          disabled={blocked}
+          title="拆回独立轮次，移除本段的锁定和草稿"
+          onClick={() => void run({ op: 'split', key })}
+        >
+          <Split />
+          拆回 {group.bundle.length} 轮
+        </button>
+      )}
+      {eligible && !draft && !group.bundle && following.length > 0 && (
+        <select
+          className="dm-field"
+          aria-label="向后合并相邻轮次"
+          disabled={blocked}
+          value=""
+          onChange={(e) => {
+            const count = Number(e.target.value);
+            if (count >= 2)
+              void run({ op: 'bundle', keys: more.slice(0, count).map((g) => g.key) });
+          }}
+        >
+          <option value="">合并相邻轮</option>
+          {following.map((g, i) => (
+            <option key={g.key} value={i + 2}>
+              至 {mindNo(g.last)} · 共 {i + 2} 轮
+            </option>
+          ))}
+        </select>
+      )}
+      {draft && (
+        <button
+          type="button"
+          disabled={blocked}
+          onClick={() => void run({ op: 'discardDraft', key })}
+        >
+          放弃预览
+        </button>
+      )}
+      {(eligible || group.kind === 'pinned') && (
+        <button
+          type="button"
+          className="dm-btn"
+          disabled={blocked}
+          onClick={() => void run({ op: eligible ? 'pin' : 'unpin', key })}
+        >
+          {eligible ? (
+            <>
+              <Pin />
+              保留原文
+            </>
+          ) : (
+            <>
+              <Unlock />
+              解除锁定
+            </>
+          )}
+        </button>
+      )}
+      {group.kind === 'summary' && (
+        <button
+          className="dm-btn"
+          data-op="expand"
+          type="button"
+          disabled={blocked || busy}
+          onClick={() => void run({ op: 'expand', key })}
+        >
+          <LockKeyhole />
+          恢复原文并锁定
+        </button>
+      )}
+      {eligible && (
+        <button
+          type="button"
+          className="dm-main"
+          data-op={op}
+          disabled={blocked || (draft && (saving <= 0 || busy))}
+          onClick={() => void run({ op, key })}
+        >
+          {state.queued === key
+            ? '已排队'
+            : draft
+              ? saving <= 0
+                ? '无节省，保留原文'
+                : busy
+                  ? '本轮后可确认'
+                  : '确认压缩此段'
+              : busy
+                ? '本轮后压缩'
+                : '生成摘要预览'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function SourceText({ text }: { text: string }) {
+  const [expanded, toggle] = useState(false);
+  const long = text.length > 145 || text.split('\n', 5).length > 4;
   return (
     <>
-      <Diagram
-        lanes={lanes}
-        project
-        active={chosen?.rows[0]}
-        select={(r) => select({ source: r.group, no: 0 })}
-      />
-      <div className="dm-row dm-note">
-        <Info />
-        仅显示已加载的项目规则，不代表整场会话被发送。
+      <p className="sg-prose" data-condensed={(long && !expanded) || undefined}>
+        {text}
+      </p>
+      {long && (
         <button
+          className="sg-show-text"
           type="button"
-          disabled={!page}
-          onClick={() => select({ source: data.sessions[page - 1].id, no: 0 })}
+          aria-expanded={expanded}
+          onClick={() => toggle(!expanded)}
         >
-          上一组
+          {expanded ? '收起全文' : `展开全文 · ${fmt(text.length)} 字符`}
         </button>
-        <button
-          type="button"
-          disabled={page + 5 >= data.sessions.length}
-          onClick={() => select({ source: data.sessions[page + 5].id, no: 0 })}
-        >
-          下一组
-        </button>
-        <button type="button" className="ml-auto" onClick={back}>
-          <ArrowLeft />
-          本会话
-        </button>
-      </div>
-      <div className="dm-box">
-        <div className="dm-row">
-          <h3>{chosen?.group.title}</h3>
-          <span className="dm-pill">
-            {links.length ? `已带入 · v${data.state.knowledge?.version}` : '未带入'}
-          </span>
-          <button type="button" className="dm-btn ml-auto" onClick={() => void open('')}>
-            查看历史原文
-          </button>
-        </div>
-        {links.map((rule) => (
-          <article className="dm-rule" key={rule.id}>
-            <p>{rule.text}</p>
-            <small>
-              来自 {rule.title} · {rule.refs.length ? '依据' : '用户选入的工作笔记'}
-            </small>
-            {rule.refs.map((n) => (
-              <button
-                type="button"
-                className="dm-pill"
-                key={n}
-                onClick={() => void open(mindNo(n))}
-              >
-                {mindNo(n)}
-              </button>
-            ))}
-          </article>
-        ))}
-        {!links.length && (
-          <p className="dm-note">这场会话没有通过已发布的项目规则带入本轮。查看不会发送给模型。</p>
-        )}
-        {issue && <p role="alert">{issue}</p>}
-        {history && (
-          <>
-            <input
-              type="search"
-              className="dm-field"
-              value={term}
-              onChange={(e) => {
-                setTerm(e.target.value);
-                setOffset(0);
-              }}
-              placeholder="在此会话按编号或关键词查找"
-            />
-            <div className="dm-scroll">
-              {matches.slice(offset, offset + 20).map((r) => (
-                <article key={r.id} className="dm-rule">
-                  <b>
-                    {mindNo(r.no)} · {who(r)}
-                  </b>
-                  <p>{r.text}</p>
-                </article>
-              ))}
-              {!matches.length && <p>当前分支没有对应原文。</p>}
-            </div>
-            <div className="dm-row">
-              <button type="button" disabled={!offset} onClick={() => setOffset(offset - 20)}>
-                上一页
-              </button>
-              <button
-                type="button"
-                disabled={offset + 20 >= matches.length}
-                onClick={() => setOffset(offset + 20)}
-              >
-                下一页
-              </button>
-            </div>
-          </>
-        )}
-      </div>
+      )}
     </>
   );
 }
 
-export function MindTrace({ data, id, initial, onQuote, onSegment, onRead, onWindow }: Props) {
-  const { rows, groups, state } = data;
-  const [query, setQuery] = useState('');
-  const [trail, setTrail] = useState<Point[]>([
-    { no: initial ?? groups.find(isSummary)?.first ?? rows.at(-1)?.no ?? 0 },
-  ]);
-  const point = trail[trail.length - 1];
-  const select = (p: Point) => {
-    setQuery('');
-    setTrail((t) => [...t.slice(-30), p]);
-  };
-  const back = () => setTrail((t) => (t.length > 1 ? t.slice(0, -1) : t));
-  const pages = useMemo(() => buildTrace(groups, rows), [groups, rows]);
-  const row = rows.find((r) => r.no === point.no) ?? rows.at(-1);
-  const at = row ? rows.indexOf(row) : -1;
-  const g = groups.find((item) => item.key === row?.group);
-  const page = row ? pages.findIndex((lanes) => lanes.some((l) => l.rows.includes(row))) : -1;
-  const matches = query.trim() ? shownRows(rows, query) : [];
-  const location = (r: MindRow) => select({ no: r.no });
-  const across = () =>
-    select({
-      source: state.knowledge?.rules[0]?.source ?? data.sessions.find((s) => s.id !== id)?.id ?? id,
-      no: row?.no ?? 0,
-    });
-  const work = state.work;
+function SegmentDetail({
+  lane,
+  index,
+  active,
+  select,
+  run,
+  waiting,
+  data,
+  onQuote,
+  onRead,
+}: { lane: Lane; index: number; active: MindRow; select: (row: MindRow) => void } & Pick<
+  Props,
+  'run' | 'waiting' | 'data' | 'onQuote' | 'onRead'
+>) {
+  const { group: g, rows } = lane;
+  const draft = draftOf(g);
+  const summary = isSummary(g);
+  const at = rows.indexOf(active);
+  const page = Math.floor(at / 12) * 12;
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const viewport = list.current;
+    const item = viewport?.querySelector<HTMLElement>('[data-current-row]');
+    if (!viewport || !item || !active.id) return;
+    const top = item.offsetTop;
+    if (
+      top < viewport.scrollTop ||
+      top + item.offsetHeight > viewport.scrollTop + viewport.clientHeight
+    )
+      viewport.scrollTop = top;
+  }, [active.id]);
+  const refs = new Set(g.refs);
+  const amount = projectedTokens(g);
+  const next = draft ? g.after : amount;
+  const explanation =
+    g.kind === 'native'
+      ? '整窗压缩生成的摘要，不属于可撤销的分段压缩。'
+      : g.kind === 'recent'
+        ? '原文直达。最近一轮或尚未收尾的消息不参与压缩。'
+        : g.kind === 'pinned'
+          ? '已锁定。手动和自动分段压缩都会跳过本段。'
+          : g.kind === 'excluded'
+            ? amount
+              ? '上下文已编辑，原文与投影不完全一致。为避免覆盖改写，不允许替换整段。'
+              : '本段未带入当前投影，仍可在下方查看原文。'
+            : draft
+              ? '当前仍带入原文，确认后才替换。'
+              : summary
+                ? '下轮预计带入这份摘要，原始消息仍保留在本地。'
+                : data.state.deferred?.includes(g.key)
+                  ? '自动检查未确认收尾，保留原文。可以手动生成预览。'
+                  : '原文直达。生成预览不会改变下轮输入。';
   return (
-    <div className="dm">
-      <div className="dm-row mb-4">
+    <section className="sg-inspector" aria-label="分段详情" data-tone={toneOf(g)}>
+      <div className="sg-selected">
+        <div className="sg-heading">
+          <span className="sg-code">{serial(index)}</span>
+          <h3 title={g.title}>{g.title}</h3>
+          <span className="sg-state">
+            {g.kind === 'eligible' && !draft && data.state.policy === 'review' && g.tokens >= 600
+              ? '建议压缩'
+              : statusOf(g)}
+          </span>
+        </div>
+        <SegmentActions group={g} run={run} waiting={waiting} data={data} />
+      </div>
+      <div className="sg-details">
+        <section className="sg-original">
+          <div className="sg-card-title">
+            <FileText />
+            <h3>段内原文</h3>
+            <small>{rows.length} 条</small>
+            <small className="sg-ellipsis" title={segmentRange(rows)}>
+              {segmentRange(rows)}
+            </small>
+            <div className="sg-nav">
+              <button
+                type="button"
+                aria-label="上一条原文"
+                disabled={at <= 0}
+                onClick={() => select(rows[at - 1])}
+              >
+                <ChevronLeft />
+              </button>
+              <small>
+                {at + 1} / {rows.length}
+              </small>
+              <button
+                type="button"
+                aria-label="下一条原文"
+                disabled={at >= rows.length - 1}
+                onClick={() => select(rows[at + 1])}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+          </div>
+          <div className="sg-source-list" ref={list} key={page}>
+            {rows.slice(page, page + 12).map((r) => (
+              <article key={r.id} data-current-row={r === active || undefined}>
+                <button
+                  type="button"
+                  className="sg-line"
+                  aria-pressed={r === active}
+                  onClick={() => select(r)}
+                >
+                  <span>{mindNo(r.no)}</span>
+                  <b>{who(r)}</b>
+                  {refs.has(r.no) && <span className="sg-ref">{draft ? '草稿依据' : '依据'}</span>}
+                  {r.visibility && (
+                    <span className="sg-ref">
+                      {r.visibility === 'omitted' ? '未带入' : '已改写'}
+                    </span>
+                  )}
+                  <span className="sg-ellipsis">
+                    {r === active ? new Date(r.time).toLocaleString() : r.text}
+                  </span>
+                  <small>{fmt(r.tokens)} T</small>
+                </button>
+                {r === active && (
+                  <div className="sg-expanded">
+                    <SourceText text={r.text} />
+                    {r.recalledAt?.length && (
+                      <div className="dm-row">
+                        <small>曾按号查阅 · 所在轮次</small>
+                        {r.recalledAt.map((n) => (
+                          <button
+                            type="button"
+                            key={n}
+                            className="dm-pill"
+                            onClick={() => {
+                              const target = data.rows.find((x) => x.no === n);
+                              if (target) select(target);
+                            }}
+                          >
+                            {mindNo(n)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="sg-links">
+                      <button type="button" onClick={() => onRead(r)}>
+                        在原文召回中查看
+                      </button>
+                      <button
+                        type="button"
+                        data-op="quote"
+                        disabled={r.text.length > 48000}
+                        title={r.text.length > 48000 ? '超过 48,000 字，无法引用' : undefined}
+                        onClick={() => onQuote([r])}
+                      >
+                        <Quote />
+                        引用到草稿
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </article>
+            ))}
+          </div>
+          {rows.length > 12 && (
+            <div className="sg-links">
+              <button type="button" disabled={!page} onClick={() => select(rows[page - 12])}>
+                上一页
+              </button>
+              <small>
+                {page + 1}–{Math.min(rows.length, page + 12)} 条
+              </small>
+              <button
+                type="button"
+                disabled={page + 12 >= rows.length}
+                onClick={() => select(rows[page + 12])}
+              >
+                下一页
+              </button>
+            </div>
+          )}
+        </section>
+        <section className="sg-result">
+          <div className="sg-card-title">
+            <BookOpen />
+            <h3>{draft ? '摘要预览 · 未应用' : summary ? statusOf(g) : '下轮投影'}</h3>
+            <span className="sg-count">
+              {next !== g.tokens && (
+                <>
+                  {fmt(g.tokens)}
+                  <ArrowRight />
+                </>
+              )}
+              {fmt(next)} Token
+            </span>
+          </div>
+          <p className="sg-explain">{explanation}</p>
+          {g.summary ? (
+            <>
+              <div className="sg-prose" key={g.key}>
+                {g.summary}
+              </div>
+              <div className="dm-row sg-refs">
+                {!!refs.size && <small>{draft ? '草稿' : '摘要'}依据</small>}
+                {rows
+                  .filter((r) => refs.has(r.no))
+                  .map((r) => (
+                    <button
+                      type="button"
+                      key={r.id}
+                      className="dm-pill"
+                      aria-pressed={r === active}
+                      onClick={() => select(r)}
+                    >
+                      {mindNo(r.no)}
+                    </button>
+                  ))}
+              </div>
+              {g.kind !== 'native' && (
+                <small>
+                  {refs.has(active.no)
+                    ? `${mindNo(active.no)} · ${draft ? '草稿' : '摘要'}明确引用的依据`
+                    : `${mindNo(active.no)} · 归入该段，${draft ? '草稿' : '摘要'}未明确引用`}
+                </small>
+              )}
+            </>
+          ) : (
+            <div className="sg-facts">
+              <div>
+                <span>纳入范围</span>
+                <b>{g.bundle ? `${g.bundle.length} 轮合并` : `${rows.length} 条可读消息`}</b>
+              </div>
+              <div>
+                <span>预计带入</span>
+                <b>{fmt(amount)} Token</b>
+              </div>
+              {!!g.toolTokens && (
+                <div>
+                  <span>原始工具结果</span>
+                  <b>{fmt(g.toolTokens)} Token</b>
+                </div>
+              )}
+              {g.kind === 'eligible' && (
+                <small>
+                  使用 {data.model ?? '会话模型'}{' '}
+                  整理本段的脱敏对话正文，消耗模型额度。原始工具结果不发送给摘要模型。
+                </small>
+              )}
+            </div>
+          )}
+          {draft && (
+            <p className="sg-delta">
+              {next < g.tokens
+                ? `确认后预计节省 ${fmt(g.tokens - next)} Token（${Math.round((100 * (g.tokens - next)) / g.tokens)}%）`
+                : '摘要不比原文短，不能应用。'}
+            </p>
+          )}
+        </section>
+      </div>
+    </section>
+  );
+}
+
+function Policy({ data, waiting, run }: Pick<Props, 'data' | 'waiting' | 'run'>) {
+  const [confirm, setConfirm] = useState(false);
+  function set(policy: MindState['policy']) {
+    setConfirm(false);
+    void run({ op: 'policy', policy });
+  }
+  return (
+    <>
+      <select
+        className="dm-field"
+        aria-label="分段压缩策略"
+        disabled={waiting || data.pending}
+        value={data.state.policy}
+        onChange={(e) => {
+          if (e.target.value === 'auto') setConfirm(true);
+          else set(e.target.value === 'manual' ? 'manual' : 'review');
+        }}
+      >
+        <option value="review">建议后确认</option>
+        <option value="manual">仅手动</option>
+        <option value="auto">自动压缩已收尾片段</option>
+      </select>
+      {confirm && (
+        <div className="sg-callout dm-row" role="alert">
+          每轮结束后，向会话模型发送一个旧段的脱敏对话正文，由模型判断是否收尾并自动压缩。会消耗额度，原始历史不变。
+          <button type="button" onClick={() => setConfirm(false)}>
+            取消
+          </button>
+          <button className="dm-main" type="button" onClick={() => set('auto')}>
+            同意开启
+          </button>
+        </div>
+      )}
+    </>
+  );
+}
+
+export function MindTrace({
+  id,
+  data,
+  initial,
+  run,
+  waiting,
+  onRead,
+  onQuote,
+  onLocate,
+  onWindow,
+}: Props) {
+  const { groups, rows, state } = data;
+  const lanes = useMemo(() => buildTrace(groups, rows), [groups, rows]);
+  const first =
+    groups.find(draftOf) ??
+    groups.find(isSummary) ??
+    groups.filter((g) => g.kind === 'eligible').sort((a, b) => b.tokens - a.tokens)[0];
+  const [trail, setTrail] = useState<Point[]>([
+    { no: initial ?? first?.first ?? rows.at(-1)?.no ?? 0 },
+  ]);
+  const current = trail[trail.length - 1];
+  const active = rows.find((r) => r.no === current.no) ?? rows.at(-1);
+  const index = lanes.findIndex((l) => l.group.key === active?.group);
+  const lane = lanes[index];
+  function go(p: Point) {
+    setTrail((t) => [...t.slice(-30), p]);
+  }
+  function select(r: MindRow) {
+    if (r.no !== current.no || current.source || current.work) go({ no: r.no });
+    onLocate?.(r);
+  }
+  const back = () => {
+    const p = trail.at(-2);
+    if (p) {
+      setTrail((t) => t.slice(0, -1));
+      const row = rows.find((r) => r.no === p.no);
+      if (row) onLocate?.(row);
+    }
+  };
+  const session = () => go({ no: current.no });
+  const project = (source: string) => go({ source, no: current.no });
+  const queue = lanes.findIndex((l) => l.group.key === state.queued);
+  const source =
+    state.knowledge?.rules[0]?.source ?? data.sessions.find((s) => s.id !== id)?.id ?? id;
+  return (
+    <div className="dm sg-page">
+      <div className="sg-tools">
         <div className="dm-tabs">
-          <button
-            type="button"
-            aria-pressed={!point.source}
-            onClick={() => select({ no: point.no })}
-          >
+          <button type="button" aria-pressed={!current.source && !current.work} onClick={session}>
             <MessageSquareText />
             本会话
           </button>
@@ -434,230 +644,155 @@ export function MindTrace({ data, id, initial, onQuote, onSegment, onRead, onWin
             <button
               type="button"
               aria-label="项目历史"
-              aria-pressed={!!point.source}
-              onClick={across}
+              aria-pressed={!!current.source}
+              onClick={() => project(source)}
             >
               <FolderClock />
               项目历史
             </button>
           )}
         </div>
-        {!point.source && (
-          <div className="dm-lookup">
-            <Search />
-            <input
-              value={query}
-              type="search"
-              placeholder="搜 #0018 或关键词"
-              aria-label="来源图查找"
-              onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && matches[0]) {
-                  e.preventDefault();
-                  location(matches[0]);
-                }
-              }}
-            />
-            {query && (
-              <div className="dm-hits">
-                {matches.slice(0, 30).map((r) => (
-                  <button key={r.id} type="button" onClick={() => location(r)}>
-                    {mindNo(r.no)} · {r.text.slice(0, 70)}
-                  </button>
-                ))}
-                {!matches.length && '当前分支没有匹配的原文'}
-              </div>
-            )}
-          </div>
-        )}
-        <span className="ml-auto dm-note">下轮输入预览 · {rows.length} 条原文</span>
-        <button
-          type="button"
-          className="dm-btn"
-          aria-label="返回上次定位"
-          disabled={trail.length < 2}
-          onClick={back}
-        >
+        {!current.source && !current.work && <SearchBox lanes={lanes} locate={select} />}
+        <button type="button" aria-label="返回上次定位" disabled={trail.length < 2} onClick={back}>
           <ArrowLeft />
           返回
         </button>
+        <span className="flex-1" />
+        {!current.source && (
+          <button
+            type="button"
+            aria-pressed={!!current.work}
+            onClick={() => (current.work ? session() : go({ no: current.no, work: true }))}
+          >
+            工作状态
+          </button>
+        )}
+        <button type="button" onClick={onWindow}>
+          系统与工具 ↗
+        </button>
+        {!current.source && !current.work && <Policy run={run} data={data} waiting={waiting} />}
       </div>
-      {point.source ? (
+      {current.source ? (
         <ProjectTrace
-          key={point.source}
+          key={current.source}
           data={data}
           id={id}
-          source={point.source}
-          select={select}
-          back={() => select({ no: point.no })}
+          source={current.source}
+          select={project}
+          back={session}
         />
+      ) : current.work ? (
+        <section className="dm-box mt-3">
+          <div className="dm-row">
+            <h3>工作状态 · 独立带入</h3>
+            <button type="button" className="ml-auto" onClick={session}>
+              <ArrowLeft />
+              返回分段
+            </button>
+          </div>
+          <p>{state.work.goal || '尚未设置目标'}</p>
+          <p className="sg-prose">
+            {state.work.todos.map((t) => `${t.done ? '✓' : '○'} ${t.text}`).join('\n')}
+          </p>
+          <p className="sg-prose">{state.work.note}</p>
+        </section>
+      ) : !lane || !active ? (
+        <div className="sg-empty">
+          <History />
+          <h3>当前分支暂无可读原文</h3>
+          <p>有了完整对话后，历史分段和下轮投影会出现在这里。</p>
+        </div>
       ) : (
         <>
-          <div className="dm-row mb-2">
-            <button type="button" className="dm-pill" onClick={onWindow}>
-              系统与工具 ↗
-            </button>
-            <button
-              type="button"
-              className="dm-pill"
-              aria-pressed={point.fixed}
-              onClick={() => select({ no: point.no, fixed: true })}
-            >
-              工作状态
-            </button>
-            {data.library && (
-              <button type="button" className="dm-pill" onClick={across}>
-                项目记忆 · {state.knowledge?.rules.length ?? 0} 条 ↗
+          <div className="sg-head">
+            <Statistics data={data} />
+            <div className="sg-nav">
+              <button
+                type="button"
+                aria-label="较早片段"
+                disabled={index <= 0}
+                onClick={() => select(lanes[index - 1].rows[0])}
+              >
+                <ChevronLeft />
               </button>
-            )}
-            {pages.length > 1 && (
-              <div className="dm-row ml-auto">
-                <button
-                  type="button"
-                  disabled={page < 1}
-                  aria-label="较早片段"
-                  onClick={() => location(pages[page - 1][0].rows[0])}
-                >
-                  <ChevronLeft />
-                </button>
-                {page + 1} / {pages.length}
-                <button
-                  type="button"
-                  aria-label="较新片段"
-                  disabled={page >= pages.length - 1}
-                  onClick={() => location(pages[page + 1][0].rows[0])}
-                >
-                  <ChevronRight />
-                </button>
-              </div>
-            )}
-          </div>
-          {pages[page] && (
-            <Diagram lanes={pages[page]} active={point.fixed ? undefined : row} select={location} />
-          )}
-          <p className="dm-note dm-row">
-            <Info />
-            点色块看来源，点下方小格反查原话。连线表示归属，不表示 Token 比例或已发送回执。
-          </p>
-          {point.fixed ? (
-            <article className="dm-box">
-              <h3>工作状态 · 独立带入</h3>
-              <p>{work.goal || '尚未设置目标'}</p>
-              {work.todos.map((t) => (
-                <p key={t.text}>
-                  {t.done ? '✓' : '○'} {t.text}
-                </p>
-              ))}
-              <p>{work.note}</p>
-            </article>
-          ) : row && g ? (
-            <div className="dm-box dm-pair">
-              <div className="dm-row">
-                <span className="dm-pill">{kindLabel[g.kind]}</span>
-                <b className="truncate">{g.title}</b>
-                <small>{range(g)}</small>
-                {isSummary(g) && (
-                  <span className="dm-row">
-                    {fmt(g.tokens)}
-                    <ArrowRight />
-                    {fmt(g.after)} Token
-                  </span>
-                )}
-                <button type="button" className="ml-auto" onClick={() => onSegment(g.key)}>
-                  查看分段 ↗
-                </button>
-              </div>
-              <div className="dm-cols">
-                <section>
-                  <h3>
-                    <Eye />
-                    {isSummary(g)
-                      ? '模型看到的 · 摘要'
-                      : g.kind === 'excluded'
-                        ? '无法确认整段可见性'
-                        : '原文直达'}
-                  </h3>
-                  <p className="dm-content">
-                    {isSummary(g)
-                      ? g.summary
-                      : g.kind === 'excluded'
-                        ? '原生上下文编辑或分支变化，不能仅凭历史推断输入。'
-                        : row.text}
-                  </p>
-                  <div className="dm-row">
-                    {g.refs.map((n) => (
-                      <button
-                        className="dm-pill"
-                        type="button"
-                        aria-pressed={n === row.no}
-                        onClick={() => select({ no: n })}
-                        key={n}
-                      >
-                        {mindNo(n)}
-                      </button>
-                    ))}
-                  </div>
-                </section>
-                <section>
-                  <div className="dm-row">
-                    <h3>来源原文 {mindNo(row.no)}</h3>
-                    <small>
-                      {who(row)} · {new Date(row.time).toLocaleTimeString()}
-                    </small>
-                    <button
-                      className="ml-auto"
-                      type="button"
-                      aria-label="上一条原文"
-                      disabled={at <= 0}
-                      onClick={() => location(rows[at - 1])}
-                    >
-                      <ChevronLeft />
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="下一条原文"
-                      disabled={at === rows.length - 1}
-                      onClick={() => location(rows[at + 1])}
-                    >
-                      <ChevronRight />
-                    </button>
-                  </div>
-                  {isSummary(g) && (
-                    <small>
-                      {g.refs.includes(row.no) ? '摘要明确引用的依据' : '归入该段 · 摘要未明确引用'}
-                    </small>
-                  )}
-                  {row.recalledAt && (
-                    <div className="dm-row mt-1">
-                      <small>曾按号查阅 · 所在轮次</small>
-                      {row.recalledAt.map((no) => (
-                        <button
-                          type="button"
-                          className="dm-pill"
-                          key={no}
-                          onClick={() => select({ no })}
-                        >
-                          {mindNo(no)}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <blockquote className="dm-content">{row.text}</blockquote>
-                  <div className="dm-row">
-                    <button type="button" onClick={() => onRead(row)}>
-                      在原文召回中查看
-                    </button>
-                    <button type="button" className="dm-btn ml-auto" onClick={() => onQuote([row])}>
-                      <Quote />
-                      引用到草稿
-                    </button>
-                  </div>
-                </section>
-              </div>
+              <select
+                aria-label="跳到分段"
+                title={`${serial(index)} · ${segmentRange(lane.rows)} · ${lane.group.title}`}
+                value={lane.group.key}
+                onChange={(e) => {
+                  const next = lanes.find((l) => l.group.key === e.target.value);
+                  if (next) select(next.rows[0]);
+                }}
+              >
+                {lanes.map(({ group: g, rows: batch }, i) => (
+                  <option key={g.key} value={g.key} title={g.title}>
+                    {serial(i)} · {segmentRange(batch)}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                aria-label="较新片段"
+                disabled={index === lanes.length - 1}
+                onClick={() => select(lanes[index + 1].rows[0])}
+              >
+                <ChevronRight />
+              </button>
             </div>
-          ) : (
-            <p>当前分支还没有可定位的对话原文。</p>
+          </div>
+          <SegmentMap lanes={lanes} active={active} select={select} />
+          <div className="sg-legend">
+            {Object.entries({
+              eligible: '可压缩',
+              draft: '待确认',
+              summary: '已压缩',
+              pinned: '已锁定',
+              recent: '近期原文',
+              excluded: '已编辑 / 未带入',
+            })
+              .filter(([key]) => groups.some((g) => toneOf(g) === key))
+              .map(([key, name]) => (
+                <span key={key} data-tone={key}>
+                  <i />
+                  {name}
+                </span>
+              ))}
+            {lane.group.refs.length > 0 && <span className="sg-key-ref">下划线为摘要依据</span>}
+            <small
+              className="ml-auto"
+              title="同一非线性尺度，保留最小点击宽度。仅估算当前分支有可读正文的历史段，含工具往返，不含系统、项目记忆与工作状态。不是模型实收账单。"
+            >
+              <Info />
+              下轮历史估算 · 宽度按 Token 缩放
+            </small>
+          </div>
+          {state.error && (
+            <p role="alert" className="sg-callout">
+              {state.error}
+            </p>
           )}
+          {(waiting || data.pending || state.queued) && (
+            <div className="sg-callout dm-row" role="status">
+              <Layers3 />
+              {state.queued
+                ? `${queue >= 0 ? serial(queue) : '原片段'} 已排队，本轮结束后重新核对。`
+                : '正在处理，请稍候…'}
+              <button type="button" className="ml-auto" onClick={() => void run({ op: 'cancel' })}>
+                {state.queued ? '取消排队' : '取消'}
+              </button>
+            </div>
+          )}
+          <SegmentDetail
+            lane={lane}
+            index={index}
+            active={active}
+            select={select}
+            data={data}
+            run={run}
+            waiting={waiting}
+            onQuote={onQuote}
+            onRead={onRead}
+          />
         </>
       )}
     </div>

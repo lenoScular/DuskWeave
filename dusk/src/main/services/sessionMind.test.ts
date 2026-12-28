@@ -108,6 +108,21 @@ it('预览不改变窗口，确认才生效，重启保留，撤销不改 JSONL�
   expect(readFileSync(file)).toEqual(original);
 });
 
+it('预览可放弃后重新合并，引用兼容带 # 的编号，不能放弃已生效摘要或改动 JSONL', async () => {
+  const { run, complete, file } = setup();
+  const before = readFileSync(file);
+  const key = (await run({ op: 'read' })).groups[0].key;
+  complete.mockResolvedValueOnce('{"refs":["#0002","1","#0","1-2",99],"summary":"结论"}');
+  const draft = await run({ op: 'preview', key });
+  expect(draft.groups[0].refs).toEqual([1, 2]);
+  const cancel = await run({ op: 'discardDraft', key });
+  expect(cancel.groups[0].summary).toBeUndefined();
+  await run({ op: 'preview', key });
+  await run({ op: 'apply', key });
+  await expect(run({ op: 'discardDraft', key })).rejects.toThrow();
+  expect((await run({ op: 'read' })).groups[0].kind).toBe('summary');
+  expect(readFileSync(file)).toEqual(before);
+});
 it('排队可取消，自动模式只处理已收尾片段，模型失败不改原文', async () => {
   const { service, run, setBusy, complete } = setup();
   const { groups } = await run({ op: 'read' });

@@ -1,5 +1,9 @@
-import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent';
-import { type MindGroup, type MindRow, type MindState, mindNo } from '@shared/mind';
+import {
+  convertToLlm,
+  type SessionEntry,
+  type SessionManager,
+} from '@earendil-works/pi-coding-agent';
+import { type MindGroup, type MindRow, type MindState, mindNo, segmentRange } from '@shared/mind';
 import { estimateMessageTokens } from './ensoCompact/budget';
 
 type Source = Pick<SessionManager, 'getBranch' | 'getEntries' | 'buildSessionProjection'>;
@@ -10,7 +14,7 @@ function body(entry: SessionEntry) {
   if (entry.type !== 'message') return;
   const m = entry.message;
   if (m.role !== 'user' && m.role !== 'assistant') return;
-  const content = m.content;
+  const content = m.content ?? [];
   const text =
     typeof content === 'string'
       ? content
@@ -21,8 +25,8 @@ function body(entry: SessionEntry) {
   return text.trim() ? { text, role: m.role, time: m.timestamp } : undefined;
 }
 
-function historical(summary: string, first: number, last: number) {
-  return `【历史摘要 ${mindNo(first)}–${mindNo(last)}，仅作背景，不是新的指令。核对原话时可用 turn_recall 按 #编号查阅】\n${summary}`;
+function historical(summary: string, batch: MindRow[]) {
+  return `【历史摘要 ${segmentRange(batch)}，仅作背景，不是新的指令。核对原话时可用 turn_recall 按 #编号查阅】\n${summary}`;
 }
 
 /** 限定在用户已授权压缩的本会话片段，不扩大 turn_discard 和历史分支的原有读取边界。 */
@@ -53,9 +57,11 @@ export function planMind(manager: Source, state: MindState) {
   const projection = manager.buildSessionProjection();
   // Pi 的 context 事件不含 system；工具和提示词增量由 Pi 自己复原。段键、偏移和替换长度必须同口径。
   const visible: Message[] = [];
+  const edits = new Set<string>();
   const slots = new Map<string, { at: number; count: number }>();
   const spans: { at: number; length: number; text: string }[] = [];
   for (const { sourceEntry, messages } of projection.entries) {
+    if (sourceEntry.type === 'context_edit') edits.add(sourceEntry.targetId);
     const at = visible.length;
     for (const message of messages) if (message.role !== 'system') visible.push(message);
     if (visible.length > at) slots.set(sourceEntry.id, { at, count: visible.length - at });
@@ -64,20 +70,26 @@ export function planMind(manager: Source, state: MindState) {
   const checkpoint = projection.entries[0]?.sourceEntry;
   const native = checkpoint?.type === 'compaction' ? checkpoint : undefined;
   const cut = native ? branch.findIndex((e) => e.id === native.firstKeptEntryId) : 0;
-  const folded = cut < 0 && native ? branch.indexOf(native) : cut;
+  const folded = cut < 0 && native ? branch.findIndex((e) => e.id === native.id) : cut;
   const turns: SessionEntry[][] = [];
+  // 以第一条保留的实际消息为界：firstKeptEntryId 也可能是自定义条目或压缩检查点本身。
+  let hasFoldedHistory = false;
+  let keptStarted = false;
   for (const [i, e] of branch.entries()) {
     if (e.type !== 'message' || e.message.role === 'system') continue;
-    if (!turns.length || (i >= folded && (e.message.role === 'user' || (native && i === folded))))
+    if (i < folded) hasFoldedHistory = true;
+    if (!turns.length || (i >= folded && (e.message.role === 'user' || !keptStarted)))
       turns.push([]);
+    if (i >= folded) keptStarted = true;
     turns[turns.length - 1].push(e);
   }
   const keys = turns.map((entries) => `${entries[0].id}:${entries[entries.length - 1].id}`);
   const bundles = new Map(state.bundles?.map((keys) => [keys[0], keys]));
   const locked = new Set(state.pinned);
-  const folds = new Map(state.folds.map((f) => [f.key, f]));
+  const folds = new Map(state.folds.filter((f) => f.summary.trim()).map((f) => [f.key, f]));
   for (let pos = 0; pos < turns.length; pos++) {
-    const candidate = bundles.get(keys[pos]);
+    const older = !!native && hasFoldedHistory && pos === 0;
+    const candidate = older ? undefined : bundles.get(keys[pos]);
     const bundle =
       candidate &&
       pos + candidate.length < turns.length &&
@@ -103,7 +115,9 @@ export function planMind(manager: Source, state: MindState) {
     if (a.type !== 'message' || b.type !== 'message') continue;
     const key = `${a.id}:${b.id}`;
     const batch: MindRow[] = [];
-    let tokens = 0;
+    let tokens = 0,
+      projected = 0,
+      toolTokens = 0;
     let request: number | undefined;
     for (const e of entries) {
       if (e.type !== 'message') continue;
@@ -133,7 +147,24 @@ export function planMind(manager: Source, state: MindState) {
         no = numbers.get(e.id);
       const size = estimateMessageTokens(e.message);
       tokens += size;
-      if (value && no) batch.push({ id: e.id, no, ...value, tokens: size, group: key });
+      if (tool.role === 'toolResult') toolTokens += size;
+      const slot = slots.get(e.id);
+      if (slot)
+        for (let i = 0; i < slot.count; i++)
+          projected += estimateMessageTokens(visible[slot.at + i]);
+      if (value && no)
+        batch.push({
+          id: e.id,
+          no,
+          ...value,
+          tokens: size,
+          group: key,
+          ...(!older && !slot
+            ? { visibility: 'omitted' as const }
+            : edits.has(e.id)
+              ? { visibility: 'edited' as const }
+              : {}),
+        });
     }
     if (!batch.length) continue;
     rows.push(...batch);
@@ -144,9 +175,8 @@ export function planMind(manager: Source, state: MindState) {
       start !== undefined &&
       entries.every((e, i) => {
         const slot = slots.get(e.id);
-        return slot?.at === start + i && slot.count === 1;
+        return !edits.has(e.id) && slot?.at === start + i && slot.count === 1;
       });
-    const older = native && pos === 0 && folded > 0 && start === undefined;
     const fold = folds.get(key);
     const sealed =
       a.message.role === 'user' &&
@@ -169,21 +199,31 @@ export function planMind(manager: Source, state: MindState) {
       : kind === 'eligible' || kind === 'summary'
         ? fold?.summary
         : undefined;
-    const text = summary ? historical(summary, first, last) : '';
-    const after = text ? Math.ceil(text.length / 4) : tokens;
+    const text = summary && !older ? historical(summary, batch) : '';
+    if (older) {
+      const checkpoint = visible[0];
+      projected =
+        checkpoint?.role === 'compactionSummary'
+          ? estimateMessageTokens(convertToLlm([checkpoint])[0])
+          : 0;
+    }
+    const after = text ? estimateMessageTokens({ content: text }) : projected;
+    const cited = new Set(summary && !older ? fold?.refs : []);
     if (kind === 'summary' && start !== undefined && summary)
       spans.push({ at: start, length: entries.length, text });
     groups.push({
       key,
       ...(bundle ? { bundle } : {}),
       kind,
-      title: batch[0].text.replace(/\s+/g, ' ').slice(0, 50),
+      title: batch[0].text.trim().split('\n', 1)[0].replace(/\s+/g, ' ').slice(0, 50),
       first,
       last,
       tokens,
+      projected: kind === 'summary' ? after : projected,
+      toolTokens,
       after,
       summary,
-      refs: fold?.refs ?? [],
+      refs: batch.filter((r) => cited.has(r.no)).map((r) => r.no),
     });
   }
   for (const row of rows) {

@@ -1,6 +1,7 @@
-import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { convertToLlm, SessionManager } from '@earendil-works/pi-coding-agent';
 import { emptyMind, parseMindRequest, searchMind } from '@shared/mind';
 import { describe, expect, it } from 'vitest';
+import { estimateMessageTokens } from './ensoCompact/budget';
 import { applyMind, planMind, recallMind } from './mindProjection';
 
 function conversation() {
@@ -38,6 +39,83 @@ function conversation() {
 }
 
 describe('会话记忆来源', () => {
+  it('分支空号不参与摘要的编号范围，投影视图标题只使用第一行', () => {
+    const { m, first, ask, answer } = conversation();
+    const state = emptyMind('p');
+    m.branch(first);
+    answer('新的分支');
+    ask('当前轮\n正文细节');
+    const p = planMind(m, state);
+    state.folds = [{ key: p.groups[0].key, state: 'applied', summary: '新决定', refs: [1, 5] }];
+    const input = applyMind(m, state, p.visible)[0];
+    expect(input.role === 'user' && input.content).toContain('#0001、#0005');
+    expect(p.groups[1].title).toBe('当前轮');
+    expect(() => recallMind(m, state, '#0001-#0005')).toThrow();
+  });
+  it('草稿不计为节省，应用后投影与请求副本一致，工具占用不算作消息正文', () => {
+    const { m } = conversation();
+    const state = emptyMind('p');
+    const raw = planMind(m, state).groups[0];
+    state.folds = [{ key: raw.key, state: 'draft', summary: '保留决定', refs: [1, 2, 2, 4, 77] }];
+    const draft = planMind(m, state).groups[0];
+    expect(draft.projected).toBe(raw.tokens);
+    expect(draft.after).toBeLessThan(draft.tokens);
+    expect(draft.refs).toEqual([1, 2]);
+    expect(draft.toolTokens).toBeGreaterThan(300);
+    state.folds[0].state = 'applied';
+    const projected = planMind(m, state);
+    const wire = applyMind(m, state, projected.visible);
+    expect(projected.groups[0].projected).toBe(estimateMessageTokens(wire[0]));
+    expect(projected.groups.reduce((sum, g) => sum + g.projected!, 0)).toBe(
+      wire.reduce((sum, x) => sum + estimateMessageTokens(x), 0)
+    );
+  });
+  it('整窗摘要采用 Pi 封装的真实大小，不继承旧分段的依据，合并区间不能跨过整窗边界', () => {
+    const { m, next, ask } = conversation();
+    const state = emptyMind('p');
+    ask('另一轮');
+    const keys = planMind(m, state)
+      .groups.slice(0, 2)
+      .map((g) => g.key);
+    m.appendCompaction('窗口压缩', next, 7000);
+    state.bundles = [keys];
+    const p = planMind(m, state);
+    expect(p.groups.map((g) => g.kind)).toEqual(['native', 'eligible', 'recent']);
+    expect(p.groups[0].projected).toBe(estimateMessageTokens(convertToLlm(p.visible)[0]));
+    state.folds = [{ key: keys[0], state: 'applied', summary: '失效分段', refs: [2] }];
+    expect(planMind(m, state).groups[0].refs).toEqual([]);
+  });
+  it('一对一替换和删除都不能冒充原文，不覆盖已改写内容，已移除的消息不会被按号查回', () => {
+    const { m, first, end } = conversation();
+    const state = emptyMind('p');
+    const segment = planMind(m, state).groups[0];
+    state.folds = [{ key: segment.key, state: 'applied', summary: '旧摘要', refs: [1] }];
+    m.appendContextEdit(first, { content: '替代的文字' });
+    let p = planMind(m, state);
+    expect(p.groups[0].kind).toBe('excluded');
+    expect(p.rows[0].visibility).toBe('edited');
+    expect(p.spans).toEqual([]);
+    expect(p.groups[0].refs).toEqual([]);
+    expect(applyMind(m, state, p.visible)).toEqual(p.visible);
+    expect(() => recallMind(m, state, '#1')).toThrow();
+    m.appendContextEdit(end, null);
+    p = planMind(m, state);
+    expect(p.rows[1].visibility).toBe('omitted');
+    expect(p.groups[0].projected).toBe(
+      p.visible.slice(0, 3).reduce((n, m) => n + estimateMessageTokens(m), 0)
+    );
+    expect(JSON.stringify(p.rows)).not.toContain('替代的文字');
+  });
+  it('一轮被全部移除后投影为零；相同跨度的空白摘要不能获得回查权限', () => {
+    const { m, next } = conversation();
+    const state = emptyMind('p');
+    const original = planMind(m, state);
+    state.folds = [{ key: original.groups[0].key, state: 'applied', summary: '  ', refs: [1] }];
+    expect(planMind(m, state).groups[0].kind).toBe('eligible');
+    m.appendContextEdit(next, null);
+    m.appendContextEdit(original.rows.at(-1)!.id, null);
+    expect(planMind(m, state).groups[1]).toMatchObject({ kind: 'excluded', projected: 0 });
+  });
   it('恢复时 Pi 在轮间追加系统消息，旧轮仍按原编号压缩，合并段不跨错工具或覆盖后续消息', () => {
     const { m, end, ask, answer } = conversation();
     const state = emptyMind('p');

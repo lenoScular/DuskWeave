@@ -9,11 +9,10 @@ import {
   Hash,
   Layers3,
   Minimize2,
-  Route,
   X,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { RecallPanel, SegmentPanel } from '../mind/MindContext';
+import { RecallPanel } from '../mind/MindContext';
 import { MindTrace } from '../mind/MindTrace';
 import { useMind } from '../mind/useMind';
 import '../mind/mind.css';
@@ -37,7 +36,6 @@ const number = new Intl.NumberFormat('zh-CN');
 
 const pages = [
   ['window', '窗口占用', ChartPie],
-  ['trace', '来源图', Route],
   ['segments', '分段压缩', Layers3],
   ['recall', '原文召回', Hash],
 ] as const;
@@ -67,7 +65,7 @@ export function DuskContextAnalysis({
         <ChartPie aria-hidden="true" />
       </DialogTrigger>
       <DialogPopup
-        className={`dusk-roster-popup dusk-context-analysis ${page === 'trace' ? 'sm:max-w-[1190px]' : 'sm:max-w-[946px]'}`}
+        className={`dusk-roster-popup dusk-context-analysis ${page === 'segments' ? 'sm:max-w-[1190px]' : 'sm:max-w-[946px]'}`}
         showCloseButton={false}
       >
         {open && (
@@ -111,7 +109,7 @@ function SessionContext({
   }, [running, page, run]);
   const locate = (r: MindRow) => {
     focus(r);
-    setPage('trace');
+    setPage('segments');
   };
   return (
     <>
@@ -154,32 +152,23 @@ function SessionContext({
               </p>
             )}
             {data ? (
-              page === 'trace' ? (
+              page === 'segments' ? (
                 <MindTrace
                   id={conversationId}
                   data={data}
                   initial={target?.no}
+                  onLocate={focus}
                   onQuote={quote}
-                  onSegment={(key) => {
-                    focus(data.rows.find((r) => r.group === key));
-                    setPage('segments');
-                  }}
+                  run={run}
+                  waiting={waiting}
                   onRead={(row) => {
                     focus(row);
                     setPage('recall');
                   }}
                   onWindow={() => setPage('window')}
                 />
-              ) : page === 'recall' ? (
-                <RecallPanel data={data} initial={target?.no} locate={locate} onQuote={quote} />
               ) : (
-                <SegmentPanel
-                  data={data}
-                  initial={target?.group}
-                  run={run}
-                  waiting={waiting}
-                  locate={locate}
-                />
+                <RecallPanel data={data} initial={target?.no} locate={locate} onQuote={quote} />
               )
             ) : (
               !error && <p role="status">正在读取当前分支…</p>

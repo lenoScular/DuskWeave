@@ -246,12 +246,16 @@ export class SessionMind {
     const v = await this.job(
       s,
       s.id,
-      '判断该段任务是否确已收尾，不能凭空断言已验证。保留目标、决定、约束、未完成项和必要的出处。格式 {"closed":true或false,"summary":"简洁摘要","refs":[依据消息的no]}。',
+      `判断该段任务是否确已收尾，不能凭空断言已验证。合并重复讨论，以最后一次明确更正为准。只保留后续接手所需的事实，按「目标 / 已定 / 约束 / 待办」分行，省去空项。保留必要的数值、专名和文件名；未解决的冲突注明，不能推断工具结果。摘要力求短于 ${Math.min(1800, Math.max(48, Math.floor(item.tokens * 1.2)))} 字，不要复述过程。格式 {"closed":true或false,"summary":"简洁摘要","refs":[依据消息的数字no]}。仅列直接支持结论的编号，不把整个范围都作为引用。`,
       evidence(segment)
     );
     check(isRecord(v), modelFailure);
     const summary = clean(v.summary);
-    const citations = new Set(Array.isArray(v.refs) ? v.refs : []);
+    const citations = new Set(
+      (Array.isArray(v.refs) ? v.refs : []).map((n: unknown) =>
+        typeof n === 'string' && /^#?\d+$/.test(n) ? Number(n.replace(/^#/, '')) : n
+      )
+    );
     const refs = segment
       .filter((r) => citations.has(r.no))
       .map((r) => r.no)
@@ -466,7 +470,10 @@ export class SessionMind {
         await this.summarize(s, key, 'preview');
         return this.snapshot(s);
       }
-      if (req.op === 'split') {
+      if (req.op === 'discardDraft') {
+        check(g.kind === 'eligible' && g.summary && !state.queued && !this.jobs.has(s.id), stale);
+        state.folds = state.folds.filter((f) => f.key !== key || f.state !== 'draft');
+      } else if (req.op === 'split') {
         check(g.bundle && g.kind !== 'summary' && !state.queued, stale);
         state.bundles = state.bundles?.filter((keys) => keys[0] !== g.bundle?.[0]);
         state.pinned = state.pinned.filter((k) => k !== key);

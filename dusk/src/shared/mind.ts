@@ -85,6 +85,7 @@ const request = T.Union([
       ...key,
       op: T.Union([
         T.Literal('preview'),
+        T.Literal('discardDraft'),
         T.Literal('apply'),
         T.Literal('pin'),
         T.Literal('unpin'),
@@ -151,6 +152,8 @@ export function emptyMind(project: string): MindState {
   };
 }
 export interface MindRow {
+  /** 当前分支上下文编辑的结果；摘要覆盖由所属分段单独表示。 */
+  visibility?: 'omitted' | 'edited';
   recalledAt?: number[];
   id: string;
   no: number;
@@ -168,6 +171,9 @@ export interface MindGroup {
   first: number;
   last: number;
   tokens: number;
+  /** 生效投影与预览分开计量。旧快照未携带此值时由展示层保守推断。 */
+  projected?: number;
+  toolTokens?: number;
   after: number;
   summary?: string;
   refs: number[];
@@ -192,3 +198,14 @@ export function searchMind(rows: MindRow[], query: string) {
   return term ? rows.filter((row) => row.text.toLowerCase().includes(term)) : rows;
 }
 export const mindNo = (no: number) => `#${String(no).padStart(4, '0')}`;
+
+/** 摘要注入和界面使用相同的真实编号范围，分支跳号不能补齐。 */
+export function segmentRange(rows: readonly MindRow[]) {
+  const labels: string[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const first = rows[i].no;
+    while (rows[i + 1]?.no === rows[i].no + 1) i++;
+    labels.push(first === rows[i].no ? mindNo(first) : `${mindNo(first)}–${mindNo(rows[i].no)}`);
+  }
+  return labels.join('、');
+}

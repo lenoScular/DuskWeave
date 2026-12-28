@@ -184,6 +184,8 @@ renderer 侧的 `messages` 不可依赖。
 
 第二行任务栏独立于根会话标签。以 `flow.runId`、成员 ID 和 `agent-dispatch` 的子会话标识及代际关联，未实际启动的代表/等待项打开对应分工，不伪造子会话。成员回收后可通过 `agent.readChildRun` 只读回看；收起标签不解雇、不删除成果。
 
+「分段压缩」三行图以 `planMind` 的当前分支投影为准。上轨用 `projected`，草稿的 `after` 只做对照；下轨按原始段估算，消息多时合并点击区而不拆段。中轨 S 序号是当前视图顺序，操作用段键，合并拆分后的定位用消息编号，不能按标题或 S 序号认领。`context_edit` 删除和一对一改写都不应标为原文直达或再按旧摘要覆盖。图中不展示工具载荷或思考正文，段内 Token 包含工具往返，非模型实收账单。
+
 写入 `settings.json` 的内容由 persist 的 `partialize` 决定。因此：
 
 - **大段文本不要进 store** —— 指令文件内容存 `userData/instructions/<id>.md`，
