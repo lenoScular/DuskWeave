@@ -1,7 +1,6 @@
 import {
   changedWords,
   type DuskProof,
-  jobLabels,
   latestFlows,
   phaseLabels,
   proofLabels,
@@ -11,6 +10,7 @@ import { ArrowRight, CheckCircle2, Clock3, GitFork, MessageSquareText } from 'lu
 import { useMemo, useState } from 'react';
 import { DuskStamp, useDuskArtLibrary } from '../app/DuskRosterArt';
 import type { PanelMemory } from '../app/duskRecent';
+import { taskJobLabel } from '../chat/duskTaskRows';
 import { Markdown } from '../chat/Markdown';
 import { type ReadingActions, ReadingLinks } from './ManuscriptReader';
 import { readingList } from './manuscript';
@@ -290,7 +290,7 @@ function Members({
             </span>
             <span className="inline-flex shrink-0 items-center gap-1">
               {done ? <CheckCircle2 /> : running && <Clock3 />}
-              {jobLabels[job.status]}
+              {taskJobLabel(job.status, finished)}
             </span>
           </button>
         );

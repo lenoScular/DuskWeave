@@ -22,6 +22,13 @@ export interface TaskChild {
   started?: boolean;
   ended?: boolean;
 }
+
+/** 中止快照保留最后一刻的分工，不能把其中未收尾的状态继续显示成活跃任务。 */
+export function taskJobLabel(status: keyof typeof jobLabels, finished: boolean, spawning = false) {
+  if (finished && (status === 'running' || status === 'waiting')) return '已中断';
+  return spawning ? '启动中' : jobLabels[status];
+}
+
 /** 派单记录给出真实子会话代际，不能按同名角色打开上一次的对话。 */
 export function taskRows(
   parent: string,
@@ -85,7 +92,6 @@ export function taskRows(
       const child = assigned?.generation === ref?.generation ? assigned : undefined;
       if (child) childMap.delete(child.id);
       const running = job.status === 'running';
-      const interrupted = finished && (running || job.status === 'waiting');
       rows.push({
         key,
         run: runId,
@@ -95,7 +101,7 @@ export function taskRows(
         name: job.name,
         live: running && !finished && !child?.ended,
         closable: finished && !child?.spawning,
-        label: interrupted ? '已中断' : child?.spawning ? '启动中' : jobLabels[job.status],
+        label: taskJobLabel(job.status, finished, child?.spawning),
         hint: job.task,
       });
     }
