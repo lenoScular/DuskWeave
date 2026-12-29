@@ -14,7 +14,6 @@ import {
   FileText,
   FolderClock,
   History,
-  Info,
   Layers3,
   LockKeyhole,
   MessageSquareText,
@@ -748,31 +747,6 @@ export function MindTrace({
             </div>
           </div>
           <SegmentMap lanes={lanes} active={active} select={select} />
-          <div className="sg-legend">
-            {Object.entries({
-              eligible: '可压缩',
-              draft: '待确认',
-              summary: '已压缩',
-              pinned: '已锁定',
-              recent: '近期原文',
-              excluded: '已编辑 / 未带入',
-            })
-              .filter(([key]) => groups.some((g) => toneOf(g) === key))
-              .map(([key, name]) => (
-                <span key={key} data-tone={key}>
-                  <i />
-                  {name}
-                </span>
-              ))}
-            <span>原文 → 投影（Token）</span>
-            <small
-              className="ml-auto"
-              title="同一非线性尺度，保留最小点击宽度。仅估算当前分支有可读正文的历史段，含工具往返，不含系统、项目记忆与工作状态。不是模型实收账单。"
-            >
-              <Info />
-              下轮历史估算 · 宽度按 Token 缩放
-            </small>
-          </div>
           {state.error && (
             <p role="alert" className="sg-callout">
               {state.error}

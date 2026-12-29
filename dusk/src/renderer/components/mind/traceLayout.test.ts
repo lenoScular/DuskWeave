@@ -2,6 +2,7 @@ import type { MindGroup, MindRow } from '@shared/mind';
 import { expect, it } from 'vitest';
 import {
   buildTrace,
+  gridFor,
   layoutProjection,
   projectionTotals,
   quoteRows,
@@ -51,13 +52,14 @@ it('上下轨同尺、同量同宽、编辑移除不画假输入，草稿与已�
   const { tracks, width } = layoutProjection(input, 980);
   expect(width).toBeCloseTo(980);
   expect(tracks[0].upper!.width).toBeCloseTo(tracks[1].middle.width);
-  expect(tracks[0].upper!.width).toBeCloseTo(tracks[0].lower.width);
-  expect(tracks[0].lower.width).toBeLessThan(tracks[0].middle.width);
+  expect(tracks[0].upper!.width).toBeLessThan(tracks[0].middle.width);
+  expect(tracks[0].upper!.x).toBe(16);
+  expect(tracks[0].middle.x).toBe(16);
+  expect(tracks[1].upper!.x).toBeCloseTo(20 + tracks[0].upper!.width);
+  expect(tracks[1].middle.x).toBeCloseTo(20 + tracks[0].middle.width);
   expect(tracks[1].upper!.width).toBeCloseTo(tracks[1].middle.width);
-  expect(tracks[1].lower.width).toBeLessThan(tracks[1].upper!.width);
   expect(tracks[2].upper).toBeUndefined();
-  expect(tracks[2].lower.width).toBeLessThan(tracks[2].middle.width);
-  expect(tracks[3].upper!.width).toBeCloseTo(tracks[3].lower.width);
+  expect(tracks[3].upper!.x).toBeCloseTo(tracks[1].upper!.x + tracks[1].upper!.width + 4);
   expect(projectionTotals(input)).toMatchObject({
     projected: 320,
     raw: 5220,
@@ -67,15 +69,14 @@ it('上下轨同尺、同量同宽、编辑移除不画假输入，草稿与已�
   });
   expect(layoutProjection([], 123)).toEqual({ tracks: [], width: 123 });
 });
-it('数百段仍可点击，三个轨道不重叠，窄屏时上下块仍出现在对应中段附近', () => {
+it('窄屏时共用下限比例且按各轨顺序排，不能强制上下各段对齐', () => {
   const { tracks, width } = layoutProjection(groups, 440);
   expect(width).toBeGreaterThan(440);
   for (const [i, t] of tracks.entries()) {
-    expect(t.middle.width).toBeGreaterThanOrEqual(50);
-    expect(t.upper!.x + t.upper!.width).toBeGreaterThan(t.middle.x);
-    expect(t.lower.x + t.lower.width).toBeLessThanOrEqual(width + 0.001);
+    expect(t.middle.width).toBeCloseTo(14 + 0.08 * 8000 ** 0.55);
+    expect(t.middle.x + t.middle.width).toBeLessThanOrEqual(width - 16);
     if (i)
-      for (const key of ['middle', 'lower', 'upper'] as const) {
+      for (const key of ['middle', 'upper'] as const) {
         const prior = tracks[i - 1][key]!;
         expect(t[key]!.x).toBeGreaterThan(prior.x + prior.width);
       }
@@ -95,13 +96,11 @@ it('编辑后的投影按实际带入量绘制；超长预览不侵入相邻段�
       tracks: [a, b],
       width,
     } = layoutProjection([edited, draft], viewport);
-    expect(a.lower.width).toBeCloseTo(a.upper!.width);
-    expect(a.lower.width).toBeLessThan(a.middle.width);
-    expect(b.lower.width).toBeGreaterThan(b.middle.width);
+    expect(a.upper!.width).toBeLessThan(a.middle.width);
     expect(b.upper!.width).toBeCloseTo(b.middle.width);
-    expect(a.lower.x + a.lower.width).toBeLessThan(b.lower.x);
-    expect(b.lower.x + b.lower.width).toBeLessThanOrEqual(width + 0.001);
-    expect(b.lower.x + b.lower.width / 2).toBeCloseTo(b.middle.x + b.middle.width / 2);
+    expect(a.middle.x + a.middle.width).toBeLessThan(b.middle.x);
+    expect(b.middle.x + b.middle.width).toBeLessThanOrEqual(width - 16);
+    expect(layoutProjection([edited, { ...draft, after: 1 }], viewport).tracks).toEqual([a, b]);
   }
 });
 it('引用只在下次发送时追加为带编号的历史资料，不重复，不改变空引用消息', () => {
@@ -124,8 +123,13 @@ it('窄视口仍按原段与投影用量缩放，极大的原文与摘要不能�
   const first = { ...groups[0], tokens: 850000, after: 13000 };
   const layout = layoutProjection([first], 590);
   expect(layout.width).toBeCloseTo(590);
-  expect(layout.tracks[0].middle.width).toBeCloseTo(590);
+  expect(layout.tracks[0].middle.width).toBeCloseTo(557);
   const many = layoutProjection([first, ...groups], 440);
-  expect(many.tracks[0].lower.width).toBeLessThan(many.tracks[0].middle.width);
-  expect(many.tracks[0].upper!.width).toBeCloseTo(many.tracks[0].lower.width);
+  expect(many.tracks[0].upper!.width).toBeLessThan(many.tracks[0].middle.width);
+});
+it('按段铺格：66 条在 134px 段内每排 13 格，窄段不越界，一格模式保留中心', () => {
+  expect(gridFor(134, 66, false)).toEqual({ columns: 13, width: 128, height: 58, size: 8 });
+  expect(gridFor(14, 3, false)).toEqual({ columns: 1, width: 8, height: 28, size: 8 });
+  expect(gridFor(134, 66, true)).toEqual({ columns: 1, width: 12, height: 12, size: 12 });
+  expect(gridFor(90, 2, false).width).toBe(18);
 });

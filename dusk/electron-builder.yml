@@ -3,6 +3,8 @@ productName: 暮色
 directories:
   buildResources: build
 extraResources:
+  - from: src/renderer/components/mind/ruagent-LICENSE.txt
+    to: licenses/ruagent-LICENSE.txt
   - from: resources/android-emulator
     to: android-emulator
   - from: vendor/open-vetta-design

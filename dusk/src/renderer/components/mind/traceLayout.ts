@@ -106,40 +106,42 @@ export interface Rect {
 export interface Track {
   upper?: Rect;
   middle: Rect;
-  lower: Rect;
 }
-/** 上轨按实际输入顺序排布，中轨按原段大小，投影居中落在对应段下方。
- * 三轨同尺；列宽取三者最大值，防止较长的草稿或改写覆盖相邻段。 */
+// 布局比例及光带几何参考 Yaoylx/ruagent 48647cb，许可见 ruagent-LICENSE.txt。
+const inset = 16;
+const gap = 4;
+const min = 14;
+const weight = (tokens: number) => Math.max(0, tokens) ** 0.55;
+
+/** 两轨共用比例，但各自从左向右紧排。未确认的预览永远不影响轨道位置。 */
 export function layoutProjection(groups: MindGroup[], viewport: number) {
-  const min = 84,
-    gap = 7;
-  const weight = (t: number) => Math.sqrt(Math.max(0, t));
-  const columns = groups.map((g) => Math.max(g.tokens, projectedTokens(g), segmentTokens(g)));
-  const space = viewport + gap - groups.length * (min + gap);
-  const total = columns.reduce((n, t) => n + weight(t), 0);
-  const k = total ? space / total : 0;
-  const overflow = space < groups.length * 12;
-  // 长会话用对数而非硬截断，避免大段原文和缩小后的摘要在图中一样宽。
-  const size = (t: number) =>
-    min + (overflow ? Math.log1p(Math.max(0, t) / 40) * 20 : weight(t) * k);
-  const tracks: Track[] = [];
-  let top = 0,
-    left = 0;
-  for (const [index, g] of groups.entries()) {
-    const col = size(columns[index]);
-    const centered = (t: number) => {
-      const width = size(t);
-      return { x: left + (col - width) / 2, width };
-    };
-    const actual = projectedTokens(g);
-    const upper = actual > 0 ? centered(actual) : undefined;
-    // 长会话按列对齐，避免滚动时同一段的模型输入与分段投影相隔数屏。
-    if (upper && !overflow) {
-      upper.x = top;
-      top += upper.width + gap;
-    }
-    tracks.push({ upper, middle: centered(g.tokens), lower: centered(segmentTokens(g)) });
-    left += col + gap;
+  if (!groups.length) return { tracks: [] as Track[], width: viewport };
+  const available = viewport - 2 * inset - 1;
+  function scaleFor(tokens: number[]) {
+    const total = tokens.reduce((n, t) => n + weight(t), 0);
+    return total ? (available + gap - tokens.length * (min + gap)) / total : Infinity;
   }
-  return { tracks, width: Math.max(viewport, left - gap) };
+  const raw = groups.map((g) => g.tokens),
+    input = groups.map(projectedTokens);
+  const k = Math.max(0.08, Math.min(scaleFor(raw), scaleFor(input.filter((n) => n > 0))));
+  const size = (tokens: number) => min + (tokens > 0 ? weight(tokens) * k : 0);
+  let upperX = inset,
+    middleX = inset;
+  const tracks: Track[] = groups.map((g, i) => {
+    const middle = { x: middleX, width: size(g.tokens) };
+    middleX += middle.width + gap;
+    if (input[i] <= 0) return { middle };
+    const upper = { x: upperX, width: size(input[i]) };
+    upperX += upper.width + gap;
+    return { middle, upper };
+  });
+  return { tracks, width: Math.max(viewport, Math.ceil(Math.max(middleX, upperX) - gap + inset)) };
+}
+
+/** 只投影有编号的消息；格数不随 Token 用量、跳号、工具调用数而变。 */
+export function gridFor(width: number, count: number, compact: boolean) {
+  const size = compact ? 12 : 8;
+  const columns = compact ? 1 : Math.max(1, Math.min(count, Math.floor((width + 1) / 10)));
+  const lines = compact ? 1 : Math.ceil(count / columns);
+  return { columns, size, width: (columns - 1) * 10 + size, height: (lines - 1) * 10 + size };
 }

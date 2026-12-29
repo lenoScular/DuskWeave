@@ -86,10 +86,23 @@ it('点原话反查压缩区间，摘要不能冒充原文，未带入的会话�
     ]);
     expect(box.querySelectorAll('[data-segment-key]')).toHaveLength(2);
     expect(box.querySelectorAll('[data-projection-key]')).toHaveLength(2);
+    expect(
+      [...box.querySelectorAll('[data-cell]')].map((e) => e.getAttribute('data-cell'))
+    ).toEqual(['1', '2', '4']);
+    expect(box.querySelector('[data-cell="2"]')?.getAttribute('title')).toContain('#0002');
+    await click('[data-cell="2"]');
+    expect(box.querySelector('[data-current-row]')?.textContent).toContain('原话2');
+    await click('[aria-label="每段一格"]');
+    expect(box.querySelectorAll('[data-cell]')).toHaveLength(2);
+    expect(box.querySelector('[data-grid=A] [data-cell="2"]')?.getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    await click('[aria-label="按段铺格"]');
+    expect(box.querySelector('[data-cell="2"]')?.getAttribute('aria-pressed')).toBe('true');
     expect(box.querySelector('.sg-plot [data-mind-no]')).toBeNull();
     expect(box.querySelector('[data-projection-key=A]')?.textContent).toContain('250 → 40');
     expect(box.querySelector('[data-projection-key=B]')?.textContent).toContain('原样保留');
-    expect(box.querySelector('[data-projection-key=B]')?.textContent).toContain('1 条 · 80 T');
+    expect(box.querySelector('[data-projection-key=B]')?.textContent).toContain('80 → 80');
     expect(box.querySelector('[data-input-key=A]')?.getAttribute('title')).toContain('结论');
     expect(box.querySelector('[data-input-key=A]')?.getAttribute('title')).not.toContain('归档');
     await click('.sg-original [data-mind-no="2"]');
@@ -198,6 +211,7 @@ it('在同一页执行预览、确认、恢复并保留消息定位；部分移�
   try {
     await paint();
     expect(box.querySelector('[data-input-key=b]')).toBeNull();
+    expect(box.querySelector('[data-cell="3"]')?.getAttribute('data-state')).toBe('omitted');
     expect(box.querySelector('[data-projection-key=b]')?.textContent).toContain('未带入');
     expect(box.querySelector('[data-projection-key=b]')?.textContent).toContain('200 → 0');
     expect(box.querySelector('.sg-heading')?.textContent).toContain('建议压缩');
@@ -211,6 +225,7 @@ it('在同一页执行预览、确认、恢复并保留消息定位；部分移�
     expect(box.querySelector('[data-projection-key=a]')?.textContent).toContain('预览');
     expect(box.querySelector('[data-projection-key=a]')?.textContent).toContain('1,234 → 123');
     expect(box.querySelector('[data-projection-key=a]')?.getAttribute('title')).toContain('仅预览');
+    expect(box.querySelector('[data-cell="2"]')?.getAttribute('data-state')).toBe('draft');
     expect(box.querySelector('[data-input-key=a]')?.getAttribute('title')).not.toContain('仅预览');
     expect(box.querySelector('[data-current-row]')?.textContent).toContain('正文2');
     expect(box.querySelector('.sg-upper')?.textContent).toContain('原文');
@@ -218,6 +233,7 @@ it('在同一页执行预览、确认、恢复并保留消息定位；部分移�
     expect(run).toHaveBeenLastCalledWith({ op: 'apply', key: 'a' });
     snapshot.groups[0].kind = 'summary';
     await paint();
+    expect(box.querySelector('[data-cell="2"]')?.getAttribute('data-state')).toBe('summary');
     expect(box.querySelector('[data-input-key=a]')?.getAttribute('title')).toContain('摘要');
     expect(box.querySelector('.sg-upper')?.textContent).toContain('摘要');
     expect(box.querySelector('[data-projection-key=a]')?.textContent).not.toContain('预览');
@@ -243,6 +259,7 @@ it('在同一页执行预览、确认、恢复并保留消息定位；部分移�
     });
     await paint();
     expect(box.querySelector('[data-projection-key=a]')?.textContent).toContain('原样保留');
+    expect(box.querySelector('[data-cell="2"]')?.getAttribute('data-state')).toBe('direct');
     expect(box.querySelector('[data-input-key=a]')?.textContent).toContain('原文');
     await click('[data-segment-key=b]');
     expect(box.textContent).toContain('未带入');
@@ -252,6 +269,7 @@ it('在同一页执行预览、确认、恢复并保留消息定位；部分移�
     await paint();
     expect(box.querySelector('[data-projection-key=b]')?.textContent).toContain('200 → 45');
     expect(box.querySelector('[data-input-key=b]')?.getAttribute('title')).toContain('编辑后');
+    expect(box.querySelector('[data-cell="3"]')?.getAttribute('data-state')).toBe('edited');
     expect(box.querySelector('[data-input-key=b]')?.getAttribute('title')).not.toContain('删除');
   } finally {
     await act(async () => root.unmount());
