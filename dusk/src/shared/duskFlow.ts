@@ -63,6 +63,60 @@ export interface DuskFlow {
   jobs: DuskJob[];
 }
 
+// 一条进度只保存一份不可变证据，不在后续每次状态快照中复制全文。
+export const proofLabels = {
+  draft: '初稿 v1',
+  report: '实际回执',
+  screening: '逐稿审校',
+  issue: '修订依据',
+  revision: '修订稿 v2',
+  recheck: '修订复验',
+  proposal: '文件修订建议 · 未写盘',
+  accepted: '代表通过',
+  needs_clarification: '待澄清',
+  needs_revision: '需修订',
+  lead_pass: '主控复核通过',
+  lead_hold: '主控未通过',
+  manual: '直接委托 · 由代表交付',
+};
+export interface DuskProof {
+  kind: keyof typeof proofLabels;
+  memberId: string;
+  body: string;
+}
+/** 单处返修的最小变化区间，按 Unicode 码点比较。 */
+export function changedWords(first: string, second: string) {
+  const a = Array.from(first),
+    b = Array.from(second);
+  let start = 0,
+    end = 0;
+  const len = Math.min(a.length, b.length);
+  while (start < len && a[start] === b[start]) start++;
+  while (end < len - start && a[a.length - end - 1] === b[b.length - end - 1]) end++;
+  return {
+    before: a.slice(start, a.length - end).join(''),
+    after: b.slice(start, b.length - end).join(''),
+  };
+}
+export function isDuskProof(value: unknown, flow: DuskFlow): value is DuskProof {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    Object.keys(value).length === 3 &&
+    'kind' in value &&
+    typeof value.kind === 'string' &&
+    Object.hasOwn(proofLabels, value.kind) &&
+    'body' in value &&
+    typeof value.body === 'string' &&
+    !!value.body.trim() &&
+    value.body.length <= 32000 &&
+    'memberId' in value &&
+    (['manual', 'lead_pass', 'lead_hold'].includes(value.kind)
+      ? value.memberId === flow.runId
+      : flow.jobs.some((j) => j.memberId === value.memberId && !j.optional))
+  );
+}
+
 /** 来自实时事件或旧会话日志；不包含模型正文、命令或磁盘路径。 */
 export function isDuskFlow(input: unknown): input is DuskFlow {
   if (

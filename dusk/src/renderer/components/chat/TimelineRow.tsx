@@ -1747,6 +1747,17 @@ function SessionCustomRow({ entry }: { entry: AgentSessionCustomEntry }) {
             ) : (
               <p className="whitespace-pre-wrap leading-[1.75]">{entry.text}</p>
             )}
+            {entry.stage === 'review' && openProgress && !!entry.flow?.jobs.length && (
+              <button
+                type="button"
+                className="mt-1 text-xs text-primary hover:underline"
+                onClick={() => {
+                  if (entry.flow) openProgress(entry.flow.runId);
+                }}
+              >
+                查看稿件与逐项验收 →
+              </button>
+            )}
           </DuskChatLine>
         )}
       </div>

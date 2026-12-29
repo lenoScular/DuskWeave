@@ -37,6 +37,24 @@ const ref: SafeChildRef = {
   instanceId: 'child-instance',
 };
 const dispatch: AgentSessionCustomEntry = { kind: 'agent-dispatch', child: ref, at: 2 };
+it('顶部在同一批完成且确有主控复核记录时才显示复核通过', () => {
+  const receipt: AgentSessionCustomEntry = {
+    kind: 'dusk-cluster-note',
+    stage: 'progress',
+    flow: { runId: 'x', phase: 'checking', jobs: [job] },
+    id: 'x1',
+    text: '核对',
+    at: 1,
+    speaker: '代表',
+    cluster: '文稿组',
+    proof: { memberId: 'x', kind: 'lead_pass', body: '稿件核对通过' },
+  };
+  const state = (...entries: AgentSessionCustomEntry[]) =>
+    taskRows('root', entries, [], new Set())[0].label;
+  expect(state(receipt)).toBe('代表验收中');
+  expect(state(receipt, note('x', 'review', 'accepted', [job]))).toBe('主控复核通过');
+  expect(state(receipt, note('y', 'review', 'accepted', [job]))).toBe('代表已验收');
+});
 it('回收后按真实派发记录只读回看本批次，等待和失败未启动的成员不虚构子会话', () => {
   const plan = note('x', 'plan', 'working', [job]);
   const final = note('x', 'review', 'accepted', [{ ...job, status: 'ready_for_review' }]);

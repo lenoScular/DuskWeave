@@ -16,6 +16,7 @@ interface DuskReviewRow {
   memberId: string;
   status: DuskReviewStatus;
   text: string;
+  quote?: string;
 }
 
 function jsonObject(text: string, limit = 24_000): Record<string, unknown> | null {
@@ -80,7 +81,7 @@ export function parseDuskClusterReview(
     if (
       !item ||
       typeof item !== 'object' ||
-      Object.keys(item).length !== 3 ||
+      Object.keys(item).length !== ('quote' in item ? 4 : 3) ||
       !('memberId' in item) ||
       typeof item.memberId !== 'string' ||
       !('text' in item) ||
@@ -88,6 +89,11 @@ export function parseDuskClusterReview(
       !item.text.trim() ||
       item.text.length > 1_500 ||
       !('status' in item) ||
+      ('quote' in item &&
+        (item.status !== 'needs_revision' ||
+          typeof item.quote !== 'string' ||
+          !item.quote.trim() ||
+          item.quote.length > 1200)) ||
       (item.status !== 'accepted' &&
         item.status !== 'needs_clarification' &&
         item.status !== 'needs_revision')
@@ -101,7 +107,12 @@ export function parseDuskClusterReview(
     )
       return null;
     remaining.delete(item.memberId);
-    reviews.push({ memberId: item.memberId, status: item.status, text: item.text.trim() });
+    reviews.push({
+      memberId: item.memberId,
+      status: item.status,
+      text: item.text.trim(),
+      ...('quote' in item && typeof item.quote === 'string' ? { quote: item.quote } : {}),
+    });
   }
   if (
     reviews.some((review) => review.status === 'needs_clarification') &&

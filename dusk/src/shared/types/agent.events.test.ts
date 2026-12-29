@@ -128,6 +128,16 @@ describe('custom entry and snapshot projection', () => {
       flow: { runId: note.id, jobs: [step], phase: 'working' },
     };
     expect(parseAgentSessionCustomEntry(progress)).toEqual(progress);
+    const proof = { kind: 'draft', memberId: speaker.id, body: '第一稿' };
+    expect(parseAgentSessionCustomEntry({ ...progress, proof })).toEqual({ ...progress, proof });
+    for (const invalid of [
+      { ...proof, memberId: 'x' },
+      { ...proof, body: ' '.repeat(33000) },
+      { ...proof, path: 'x' },
+      { ...proof, kind: 'unknown' },
+    ]) {
+      expect(parseAgentSessionCustomEntry({ ...progress, proof: invalid })).toBeNull();
+    }
     for (const jobs of [
       [{ ...step, optional: 1 }],
       [{ ...step, status: 'lie' }],

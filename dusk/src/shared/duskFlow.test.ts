@@ -1,6 +1,14 @@
 import { expect, it } from 'vitest';
 import * as flow from './duskFlow';
 
+it('差异只包含改动原句，不拆开代理对，重复文字按唯一位置比较', () => {
+  expect(flow.changedWords('前一段。\n🌔晚风。', '前一段。\n🌕春风。')).toEqual({
+    before: '🌔晚',
+    after: '🌕春',
+  });
+  expect(flow.changedWords('前后', '前之间后')).toEqual({ before: '', after: '之间' });
+});
+
 it('气泡只解析正文开头完整的单条模式标记，不删除用户文中的引用', () => {
   const raw = '文章提到【本条：主控直接写，不委托集群】\n下一句';
   expect(flow.directBody(flow.forDuskMode(raw, 'direct'))).toBe(raw);

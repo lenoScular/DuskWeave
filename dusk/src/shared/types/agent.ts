@@ -28,7 +28,7 @@ import {
 } from '../capabilities/types';
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
 import type { DefaultModelRef } from '../defaultModel';
-import { type DuskFlow, isDuskFlow } from '../duskFlow';
+import { type DuskFlow, type DuskProof, isDuskFlow, isDuskProof } from '../duskFlow';
 import { isDuskReceiptFiles } from '../duskReceiptFiles';
 import { parseDuskReviewImages } from '../duskReviewImages';
 import { type DuskWriting, parseDuskWriting } from '../duskWriting';
@@ -1252,6 +1252,7 @@ export type AgentSessionCustomEntry =
       speakerId?: string;
       stage: 'request' | 'plan' | 'summary' | 'review' | 'error' | 'progress';
       flow?: DuskFlow;
+      proof?: DuskProof;
       text: string;
       at: number;
     }
@@ -3682,8 +3683,13 @@ const agentSessionCustomEntryParsers = {
       'text',
       'at',
       'flow',
+      'proof',
     ]) &&
     (value.flow === undefined || isDuskFlow(value.flow)) &&
+    (value.proof === undefined ||
+      (value.stage === 'progress' &&
+        value.flow !== undefined &&
+        isDuskProof(value.proof, value.flow))) &&
     (value.stage !== 'progress' || value.flow !== undefined) &&
     (value.speakerId === undefined || isUuid(value.speakerId)) &&
     isUuid(value.id) &&
@@ -3709,6 +3715,7 @@ const agentSessionCustomEntryParsers = {
           ...(value.speakerId ? { speakerId: value.speakerId } : {}),
           stage: value.stage,
           ...(value.flow ? { flow: value.flow } : {}),
+          ...(value.proof ? { proof: value.proof } : {}),
           text: value.text,
           at: value.at,
         }

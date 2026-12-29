@@ -1,4 +1,11 @@
-import { jobLabels, latestFlows, phaseLabels } from '@shared/duskFlow';
+import {
+  changedWords,
+  type DuskProof,
+  jobLabels,
+  latestFlows,
+  phaseLabels,
+  proofLabels,
+} from '@shared/duskFlow';
 import type { AgentSessionCustomEntry } from '@shared/types/agent';
 import { ArrowRight, CheckCircle2, Clock3, GitFork, MessageSquareText } from 'lucide-react';
 import { useMemo, useState } from 'react';
@@ -28,6 +35,14 @@ export function DuskWorkPanel({
   const focus = jobs.find((j) => j.memberId === selected?.member) ?? waiting[0] ?? jobs[0];
   const goals = selected?.notes ?? false;
   const finished = current.stage === 'review' || current.stage === 'error';
+  const evidence = (entries ?? []).flatMap((e) =>
+    e.kind === 'dusk-cluster-note' && e.flow?.runId === runId && e.proof
+      ? [{ ...e.proof, id: e.id }]
+      : []
+  );
+  const lead = evidence.findLast((p) => p.memberId === runId);
+  const delivered =
+    finished && phase === 'accepted' && (lead?.kind === 'lead_pass' || lead?.kind === 'manual');
   function select(run: string, notes: boolean, member?: string) {
     const next = { run, notes, member };
     memory.work = next;
@@ -75,7 +90,11 @@ export function DuskWorkPanel({
           <div className="dm-row">
             <h3>{current.cluster}</h3>
             <span className="dm-pill ml-auto">
-              {phase === 'error' && !jobs.length ? '分工失败' : phaseLabels[phase]}
+              {phase === 'error' && !jobs.length
+                ? '分工失败'
+                : delivered && lead?.kind === 'lead_pass'
+                  ? '主控复核通过'
+                  : phaseLabels[phase]}
             </span>
           </div>
           <p className="dm-note">
@@ -105,6 +124,11 @@ export function DuskWorkPanel({
                 </small>
               )}
               {focus.optional && <p className="dm-note">必要项齐备时截止，晚到不改定稿。</p>}
+              <Manuscript
+                key={`${runId}/${focus.memberId}`}
+                records={evidence.filter((p) => p.memberId === focus.memberId)}
+                delivered={delivered}
+              />
             </div>
           )}
           {finished ? (
@@ -120,7 +144,36 @@ export function DuskWorkPanel({
               <div className="my-2">
                 <Markdown text={current.text} />
               </div>
-              {phase === 'accepted' && (
+              {evidence.length > 0 && (
+                <>
+                  <h3>逐项验收</h3>
+                  {jobs
+                    .filter((j) => !j.optional)
+                    .map((j) => {
+                      const last = evidence.findLast(
+                        (p) =>
+                          p.memberId === j.memberId &&
+                          ['accepted', 'needs_revision', 'needs_clarification'].includes(p.kind)
+                      );
+                      return (
+                        <button
+                          className="dm-item w-full text-left"
+                          key={j.memberId}
+                          type="button"
+                          onClick={() => select(runId, false, j.memberId)}
+                        >
+                          {j.name} · {last ? proofLabels[last.kind] : '未取得结论'}
+                        </button>
+                      );
+                    })}
+                  {lead && (
+                    <p className="dm-note mt-2">
+                      <b>{proofLabels[lead.kind]}</b> · {lead.body}
+                    </p>
+                  )}
+                </>
+              )}
+              {phase === 'accepted' && !lead && (
                 <small>仅表示代表验收。主控是否已复核，以主控实际回复为准。</small>
               )}
             </div>
@@ -133,6 +186,49 @@ export function DuskWorkPanel({
             </p>
           )}
         </section>
+      )}
+    </>
+  );
+}
+
+function Manuscript({
+  records,
+  delivered,
+}: {
+  records: (DuskProof & { id: string })[];
+  delivered: boolean;
+}) {
+  const draft = records.find((p) => p.kind === 'draft');
+  const revision = records.find((p) => p.kind === 'revision');
+  const diff = draft && revision ? changedWords(draft.body, revision.body) : undefined;
+  const final = delivered && (revision ?? draft);
+  return (
+    <>
+      {records.map((p) => (
+        <details className="mt-2 border-t pt-2" key={p.id}>
+          <summary className="cursor-pointer">{proofLabels[p.kind]}</summary>
+          <p className="max-h-72 overflow-auto whitespace-pre-wrap wrap-anywhere select-text py-2">
+            {p.body}
+          </p>
+        </details>
+      ))}
+      {diff && (
+        <div className="dm-note mt-2 whitespace-pre-wrap wrap-anywhere">
+          <p>
+            修改前　<del className="text-destructive">{diff.before || '（新增）'}</del>
+          </p>
+          <p>
+            修改后　<ins className="text-primary">{diff.after || '（删除）'}</ins>
+          </p>
+        </div>
+      )}
+      {final && (
+        <details className="mt-2 border-t pt-2">
+          <summary className="cursor-pointer font-medium">定稿 · {revision ? 'v2' : 'v1'}</summary>
+          <p className="max-h-80 overflow-auto whitespace-pre-wrap wrap-anywhere select-text py-2">
+            {final.body}
+          </p>
+        </details>
       )}
     </>
   );

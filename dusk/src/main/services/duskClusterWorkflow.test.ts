@@ -48,6 +48,187 @@ function harness(
 }
 
 describe('受邀集群真实协作', () => {
+  it.each([true, false])(
+    '统稿之后才发现冲突：让原审稿人按全组新版复验，通过=%s；不重跑子会话',
+    async (pass) => {
+      const review = {
+        status: 'needs_revision',
+        summary: '日期冲突',
+        reviews: [
+          { memberId: one.id, status: 'needs_revision', text: '应为周五', quote: '周四' },
+          { memberId: two.id, status: 'accepted', text: '收到旧稿' },
+        ],
+      };
+      const editorial = vi.fn(async (id: string, text: string, stage: string) => {
+        if (stage === 'revise') return '{"replacement":"周五"}';
+        if (stage === 'reconcile') {
+          expect(id).toBe(two.id);
+          expect(text).toContain('周五启航。');
+          expect(text).not.toContain('周四启航。');
+          return JSON.stringify({ pass, reason: '重新核对新稿' });
+        }
+        return '{"pass":true,"reason":"逐段无误"}';
+      });
+      const ports = {
+        ...harness(
+          [
+            { memberId: one.id, task: '写稿', draft: true },
+            { memberId: two.id, task: '统稿审校', after: [one.id] },
+          ],
+          review
+        ),
+        manual: true,
+        editorial,
+        proof: vi.fn(),
+      };
+      ports.runMember.mockImplementation(async (m: typeof one) => ({
+        status: 'ready_for_review',
+        text: m.id === one.id ? '周四启航。' : '旧稿初审。',
+        images: [],
+      }));
+      ports.complete.mockResolvedValueOnce(
+        JSON.stringify({
+          status: 'accepted',
+          summary: '已重新核实',
+          reviews: review.reviews.map((r) => ({
+            memberId: r.memberId,
+            status: 'accepted',
+            text: '通过新版',
+          })),
+        })
+      );
+      const result = await runDuskCluster(design, '写稿并请审校', '', ports, signal);
+      expect(editorial.mock.calls.filter((c) => c[2] === 'reconcile')).toHaveLength(1);
+      expect(ports.runMember).toHaveBeenCalledTimes(2);
+      expect(result.acceptance.status).toBe(pass ? 'accepted' : 'needs_revision');
+      expect(result.assigned[1].status).toBe(pass ? 'ready_for_review' : 'unverified');
+      if (pass) {
+        expect(result.assigned[1].text).toBe('重新核对新稿');
+        expect(ports.complete).toHaveBeenCalledTimes(3);
+      }
+    }
+  );
+  it('主控只能按代表实际验收的图片复核，绝不只传图片路径', async () => {
+    const lead = vi.fn(async () => '{"status":"accepted","summary":"已看图"}');
+    const ports = {
+      ...harness([{ memberId: one.id, task: '生成封面' }], {
+        status: 'accepted',
+        summary: '有图',
+        reviews: [{ memberId: one.id, status: 'accepted', text: '已确认' }],
+      }),
+      lead,
+    };
+    ports.runMember.mockResolvedValueOnce({
+      status: 'ready_for_review',
+      text: '已生成',
+      images: ['cover'],
+    });
+    await runDuskCluster(design, '生成图片', '', ports, signal);
+    expect(lead).toHaveBeenCalledWith(expect.any(String), [
+      { data: 'AAAA', mimeType: 'image/png' },
+    ]);
+  });
+  it('先交的一章立即交给审校；补派原作者仅替换冲突原句，复验、统稿与主控都收到新版本', async () => {
+    const slow = Promise.withResolvers<void>();
+    const proof = vi.fn();
+    const ports = {
+      ...harness([]),
+      writing: { chapters: ['出港', '返航'], review: '统一时间' },
+      proof,
+      editorial: vi.fn(async (id: string, input: string, stage: string) => {
+        if (stage === 'revise') {
+          expect(id).toBe(one.id);
+          return '{"replacement":"正午出港。"}';
+        }
+        if (JSON.parse(input).body.includes('早晨出港。'))
+          return '{"quote":"早晨出港。","reason":"应为正午"}';
+        return '{"pass":true,"reason":"时间正确"}';
+      }),
+      lead: vi.fn(async () => '{"status":"accepted","summary":"已核对完整两稿"}'),
+    };
+    ports.runMember.mockImplementation(async (m: typeof one) => {
+      if (m.id === two.id) await slow.promise;
+      return {
+        status: 'ready_for_review',
+        text: m.id === one.id ? '序。早晨出港。终。' : '返航。',
+        images: [],
+      };
+    });
+    ports.complete.mockReset().mockImplementation(async (_s: string, input: string) =>
+      JSON.stringify({
+        status: 'accepted',
+        summary: '一致',
+        reviews: JSON.parse(input).replies.map((r: { memberId: string }) => ({
+          memberId: r.memberId,
+          status: 'accepted',
+          text: '时间无误',
+        })),
+      })
+    );
+    const result = runDuskCluster(design, '写两章', '', ports, signal);
+    try {
+      await vi.waitFor(() =>
+        expect(proof).toHaveBeenCalledWith(
+          expect.objectContaining({
+            kind: 'revision',
+            memberId: one.id,
+            body: '序。正午出港。终。',
+          })
+        )
+      );
+    } finally {
+      slow.resolve();
+    }
+    expect((await result).assigned[0].text).toBe('序。正午出港。终。');
+    expect(ports.runMember).toHaveBeenCalledTimes(3);
+    expect(ports.runMember.mock.calls[2][1]).toContain('序。正午出港。终。');
+    expect(ports.lead).toHaveBeenCalledWith(expect.stringContaining('序。正午出港。终。'));
+    expect(proof).toHaveBeenCalledWith(expect.objectContaining({ kind: 'lead_pass' }));
+  });
+  it('主控未通过或未收到有效复核，不能把代表结论冒充已交付', async () => {
+    const ports = {
+      ...harness([{ memberId: one.id, task: '写稿', draft: true }], {
+        status: 'accepted',
+        summary: '通过',
+        reviews: [{ memberId: one.id, status: 'accepted', text: '齐全' }],
+      }),
+      lead: vi.fn(async () => '{"status":"needs_revision","summary":"缺少结尾"}'),
+    };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '第一稿', images: [] });
+    const result = await runDuskCluster(design, '写稿', '', ports, signal);
+    expect(result.acceptance.status).toBe('needs_revision');
+    expect(result.acceptance.summary).toContain('缺少结尾');
+  });
+  it('代表发现独立冲突只追加原作者的文字补单，不能再跑原任务或生成新文件', async () => {
+    const ports = {
+      ...harness([{ memberId: one.id, task: '写正文', draft: true }], {
+        status: 'needs_revision',
+        summary: '时间线',
+        reviews: [{ memberId: one.id, status: 'needs_revision', text: '改正时间', quote: '子夜' }],
+      }),
+      manual: true,
+      proof: vi.fn(),
+      editorial: vi.fn(async (_id: string, _data: string, stage: string) =>
+        stage === 'revise' ? '{"replacement":"正午"}' : '{"pass":true,"reason":"已核对"}'
+      ),
+    };
+    ports.runMember.mockResolvedValue({
+      status: 'ready_for_review',
+      text: '子夜靠岸。',
+      images: [],
+    });
+    ports.complete.mockResolvedValueOnce(
+      JSON.stringify({
+        status: 'accepted',
+        summary: '无误',
+        reviews: [{ memberId: one.id, status: 'accepted', text: '核对通过' }],
+      })
+    );
+    const result = await runDuskCluster(design, '交正文', '', ports, signal);
+    expect(result.assigned[0].text).toBe('正午靠岸。');
+    expect(ports.runMember).toHaveBeenCalledOnce();
+    expect(result.acceptance.status).toBe('accepted');
+  });
   it('结构化章稿不遗漏相邻章节衔接；主控要求的文件未确认时不让下游审空稿', async () => {
     const ports = {
       ...harness([]),

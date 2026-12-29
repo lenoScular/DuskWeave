@@ -32,9 +32,14 @@ export function taskRows(
   const rows: TaskRow[] = [];
   const refs = new Map<string, SafeChildRef>();
   const pending = new Map<string, string>();
+  const leadPassed = new Set<string>();
   const childMap = new Map(children.filter((c) => c.parentId === parent).map((c) => [c.id, c]));
   for (const entry of entries) {
     if (entry.kind === 'dusk-cluster-note' && entry.flow) {
+      if (entry.proof?.memberId === entry.flow.runId) {
+        if (entry.proof.kind === 'lead_pass') leadPassed.add(entry.flow.runId);
+        else leadPassed.delete(entry.flow.runId);
+      }
       for (const job of entry.flow.jobs) {
         if (job.optional) continue;
         const key = `${entry.flow.runId}/${job.memberId}`;
@@ -65,7 +70,12 @@ export function taskRows(
       name: entry.speaker,
       live: !finished,
       closable: finished,
-      label: phase === 'error' && jobs.length === 0 ? '分工失败' : phaseLabels[phase],
+      label:
+        phase === 'error' && jobs.length === 0
+          ? '分工失败'
+          : entry.stage === 'review' && phase === 'accepted' && leadPassed.has(runId)
+            ? '主控复核通过'
+            : phaseLabels[phase],
       hint: `${entry.cluster} · 查看分工与验收`,
     });
     for (const job of jobs) {
