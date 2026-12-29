@@ -14,6 +14,8 @@ import type { PersistStorage, StorageValue } from 'zustand/middleware';
  */
 const hydratedNames = new Set<string>();
 const inflight = new Set<Promise<void>>();
+// 只有显式请求写回确认的编辑器才阻断保存；常规自动保存仍走原有 flush 语义。
+const pendingAck = new Map<string, Promise<boolean>>();
 
 /** 本渲染进程接受的落盘更新次数（含合并中的更新），用于检测跨窗口重读期间的本地变更。 */
 let writeGeneration = 0;
@@ -26,7 +28,12 @@ function trackWrite(done: Promise<void>): Promise<void> {
 }
 
 /** 等所有在途 persist 写完，供进托盘前落盘。 */
-export async function flushElectronPersist(): Promise<void> {
+export async function flushElectronPersist(requireKey?: string): Promise<void> {
+  if (requireKey) {
+    const write = pendingAck.get(requireKey);
+    if (!write || !(await write)) throw Error('设置未成功保存');
+    return;
+  }
   await Promise.all([...inflight]);
 }
 
@@ -48,9 +55,15 @@ export const electronStorage = {
   setItem: async (name: string, value: string): Promise<void> => {
     if (!hydratedNames.has(name)) return;
     writeGeneration++;
+    const write = window.electronAPI.settings.writeKey(name, JSON.parse(value));
+    pendingAck.set(name, write);
     await trackWrite(
-      window.electronAPI.settings.writeKey(name, JSON.parse(value)).then(() => undefined)
+      write.then(
+        () => undefined,
+        () => undefined
+      )
     );
+    if (pendingAck.get(name) === write) pendingAck.delete(name);
   },
 
   removeItem: async (name: string): Promise<void> => {

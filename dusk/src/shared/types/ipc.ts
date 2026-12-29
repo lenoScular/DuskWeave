@@ -604,6 +604,7 @@ export const IPC_CHANNELS = {
   WORKSPACE_SEARCH_QUERY: 'workspace-search:query',
 
   BTW_PROMPT: 'btw:prompt',
+  DUSK_ROSTER_GENERATE_IMAGE: 'dusk-roster:generate-image',
   BTW_ABORT: 'btw:abort',
   BTW_SPAWN: 'btw:spawn',
   BTW_DISPOSE: 'btw:dispose',

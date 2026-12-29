@@ -32,28 +32,42 @@ import { DuskMemberProfile } from './DuskMemberProfile';
 import { duskProfileFields as fields, useRoleNotes } from './DuskProfileDetails';
 import { DuskProfileDialog } from './DuskProfileDialog';
 import { DuskStamp, duskArtwork, useDuskArtLibrary } from './DuskRosterArt';
+import { DuskRosterDraft } from './DuskRosterDraft';
+import { DuskRosterImages } from './DuskRosterImages';
+import { type ArtPatch, deleteRosterArt, saveRosterArt } from './duskRosterStorage';
+import { sensitiveRoleText } from './duskRosterText';
 import { type WindowChromeKind, WindowControls } from './WindowChrome';
 import './duskRoster.css';
 
 type PartyKind = DuskParty['kind'];
 type Edit = { card: DuskCard; kind: PartyKind | 'member'; parentId?: string; fresh?: boolean };
+class RosterError extends Error {}
 const newCard = (): DuskCard => ({ id: crypto.randomUUID(), name: '', role: '', note: '' });
 const match = (text: string, query: string) =>
   text.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 
 function DuskCardEditor({
   edit,
+  parent,
+  library,
   onClose,
   onSave,
 }: {
   edit: Edit;
+  parent?: DuskParty;
+  library: ReturnType<typeof useDuskArtLibrary>;
   onClose: () => void;
-  onSave: (card: DuskCard, instruction: string, initial: string) => Promise<void>;
+  onSave: (card: DuskCard, instruction: string, initial: string, art: ArtPatch) => Promise<void>;
 }) {
   const { card, kind, fresh } = edit;
   const notes = useRoleNotes(card);
   const providers = useUsableProviders();
+  const workspace = useSettingsStore((state) => state.defaultModel);
   const [draft, setDraft] = useState(card);
+  const [brief, setBrief] = useState('');
+  const [art, setArt] = useState<ArtPatch>({});
+  const [reviewing, setReviewing] = useState(false);
+  const [choosingImage, setChoosingImage] = useState(false);
   const [instruction, setInstruction] = useState<string>();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
@@ -72,9 +86,19 @@ function DuskCardEditor({
       entry.providerId === draft.model?.providerId && entry.modelId === draft.model?.modelId
   );
   const required = kind !== 'cluster';
+  const selected = draft.model ?? parent?.model ?? workspace;
+  const model = models.find(
+    (entry) => entry.providerId === selected?.providerId && entry.modelId === selected?.modelId
+  );
+  const fallback =
+    workspace &&
+    (workspace.providerId !== selected?.providerId || workspace.modelId !== selected?.modelId)
+      ? workspace.modelId
+      : undefined;
+  const blocked = saving || notes.loading || reviewing || choosingImage;
 
   async function save() {
-    if (running.current || notes.loading) return;
+    if (running.current || blocked) return;
     const value = {
       ...draft,
       name: draft.name.trim(),
@@ -82,6 +106,14 @@ function DuskCardEditor({
       note: draft.note.trim(),
     };
     const body = (instruction ?? notes.text).trim();
+    if (
+      [value.name, value.role, value.note, body, ...Object.values(value.profile ?? {})].some(
+        sensitiveRoleText
+      )
+    ) {
+      setError('档案中可能含有密钥或图片数据，请移除后保存。');
+      return;
+    }
     if (!validDuskName(value.name) || !value.role || (required && !body)) {
       setError('请填写有效的名称和职责，以及角色行为说明。名称不能包含 @、冒号或逗号。');
       return;
@@ -90,9 +122,11 @@ function DuskCardEditor({
     setSaving(true);
     setError('');
     try {
-      await onSave(value, body, notes.text.trim());
+      await onSave(value, body, notes.text.trim(), art);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '无法保存角色档案。');
+      setError(
+        cause instanceof RosterError ? cause.message : '无法保存角色档案，请检查本机存储后重试。'
+      );
     } finally {
       running.current = false;
       setSaving(false);
@@ -126,7 +160,34 @@ function DuskCardEditor({
               void save();
             }}
           >
-            <fieldset disabled={saving} className="dusk-editor-fields">
+            {required && (
+              <fieldset
+                disabled={
+                  saving || choosingImage || notes.loading || (notes.error && !instruction?.trim())
+                }
+              >
+                <DuskRosterDraft
+                  cardId={card.id}
+                  model={model}
+                  fallback={fallback}
+                  value={{
+                    name: draft.name,
+                    role: draft.role,
+                    note: draft.note,
+                    instruction: instruction ?? notes.text,
+                  }}
+                  brief={brief}
+                  onBrief={setBrief}
+                  onLock={setReviewing}
+                  onApply={({ name, role, note, instruction }) => {
+                    setDraft({ ...draft, name, role, note });
+                    setInstruction(instruction);
+                    setError('');
+                  }}
+                />
+              </fieldset>
+            )}
+            <fieldset disabled={saving || reviewing} className="dusk-editor-fields">
               <label>
                 名称
                 <input
@@ -218,6 +279,23 @@ function DuskCardEditor({
                 </details>
               )}
             </fieldset>
+            {required && (
+              <fieldset disabled={saving || reviewing}>
+                <DuskRosterImages
+                  saved={library[card.id]}
+                  original={duskArtwork(card)}
+                  patch={art}
+                  description={
+                    brief.trim() ||
+                    draft.profile?.description ||
+                    draft.note.trim() ||
+                    draft.name.trim()
+                  }
+                  onChange={setArt}
+                  onLock={setChoosingImage}
+                />
+              </fieldset>
+            )}
             {(error || notes.error) && (
               <p role="alert" className="dusk-start-error">
                 {error || '原有行为说明无法读取，请填写后重新保存。'}
@@ -238,7 +316,7 @@ function DuskCardEditor({
             className="dusk-roster-primary"
             type="submit"
             form="dusk-card-form"
-            disabled={saving || notes.loading}
+            disabled={blocked}
           >
             {saving ? '正在保存…' : '保存档案'}
           </button>
@@ -386,17 +464,30 @@ export function DuskRosterPage({
     setNotice('');
   }
 
-  function persist(next: typeof roster) {
-    useSettingsStore.getState().setDuskRoster(next);
-    return flushElectronPersist();
+  async function persist(next: typeof roster) {
+    const { duskRoster: before, setDuskRoster } = useSettingsStore.getState();
+    setDuskRoster(next);
+    const pending = useSettingsStore.getState().duskRoster;
+    try {
+      await flushElectronPersist('enso-settings');
+    } catch (error) {
+      if (useSettingsStore.getState().duskRoster === pending) setDuskRoster(before);
+      throw error;
+    }
   }
 
-  async function saveCard(currentEdit: Edit, card: DuskCard, instruction: string, initial: string) {
+  async function saveCard(
+    currentEdit: Edit,
+    card: DuskCard,
+    instruction: string,
+    initial: string,
+    art: ArtPatch
+  ) {
     const current = resolveDuskRoster(useSettingsStore.getState().duskRoster);
     const original = current.parties.find((item) => item.id === (currentEdit.parentId ?? card.id));
     const assemble = (next: DuskCard): DuskParty => {
       if (currentEdit.kind === 'member') {
-        if (original?.kind !== 'cluster') throw new Error('这个集群已不存在。');
+        if (original?.kind !== 'cluster') throw new RosterError('这个集群已不存在。');
         return {
           ...original,
           representativeId: original.representativeId ?? next.id,
@@ -422,19 +513,23 @@ export function DuskRosterPage({
     );
     if (
       !checked ||
-      (currentEdit.kind === 'member' && !checked.members.some((item) => item.id === card.id))
+      (currentEdit.kind === 'member' &&
+        (checked.members.length !== candidate.members.length ||
+          !checked.members.some((item) => item.id === card.id)))
     )
-      throw new Error('名称已存在，或已达到名册容量。');
+      throw new RosterError('名称已存在，或已达到名册容量。');
     let saved = card;
-    if (instruction !== initial) {
-      const promptId = instruction ? crypto.randomUUID() : undefined;
-      if (promptId) {
-        const result = await window.electronAPI.presets.writeSystemPrompt(promptId, instruction);
-        if (!result.ok) throw new Error('无法保存行为说明。');
+    await saveRosterArt(card.id, art, async () => {
+      if (instruction !== initial) {
+        const promptId = instruction ? crypto.randomUUID() : undefined;
+        if (promptId) {
+          const result = await window.electronAPI.presets.writeSystemPrompt(promptId, instruction);
+          if (!result.ok) throw new RosterError('无法保存行为说明。');
+        }
+        saved = { ...saved, promptId };
       }
-      saved = { ...saved, promptId };
-    }
-    await persist(patch(assemble(saved)));
+      await persist(patch(assemble(saved)));
+    });
     if (currentEdit.fresh && currentEdit.kind === 'cluster') {
       setKind('cluster');
       setQuery('');
@@ -647,7 +742,7 @@ export function DuskRosterPage({
                       <p>同岗成员可分头接单。点开查看工作卡和人物档案。</p>
                     </div>
                     <div>
-                      {party.members.some((item) => duskArtwork(item, library)) && (
+                      {party.members.some((item) => duskArtwork(item, library)?.portrait) && (
                         <button
                           type="button"
                           className="dusk-roster-text"
@@ -717,7 +812,7 @@ export function DuskRosterPage({
                           key={item.id}
                           onClick={(event) => openMember(item.id, event.currentTarget)}
                         >
-                          {duskArtwork(item, library) && (
+                          {duskArtwork(item, library)?.portrait && (
                             <img src={duskArtwork(item, library)?.portrait} alt="" loading="lazy" />
                           )}
                           <span>{item.name}</span>
@@ -842,8 +937,12 @@ export function DuskRosterPage({
         <DuskCardEditor
           key={edit.card.id}
           edit={edit}
+          parent={parties.find((entry) => entry.id === edit.parentId)}
+          library={library}
           onClose={() => setEdit(undefined)}
-          onSave={(card, instruction, initial) => saveCard(edit, card, instruction, initial)}
+          onSave={(card, instruction, initial, art) =>
+            saveCard(edit, card, instruction, initial, art)
+          }
         />
       )}
       {intro && (
@@ -888,10 +987,18 @@ export function DuskRosterPage({
                     defaultLegendId:
                       roster.defaultLegendId === deleting.id ? null : roster.defaultLegendId,
                   })
-                    .then(() => {
+                    .then(async () => {
                       focus('');
                       setDeleting(undefined);
-                      setNotice('已从名册删除。');
+                      try {
+                        await deleteRosterArt([
+                          deleting.id,
+                          ...deleting.members.map((member) => member.id),
+                        ]);
+                        setNotice('已从名册删除。');
+                      } catch {
+                        setNotice('已从名册删除，但本机身份图片清理失败。');
+                      }
                     })
                     .catch(() => {
                       setDeleting(undefined);

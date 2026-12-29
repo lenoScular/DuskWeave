@@ -12,13 +12,27 @@ vi.stubGlobal('window', {
   },
 });
 
-const { createElectronPersistStorage, electronStorage, openPersistWriteGate } = await import(
-  './storage'
-);
+const {
+  createElectronPersistStorage,
+  electronStorage,
+  openPersistWriteGate,
+  flushElectronPersist,
+} = await import('./storage');
 
 const payload = (state: Record<string, unknown>) => JSON.stringify({ state, version: 2 });
 
 describe('electronStorage hydration write gate', () => {
+  it('名册保存等待本次写入的明确确认，false 或未开闸时不能误报成功，失败可重试', async () => {
+    await expect(flushElectronPersist('test-roster')).rejects.toThrow();
+    openPersistWriteGate('test-roster');
+    writeKey.mockResolvedValueOnce(false);
+    const write = electronStorage.setItem('test-roster', payload({ name: 'new' }));
+    await expect(flushElectronPersist('test-roster')).rejects.toThrow();
+    await write;
+    const retry = electronStorage.setItem('test-roster', payload({ name: 'retry' }));
+    await expect(flushElectronPersist('test-roster')).resolves.toBeUndefined();
+    await retry;
+  });
   beforeEach(() => {
     writeKey.mockClear();
     readSettings = vi.fn<(...args: unknown[]) => Promise<unknown>>();

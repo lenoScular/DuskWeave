@@ -1783,6 +1783,16 @@ const electronAPI = {
       webFrame.setZoomFactor(1);
     },
   },
+  duskRoster: {
+    generateImage: (input: {
+      slot: 'avatar' | 'portrait';
+      description: string;
+      providerId: string;
+      modelId: string;
+      confirmed: true;
+    }): Promise<import('../main/services/duskRosterImage').DuskRosterImageResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.DUSK_ROSTER_GENERATE_IMAGE, input),
+  },
   btw: {
     prompt: (request: BtwPromptRequest): Promise<BtwPromptResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.BTW_PROMPT, request),

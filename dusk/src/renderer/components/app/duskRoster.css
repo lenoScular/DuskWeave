@@ -146,6 +146,14 @@
 .dusk-editor-fields label { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 .dusk-editor-fields textarea { resize: vertical; }
 .dusk-editor-wide { grid-column: 1/-1; }
+#dusk-card-form { display: grid; gap: 16px; }
+.dusk-roster-assist { border: 1px solid var(--dusk-line); border-radius: var(--dusk-radius); padding: 14px; }
+.dusk-roster-assist .dusk-roster-muted { overflow-wrap: anywhere; }
+.dusk-roster-picture { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.dusk-roster-picture > :is(img, span) { display: grid; place-items: center; width: 64px; aspect-ratio: 1; flex-shrink: 0; border: 1px solid var(--dusk-line); border-radius: 50%; color: var(--dusk-quiet); object-fit: cover; font-size: 11px; }
+.dusk-roster-picture + .dusk-roster-picture > :is(img, span) { border-radius: var(--dusk-radius); aspect-ratio: 4/5; }
+.dusk-roster-picture:disabled { opacity: .6; }
+@media (max-width: 620px) { .dusk-roster-picture { grid-column: 1/-1; } }
 .dusk-model-groups .dusk-editor-fields { grid-template-columns: minmax(0,1.65fr) minmax(116px,1fr); min-width:0; gap:9px 14px; }
 .dusk-model-groups .dusk-editor-fields label { grid-column:auto; }
 .dusk-model-groups select { min-width:0; max-width:100%; text-overflow:ellipsis; }
