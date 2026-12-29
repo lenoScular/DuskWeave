@@ -641,6 +641,33 @@ it('Markdown 在右侧预览区打开并支持搜索，不再弹窗', async () =
   expect(container.querySelector('button[title="docs/结果.md"]')).not.toBeNull();
 });
 
+it('重开预览时只渲染新读取的正文，不重复挂载上一次的长文档', async () => {
+  await render('文档', false, 'project-id');
+  const read = vi.mocked(window.electronAPI.workspaceFiles.read);
+  read
+    .mockResolvedValueOnce({ ok: true, content: '## 第一稿' } as never)
+    .mockResolvedValueOnce({ ok: true, content: '## 第二稿' } as never);
+  const click = async (selector: string) =>
+    act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  await act(async () => toggle()!.click());
+  await act(async () => activityTab('文件').click());
+  await click('[title=docs]');
+  await click('[title="docs/结果.md"]');
+  expect(container.querySelector('.dusk-markdown-preview h2')?.textContent).toBe('第一稿');
+  await click('[aria-label=关闭预览]');
+  const mounted: string[] = [];
+  const observer = new window.MutationObserver((records) => {
+    for (const r of records)
+      for (const node of r.addedNodes)
+        if (node.textContent?.includes('第一稿')) mounted.push(node.textContent);
+  });
+  observer.observe(container, { childList: true, subtree: true });
+  await click('[title="docs/结果.md"]');
+  observer.disconnect();
+  expect(container.querySelector('.dusk-markdown-preview h2')?.textContent).toBe('第二稿');
+  expect(mounted).toEqual([]);
+});
+
 it('普通文本文件也进入右侧预览，用等宽字体显示', async () => {
   await render('文本会话', false, 'project-id');
   const api = window.electronAPI.workspaceFiles;

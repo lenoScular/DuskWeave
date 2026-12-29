@@ -67,6 +67,8 @@
 .dusk-activity-body.dusk-activity-files-panel { display: flex; flex-direction: column; overflow: hidden; }
 .dusk-activity-files-tree { display: flex; flex: 1; min-height: 0; flex-direction: column; }
 .dusk-activity-files-tree[hidden] { display: none; }
+.dusk-markdown-preview ::highlight(dusk-file-hit) { background: color-mix(in srgb, var(--dusk-primary) 24%, transparent); }
+.dusk-markdown-preview ::highlight(dusk-file-current) { background: var(--dusk-primary); color: var(--dusk-panel); }
 .dusk-activity-design { padding: 20px 24px 24px; }
 .dusk-activity-design-state { margin-top: 20px; color: var(--dusk-muted); }
 .dusk-activity-open-canvas { margin-top: 16px; }

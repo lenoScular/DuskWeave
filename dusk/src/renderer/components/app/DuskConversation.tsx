@@ -142,7 +142,11 @@ export function DuskConversation({
   const [designView, setDesignView] = useState<DesignView>(memory.designView ?? 'list');
   const [preview, setPreview] = useState<FilePanelPreview | undefined>(memory.preview);
   const restoring = useRef(memory.preview);
-  const [markdownBody, setMarkdownBody] = useState<{ content?: string; error?: string }>({});
+  const [markdownBody, setMarkdownBody] = useState<{
+    target: FilePanelPreview;
+    content?: string;
+    error?: string;
+  }>();
   const [selectedDesign, setSelectedDesign] = useState(memory.design);
   const [requestError, setRequestError] = useState('');
   const [canvasMounted, setCanvasMounted] = useState(false);
@@ -212,21 +216,21 @@ export function DuskConversation({
   }, [openDesignRequest, catalog.designs, catalog.error]);
 
   useEffect(() => {
+    setMarkdownBody(undefined);
     if (!preview || !projectId || activeTab !== 'files') return;
     let current = true;
     const unreadable = () => {
       if (!current) return;
       if (restoring.current === preview) setPreview(undefined);
-      else setMarkdownBody({ error: '文件不可读，可能已移动或删除。' });
+      else setMarkdownBody({ target: preview, error: '文件不可读，可能已移动或删除。' });
     };
-    setMarkdownBody({});
     window.electronAPI.workspaceFiles
       .read({ conversationId: sessionId, projectId, rel: preview.rel })
       .then((result) => {
         if (!current) return;
         if (!result.ok) return unreadable();
         restoring.current = undefined;
-        setMarkdownBody({ content: result.content });
+        setMarkdownBody({ target: preview, content: result.content });
       })
       .catch(unreadable);
     return () => {
@@ -771,8 +775,8 @@ export function DuskConversation({
                 name={preview.name}
                 path={preview.rel}
                 mode={preview.mode}
-                source={markdownBody.content}
-                readError={markdownBody.error}
+                source={markdownBody?.target === preview ? markdownBody.content : undefined}
+                readError={markdownBody?.target === preview ? markdownBody.error : undefined}
                 onClose={() => setPreview(undefined)}
               />
             )}

@@ -28,4 +28,7 @@ describe('文件面板的 Markdown 预览', () => {
       { line: 3, text: '第三行' },
     ]);
   });
+  it('只需要行号时不为整篇文档创建重复命中', () => {
+    expect(findMarkdownMatches('标题\nID-id\nID', 'id', 1)).toEqual([{ line: 2, text: 'ID-id' }]);
+  });
 });

@@ -13,17 +13,22 @@ export interface MarkdownMatch {
 }
 
 /** 逐行查找不重叠的纯文本命中，供预览区跳转和计数使用。 */
-export function findMarkdownMatches(source: string, query: string): MarkdownMatch[] {
+export function findMarkdownMatches(
+  source: string,
+  query: string,
+  limit = Infinity
+): MarkdownMatch[] {
   const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return [];
-  return source.split(/\r?\n/u).flatMap((text, index) => {
+  if (!needle || limit <= 0) return [];
+  const hits: MarkdownMatch[] = [];
+  for (const [index, text] of source.split(/\r?\n/u).entries()) {
     const haystack = text.toLocaleLowerCase();
-    const hits: MarkdownMatch[] = [];
     let from = 0;
     for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, from)) {
       hits.push({ line: index + 1, text });
+      if (hits.length >= limit) return hits;
       from = at + needle.length;
     }
-    return hits;
-  });
+  }
+  return hits;
 }

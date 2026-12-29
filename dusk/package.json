@@ -112,6 +112,7 @@
     "framer-motion": "^13.1.1",
     "hast-util-sanitize": "^5.0.2",
     "lucide-react": "^1.33.0",
+    "marked": "18.0.11",
     "mermaid": "^11.17.2",
     "prettier": "^3.9.9",
     "qrcode": "^1.5.4",

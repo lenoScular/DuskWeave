@@ -1,6 +1,14 @@
 import { ChevronDown, ChevronUp, Search, X } from 'lucide-react';
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
+import {
+  memo,
+  startTransition,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
 import rehypeSanitize from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
@@ -8,10 +16,83 @@ import { markdownComponents } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import type { PanelMemory } from './duskRecent';
+import { markdownPages } from './markdownPages';
 import { findMarkdownMatches } from './markdownPreview';
 
 const REMARK_PLUGINS = [remarkGfm];
 const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitize];
+const Table = markdownComponents.table;
+const previewComponents: Components = {
+  ...markdownComponents,
+  table: ({ node, ...props }) => {
+    // 估算离屏表格的自然高度，避免缩放时重新排版全部单元格；移入视口后用实测值。
+    const rows =
+      node?.children.reduce(
+        (count, group) =>
+          group.type === 'element'
+            ? count +
+              group.children.filter((row) => row.type === 'element' && row.tagName === 'tr').length
+            : count,
+        0
+      ) ?? 0;
+    return (
+      <div
+        style={{
+          contentVisibility: 'auto',
+          containIntrinsicBlockSize: `auto calc(${Math.max(1, rows)} * (1.35em + 8px) + 16px)`,
+        }}
+      >
+        {typeof Table === 'function' ? <Table node={node} {...props} /> : <table {...props} />}
+      </div>
+    );
+  },
+};
+
+// ReactMarkdown 在 render 中同步解析。文件内容没变时，搜索、缩放、面板变化均复用正文。
+const MarkdownPage = memo(function MarkdownPage({ text, paged }: { text: string; paged: boolean }) {
+  return (
+    <ReactMarkdown
+      remarkPlugins={REMARK_PLUGINS}
+      rehypePlugins={REHYPE_PLUGINS}
+      components={paged ? previewComponents : markdownComponents}
+    >
+      {text}
+    </ReactMarkdown>
+  );
+});
+
+function usePreviewPages(text: string, markdown: boolean) {
+  const pages = useMemo(() => (markdown ? markdownPages(text) : [text]), [text, markdown]);
+  const [progress, advance] = useState({ pages, count: 1 });
+  const count = progress.pages === pages ? progress.count : 1;
+  useEffect(() => {
+    if (count >= pages.length) return;
+    const frame = requestAnimationFrame(() =>
+      startTransition(() => advance({ pages, count: count + 1 }))
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [pages, count]);
+  return { pages, count };
+}
+
+/** 使用浏览器绘制命中，不切断 React 管理的文本节点，连续输入也能匹配完整单词。 */
+function textHits(root: HTMLElement, needle: string) {
+  const hits: Range[] = [];
+  const doc = root.ownerDocument;
+  const walker = doc.createTreeWalker(root, 4);
+  while (walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const text = node.data.toLocaleLowerCase();
+    for (let i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length)) {
+      if (i + needle.length > node.length) break;
+      const range = doc.createRange();
+      range.setStart(node, i);
+      range.setEnd(node, i + needle.length);
+      hits.push(range);
+    }
+  }
+  return hits;
+}
 
 /**
  * 文件面板里的 Markdown 阅读区：与聊天共用渲染样式，按行标注命中段落，
@@ -44,59 +125,67 @@ export function DuskMarkdownPreview({
   const [query, setQuery] = useState('');
   const [current, setCurrent] = useState(0);
   const text = source ?? '';
-  const matches = useMemo(() => findMarkdownMatches(text, query), [text, query]);
+  const needle = query.trim().toLocaleLowerCase();
+  const { pages, count } = usePreviewPages(text, mode === 'markdown');
+  const complete = count === pages.length;
+  const [search, setSearch] = useState<{ needle: string; pages: string[]; ranges: Range[] }>();
+  const hits = search?.needle === needle && search.pages === pages ? search.ranges : [];
+  const firstLine = useMemo(() => findMarkdownMatches(text, query, 1)[0]?.line, [text, query]);
   const body = useRef<HTMLDivElement>(null);
+  const restoring = useRef(reader.top > 0);
   useLayoutEffect(() => {
     if (memory) memory.reader = reader;
-    if (body.current && source !== undefined) body.current.scrollTop = reader.top;
-  }, [source, reader, memory]);
+    if (body.current && source !== undefined && restoring.current && complete) {
+      body.current.scrollTop = reader.top;
+      restoring.current = false;
+    }
+  }, [source, reader, memory, complete]);
   function adjust(delta: number) {
     reader.size = size + delta;
     resize(reader.size);
   }
   useEffect(() => {
     const root = body.current;
-    if (!root) return;
-    // 每次渲染后重建命中标记：React 会覆盖旧的 mark 节点，先清理避免嵌套。
-    const doc = root.ownerDocument;
-    for (const old of [...root.querySelectorAll('mark[data-dusk-hit]')])
-      old.replaceWith(doc.createTextNode(old.textContent ?? ''));
-    const needle = query.trim().toLocaleLowerCase();
-    if (!needle) return;
-    const walker = doc.createTreeWalker(root, 4);
-    const nodes: Text[] = [];
-    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
-    for (const node of nodes) {
-      const hay = node.data.toLocaleLowerCase();
-      if (!hay.includes(needle)) continue;
-      const fragment = doc.createDocumentFragment();
-      let from = 0;
-      for (let at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, from)) {
-        fragment.append(node.data.slice(from, at));
-        const mark = doc.createElement('mark');
-        mark.dataset.duskHit = '';
-        mark.textContent = node.data.slice(at, at + needle.length);
-        fragment.append(mark);
-        from = at + needle.length;
-      }
-      fragment.append(node.data.slice(from));
-      node.replaceWith(fragment);
+    if (!root || !needle || !complete) {
+      setSearch(undefined);
+      return;
     }
-  }, [query]);
+    function index(node: HTMLElement) {
+      const ranges = textHits(node, needle);
+      setSearch({ needle, pages, ranges });
+      setCurrent(0);
+      const matches = new Highlight();
+      for (const range of ranges) matches.add(range);
+      CSS.highlights.set('dusk-file-hit', matches);
+    }
+    index(root);
+    // 排序、表内筛选或代码高亮可能替换一部分文本。
+    const observer = new MutationObserver(() => index(root));
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    return () => {
+      observer.disconnect();
+      CSS.highlights.delete('dusk-file-hit');
+    };
+  }, [needle, complete, pages]);
   useEffect(() => {
-    // 查询变化后标记是新建的，需要重新定位当前命中。
-    if (!query.trim()) return;
-    const hits = body.current?.querySelectorAll('mark[data-dusk-hit]');
-    if (!hits?.length) return;
-    const active = Math.min(current, hits.length - 1);
-    hits.forEach((hit, index) => {
-      hit.toggleAttribute('data-current', index === active);
-    });
-    hits[active]?.scrollIntoView({ block: 'center' });
-  }, [current, query]);
+    const hit = hits[current],
+      root = body.current;
+    if (!hit || !root || !needle || !complete || !root.contains(hit.startContainer)) return;
+    const active = new Highlight(hit);
+    active.priority = 1;
+    CSS.highlights.set('dusk-file-current', active);
+    const bounds = hit.getBoundingClientRect(),
+      area = root.getBoundingClientRect();
+    root.scrollTop += bounds.y - area.y + (bounds.height - area.height) / 2;
+    if (bounds.left < area.left || bounds.right > area.right)
+      hit.startContainer.parentElement?.scrollIntoView({ block: 'nearest', inline: 'center' });
+    return () => {
+      CSS.highlights.delete('dusk-file-current');
+    };
+  }, [current, hits, needle, complete]);
   const step = (delta: number) => {
-    if (!matches.length) return;
-    setCurrent((index) => (index + delta + matches.length) % matches.length);
+    if (!hits.length) return;
+    setCurrent((index) => (index + delta + hits.length) % hits.length);
   };
 
   if (readError)
@@ -157,7 +246,10 @@ export function DuskMarkdownPreview({
           <input
             type="search"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setCurrent(0);
+            }}
             onKeyDown={(event) => {
               if (event.key !== 'Enter') return;
               event.preventDefault();
@@ -167,16 +259,16 @@ export function DuskMarkdownPreview({
             placeholder="搜索"
             className="h-6 w-28 min-w-0 bg-transparent text-xs outline-none"
           />
-          {matches.length > 0 && (
+          {hits.length > 0 && (
             <span className="shrink-0 text-[10px] tabular-nums text-muted-foreground">
-              {current + 1}/{matches.length}
+              {current + 1}/{hits.length}
             </span>
           )}
           <Button
             variant="ghost"
             size="icon-sm"
             aria-label="上一个匹配"
-            disabled={!matches.length}
+            disabled={!hits.length}
             onClick={() => step(-1)}
           >
             <ChevronUp aria-hidden="true" />
@@ -185,7 +277,7 @@ export function DuskMarkdownPreview({
             variant="ghost"
             size="icon-sm"
             aria-label="下一个匹配"
-            disabled={!matches.length}
+            disabled={!hits.length}
             onClick={() => step(1)}
           >
             <ChevronDown aria-hidden="true" />
@@ -219,27 +311,27 @@ export function DuskMarkdownPreview({
           data-dusk="markdown-search-status"
           className="px-3 pt-1.5 text-[11px] text-muted-foreground"
         >
-          {matches.length
-            ? `在第 ${matches[0].line} 行起共 ${matches.length} 处`
-            : '没有找到匹配内容'}
+          {!complete
+            ? '正在载入全文…'
+            : hits.length
+              ? `${firstLine ? `在第 ${firstLine} 行起` : ''}共 ${hits.length} 处`
+              : '没有找到匹配内容'}
         </p>
       )}
       <div
         ref={body}
+        aria-busy={!complete}
         style={{ fontSize: `${size}px` }}
         onScroll={(event) => {
-          reader.top = event.currentTarget.scrollTop;
+          if (!restoring.current) reader.top = event.currentTarget.scrollTop;
         }}
         className={cn('dusk-markdown-preview min-h-0 flex-1 overflow-auto px-4 pt-3 pb-8')}
       >
         {mode === 'markdown' ? (
-          <ReactMarkdown
-            remarkPlugins={REMARK_PLUGINS}
-            rehypePlugins={REHYPE_PLUGINS}
-            components={markdownComponents}
-          >
-            {text}
-          </ReactMarkdown>
+          pages.slice(0, count).map((page, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: 只在不可变文档末尾追加完整块。
+            <MarkdownPage key={index} text={page} paged={pages.length > 1} />
+          ))
         ) : (
           <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono leading-relaxed">
             {text}
