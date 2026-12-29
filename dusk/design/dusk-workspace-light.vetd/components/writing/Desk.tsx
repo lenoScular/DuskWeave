@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronRight, CircleArrowUp, Ellipsis, FolderOpen, FolderPlus, History, LibraryBig, ListChecks, MessageSquare, MessagesSquare, Moon, PanelRight, Pencil, Pin, PinOff, Plus, Search, SlidersHorizontal, Sun, X, XCircle, ArrowRightToLine, Check, PanelRightClose } from 'lucide-react';
-import { samples, presets, shelf, owl, type Page, type Scene, type Session, type Shelf } from './story';
+import { batchSession, samples, presets, shelf, owl, type Page, type Scene, type Session, type Shelf } from './story';
+import { acceptedCards, advance, batchView, type Stage, type Step } from '../collaboration';
+import { useCards } from '../TeamMemory';
 import { Chat } from './Chat';
 import { Panel } from './Panel';
 import {Link} from 'react-router';
@@ -10,14 +12,23 @@ type Pop = 'history'|'mode'|'file'|{id:string; x:number; y:number; edit?:boolean
 export type Board = {
   session:Session; place:Shelf; change:(patch:Partial<Shelf>)=>void; panel:(tab:Page,file?:number)=>void;
   pop:Pop; setPop:(next:Pop)=>void; phase:number; stage:(n:number)=>void; rename:()=>void;
+  batch:Stage; advanceBatch:(step:Step)=>void; sessions:Session[];
 };
 
 export function Desk({ scene }:{ scene:Scene }) {
-  const first = scene==='art'?'cover':scene==='direct'?'short':'story';
-  const [rows,setRows] = useState(samples);
+  const first = scene==='batch'?'batch':scene==='art'?'cover':scene==='direct'?'short':'story';
+  const [rows,setRows] = useState(() => scene==='batch' ? [batchSession, ...samples] : samples);
+  const [batch,setBatch] = useState<Stage>('writing');
+  const [,setCards] = useCards();
+  function advanceBatch(step:Step) {
+    const next = advance(batch, step);
+    if (next === batch) return;
+    if (next === 'accepted') setCards(all => [...acceptedCards.filter(c => !all.some(i => i.id === c.id)), ...all]);
+    setBatch(next);
+  }
   const [pins,setPins] = useState(['notes']);
-  const [tabs,setTabs] = useState(samples.slice(0,6).map(s=>s.id));
-  const [recent,setRecent] = useState([first,...['story','cover','short','notes','calendar','visual'].filter(id=>id!==first)]);
+  const [tabs,setTabs] = useState(rows.slice(0,6).map(s=>s.id));
+  const [recent,setRecent] = useState([first,...tabs.filter(id=>id!==first)]);
   const [id,activate] = useState(first);
   const [saved,save] = useState(()=>presets(scene));
   const [phase,stage] = useState(scene==='revision'?1:scene==='delivery'?3:0);
@@ -37,7 +48,7 @@ export function Desk({ scene }:{ scene:Scene }) {
   const menu=pop && typeof pop==='object'?pop:null;
   const change=(patch:Partial<Shelf>)=>save(all=>({...all,[id]:{...place,...all[id],...patch}}));
   function panel(tab:Page,file?:number) {
-    change({open:true,tab,...(file!==undefined && file!==place.file?{file,scroll:0}:{}),...(tab==='工作状态'&&id==='story'?{notes:false}:{})});
+    change({open:true,tab,...(file!==undefined && file!==place.file?{file,scroll:0}:{}),...(tab==='工作状态'&&['story','batch'].includes(id)?{notes:false,memory:false}:{})});
     setPop(null);
   }
   function pick(key:string) {
@@ -74,10 +85,10 @@ export function Desk({ scene }:{ scene:Scene }) {
     return ()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',esc);};
   });
   const rename=()=>setPop({id,x:head.current!.offsetLeft+50,y:120,edit:true});
-  const board={session,place,change,panel,pop,setPop,phase,stage,rename};
+  const board={session,place,change,panel,pop,setPop,phase,stage,rename,batch,advanceBatch,sessions:rows};
   const groups=['临时会话','雾港来信','封面工作室'];
   const status=(key:string)=>saved[key]?.open?saved[key].tab:'已收起';
-  const pulse=(key:string)=>key==='story' && phase<3?<i className="pulse" title="协作中"/>:null;
+  const pulse=(key:string)=>(key==='batch' ? !batchView(batch).ended : key==='story' && phase<3 && scene!=='batch')?<i className="pulse" title="协作中"/>:null;
   const others=menu?lineup.filter(k=>k!==menu.id&&!pinned(k)):[];
   const right=menu?lineup.slice(lineup.indexOf(menu.id)+1).filter(k=>!pinned(k)):[];
   const listToggle=()=>setPop(pop==='history'?null:'history');

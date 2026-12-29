@@ -72,7 +72,7 @@ export function useWorkPreview(withDemo = true) {
       }
       return { ...task, steps: settle(task.steps.map((step) => step.id === stepId ? { ...step, status: 'done' } : step)) };
     }),
-    stop: (id: string) => patch(id, (task) => ({ ...task, stopped: true, steps: task.steps.map((step) => step.status === 'done' ? step : { ...step, status: 'stopped' }) })),
+    stop: (id: string) => patch(id, (task) => ({ ...task, stopped: true, steps: task.steps.map((step) => step.status === 'active' || step.status === 'waiting' ? { ...step, status: 'stopped' } : step) })),
     review: (id: string, part: string, text: string) => {
       const noteId = crypto.randomUUID();
       patch(id, (task) => {

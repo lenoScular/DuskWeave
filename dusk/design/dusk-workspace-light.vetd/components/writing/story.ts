@@ -12,7 +12,12 @@ export const faces = { 云深:yun, 砚秋:writer, 见微:clock, 知夏:prop, 青
 export type Person = keyof typeof faces;
 export const pages = ['在场伙伴','工作状态','文件','设计画布','浏览器','模拟器'] as const;
 export type Page = (typeof pages)[number];
-export type Scene = 'read'|'menu'|'list'|'art'|'direct'|'return'|'parallel'|'revision'|'delivery';
+export type Scene = 'read'|'menu'|'list'|'art'|'direct'|'return'|'parallel'|'revision'|'delivery'|'batch';
+export const batchSession = {
+  id: 'batch', project: '雾港来信', name: '第七、八章 · 合稿',
+  ask: '请文稿组并行写第七章《夜渡》和第八章《无人签收》。船期要一致，不揭晓寄信人。两章都核实后，再交给知夏统稿。',
+  answer: '两章通过逐稿审校后，再统稿、验收和复核。',
+};
 export const samples = [
   {id:'notes', project:'雾港来信', name:'人物小传', ask:'林舟为什么一直不肯坐渡船？', answer:'她在码头长大，怕的不是水。十年前她送走了一个人，从那天起，她再也没有站到过船的那一边。'},
   {id:'story', project:'雾港来信', name:'第七章 · 夜渡', ask:'请文稿组续写第七章。林舟在末班船上捡到一封信，别点破寄信人。核对第三章的船期，有余力再找个旧物呼应前文。', answer:''},
@@ -24,14 +29,14 @@ export const samples = [
   {id:'proof', project:'封面工作室', name:'装帧打样', ask:'护封用什么颜色？',answer:'雾蓝底色配一点暖金，书脊下方只留一盏灯。'},
 ];
 export type Session = typeof samples[number];
-export type Shelf = { open:boolean; tab:Page; width:number; file:number; scroll:number; size:number; zoom:number; cover:number; detail:number; notes:boolean };
+export type Shelf = { open:boolean; tab:Page; width:number; file:number; scroll:number; size:number; zoom:number; cover:number; detail:number; notes:boolean; memory?:boolean };
 export function shelf(tab:Page='在场伙伴',width=432,open=true):Shelf {
   return {open,tab,width,file:0,scroll:0,size:16,zoom:90,cover:0,detail:1,notes:false};
 }
 export function presets(scene:Scene):Record<string,Shelf> {
   return {
     story:scene==='return'?{...shelf('文件',565),size:18,scroll:262}:['parallel','revision','delivery'].includes(scene)?shelf('工作状态',484):shelf('文件',478),
-    cover:shelf('设计画布',570), short:shelf('工作状态',410,false),
+    batch:shelf('工作状态',490), cover:shelf('设计画布',570), short:shelf('工作状态',410,false),
     notes:{...shelf('工作状态',400),notes:true},calendar:shelf('浏览器',470),visual:shelf('在场伙伴'),
   };
 }

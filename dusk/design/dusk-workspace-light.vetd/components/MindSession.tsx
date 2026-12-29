@@ -29,6 +29,7 @@ import { PartyStamp } from './PartyStamp';
 import { RecallPane } from './MindRecall';
 import { SegmentPane, useSampleSegments } from './MindSegments';
 import { WorkPane, useSampleWork } from './MindState';
+import { WorkTabs } from './WorkTabs';
 import { MindTrace, type TracePoint } from './MindTrace';
 import { historyPosts, segmentOf } from './traceSample';
 import { bands, fmt, posts, reduction, refId, spanOf } from './mindSample';
@@ -36,7 +37,7 @@ import './mind.css';
 
 type Page = 'window' | 'trace' | 'segments' | 'recall';
 type Scene =
-  'work' | 'changes' | 'segments' | 'cold' | 'busy' | 'error' | 'summary' | 'recall' | 'quote' | 'trace' | 'sources';
+  'work' | 'memory' | 'changes' | 'segments' | 'cold' | 'busy' | 'error' | 'summary' | 'recall' | 'quote' | 'trace' | 'sources';
 const tabs = [
   ['window', '窗口占用', ChartPie],
   ['segments', '分段压缩', Layers3],
@@ -57,9 +58,10 @@ export function MindSession({ scene }: { scene: Scene }) {
     reasoningFor,
     manageSession,
   } = useWorkspace();
-  const hasPane = scene === 'work' || scene === 'changes';
+  const hasPane = scene === 'work' || scene === 'changes' || scene === 'memory';
   const [pane, setPane] = useState<ActivityTab | 'work' | undefined>(hasPane ? 'work' : undefined);
   const [review, setReview] = useState(scene === 'changes');
+  const [workView, setWorkView] = useState(0);
   const [trace, setTrace] = useState<TracePoint>(
     scene === 'sources' ? { project: true, origin: 'files', id: 18 } : { project: false, origin: 'current', id: 18 },
   );
@@ -106,6 +108,7 @@ export function MindSession({ scene }: { scene: Scene }) {
   }
   function showWork() {
     setReview(false);
+    setWorkView(value => value + 1);
     setPane('work');
   }
   useEffect(() => {
@@ -230,6 +233,7 @@ export function MindSession({ scene }: { scene: Scene }) {
                   className="inline"
                   onClick={() => {
                     setReview(true);
+                    setWorkView(value => value + 1);
                     setPane('work');
                   }}
                 >
@@ -338,7 +342,9 @@ export function MindSession({ scene }: { scene: Scene }) {
           onClose={() => setPane(undefined)}
         >
           {pane === 'work' ? (
-            <WorkPane key={String(review)} work={work} recall={(id) => read(refId(id))} startReview={review} />
+            <WorkTabs key={`${session.id}/${workView}`} startMemory={scene === 'memory' && workView === 0}>
+              <WorkPane key={String(review)} work={work} recall={(id) => read(refId(id))} startReview={review} />
+            </WorkTabs>
           ) : pane === 'files' ? (
             <ConversationFilesTab />
           ) : pane === 'browser' ? (
@@ -400,10 +406,10 @@ export function MindSession({ scene }: { scene: Scene }) {
             <X size={18} />
           </button>
         </div>
-        {(page==='segments'||page==='trace')&&<div className="flex shrink-0 items-center gap-2 border-b border-line px-6 py-2 text-xs">
-          <button className="btn" aria-pressed={page==='segments'} onClick={()=>setPage('segments')}>本会话</button>
-          <button className="btn" aria-pressed={page==='trace'&&trace.project} onClick={()=>{setTrace({project:true,origin:'files',id:18});setPage('trace')}}><Route size={14}/>项目历史</button>
-          <span className="ml-auto text-muted">{page==='trace'&&trace.project?'按编号或关键词搜索整个项目':'点选摘要依据，回看对应原话'}</span>
+        {page==='segments'&&<div className="flex shrink-0 items-center gap-2 border-b border-line px-6 py-2 text-xs">
+          <button className="btn" aria-pressed="true" onClick={()=>setPage('segments')}>本会话</button>
+          <button className="btn" aria-pressed="false" onClick={()=>{setTrace({project:true,origin:'files',id:18});setPage('trace')}}><Route size={14}/>项目历史</button>
+          <span className="ml-auto text-muted">点选摘要依据，回看对应原话</span>
         </div>}
         {page === 'segments' && <SegmentPane view={view} read={read} locate={locate} />}
         {page === 'trace' && (

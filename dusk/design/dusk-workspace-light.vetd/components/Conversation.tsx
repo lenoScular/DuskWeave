@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from 'react-router';
 import { useWorkspace } from '../frames/_layout';
 import { PartyStamp } from './PartyStamp';
 import { TaskLedger } from './TaskLedger';
+import { WorkTabs } from './WorkTabs';
 import { detectImageMode, exampleChatImage, exampleImagePrompt, loadLocalImage, modeName } from './mediaPreview';
 import type { ImageAsset } from './mediaPreview';
 import type { Message } from './demo';
@@ -45,7 +46,7 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
   const [choices,setChoices]=useState<Record<string,string>>({});
   const [params] = useSearchParams();
   const { state } = useLocation();
-  const [activity, setActivity] = useState<{ sessionId: string; tab: ActivityTab } | null>(() => {
+  const [activity, setActivity] = useState<{ sessionId: string; tab: ActivityTab | 'work' } | null>(() => {
     const tab = initialActivity ?? (state?.activityTab === 'partners' ? 'partners' : undefined);
     return tab && hasSession ? { sessionId: session.id, tab } : null;
   });
@@ -235,6 +236,10 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
           {sessions.slice(0,6).map(s=><button className={`max-w-36 shrink-0 truncate rounded-lg px-3 py-1.5 ${s.id===session.id?'bg-raised text-primary':'text-muted hover:bg-raised'}`} aria-pressed={s.id===session.id} key={s.id} onClick={()=>selectSession(s.id)}>{s.name}</button>)}
           <Link className="shrink-0 text-quiet" to="/writing-tab-list">全部标签</Link>
         </nav>
+        <button className="flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs text-muted hover:bg-raised aria-pressed:bg-raised aria-pressed:text-primary"
+          aria-pressed={activeTab === 'work'} onClick={() => activeTab === 'work' ? closeActivity() : setActivity({sessionId: session.id, tab: 'work'})}>
+          <span className="icon-[lucide--list-checks] size-4" />工作状态
+        </button>
         <ActivityToggle
           id={activityId}
           open={Boolean(activeTab)}
@@ -423,7 +428,8 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
         </div>
       </main>
       {activeTab && (
-        <ConversationActivity
+        <ConversationActivity<ActivityTab | 'work'>
+          withWork
           id={activityId}
           tab={activeTab}
           onChange={(tab) => {
@@ -443,7 +449,15 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
             onDoubleClick={() => setPaneWidth(undefined)}
             className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize touch-none hover:bg-primary/25"
           />
-          {activeTab === 'design' && designOpen ? (
+          {activeTab === 'work' ? (
+            <WorkTabs key={session.id} progress={taskIndex.size > 0 && <div className="px-4 pb-5">{[...taskIndex.values()].map(task => <TaskLedger task={task} key={task.id} compact />)}</div>}>
+              <div className="px-5 py-4 text-sm">
+                <h3 className="font-semibold">当前目标</h3>
+                <p className="mt-2 text-muted">{[...taskIndex.values()].at(-1)?.title ?? session.snippet}</p>
+                {session.id === 'bridge' && <Link to="/mind-work" className="mt-4 inline-block text-primary">查看目标与工作笔记 →</Link>}
+              </div>
+            </WorkTabs>
+          ) : activeTab === 'design' && designOpen ? (
             <ConversationDesignView onBack={() => setDesignOpen(false)} />
           ) : activeTab === 'design' ? (
             <ConversationDesignTab onOpen={() => setDesignOpen(true)} />

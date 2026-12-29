@@ -409,11 +409,27 @@ function Selection({
   );
 }
 
+function RuleMap({point, select}: {point: TracePoint; select: Props['onPoint']}) {
+  return <section aria-label="项目记忆来源" className="paper overflow-x-auto p-4">
+    <p className="caption mb-3">本会话带入 {archive.filter(a => a.tokens).length} 条已发布规则，不会带入整场历史。</p>
+    <div className="grid min-w-[520px] grid-cols-[74px_repeat(3,minmax(0,1fr))] gap-2 text-[13px]">
+      <div className="grid grid-rows-3 items-center gap-1 text-muted"><b>带入规则</b><b>项目记忆</b><b>来源会话</b></div>
+      {archive.map(a => <button key={a.origin} className="grid grid-rows-3 items-stretch gap-1 rounded-xl border border-line p-1 aria-pressed:border-primary hover:bg-raised"
+        aria-pressed={point.origin === a.origin} onClick={() => select({project:true,origin:a.origin,id:a.rows[0].id})}>
+        <span className="flex items-center justify-center rounded-lg bg-raised p-2">{a.tokens ? a.rule : '—'}</span>
+        <span className={`flex items-center justify-center p-2 ${a.tokens?'text-cool':'text-muted'}`}>{a.tokens ? '已带入 1 条规则' : '未带入'}</span>
+        <b className="rounded-lg bg-stamp p-2 text-primary">{a.name}</b>
+      </button>)}
+    </div>
+  </section>;
+}
+
 export function MindTrace(props: Props) {
   const { point, done, onPoint } = props;
   const { project } = point;
   const [trail, setTrail] = useState<TracePoint[]>([]);
   const [help, setHelp] = useState(false);
+  const [flow, showFlow] = useState(false);
   const total = totals(done);
   const percentage = (total.window / 1280).toFixed(1);
   function select(next: TracePoint) {
@@ -459,14 +475,15 @@ export function MindTrace(props: Props) {
         </div>
       </div>
       <div className="tr-plot">
-        {project ? <TraceDiagram point={point} done={done} select={select} /> : (
+        {project ? (flow ? <TraceDiagram point={point} done={done} select={select} /> : <RuleMap point={point} select={select} />) : (
           <SampleProjection selected={point.id} done={done} onPick={id=>select({project:false,origin:'current',id})}/>
         )}
-        <div className="tr-note">
+        <div className="tr-note flex-wrap">
           <span>
             <LocateFixed size={14} />
-            {project ? '从历史会话反查本轮输入。灰色虚线框表示未带入。' : '点色块看来源，点下方小格反查每条原文。'}
+            {project ? flow ? '流线提案 · 虚线框表示未带入。' : '点选来源会话，核对规则与原话。' : '点色块看来源，点下方小格反查每条原文。'}
           </span>
+          {project && <button aria-pressed={flow} onClick={() => showFlow(!flow)}>{flow ? '返回规则列' : '查看流线提案'}</button>}
           <button onClick={() => setHelp(!help)} aria-expanded={help}>
             <Info size={13} />
             怎么看图
@@ -487,8 +504,8 @@ export function MindTrace(props: Props) {
           <div className="tr-guide">
             <Layers3 size={17} />
             <p>
-              从上往下追溯，从下往上反查。直达的原文不经过摘要。色带表示来源关系，不是 Token
-              比例；小块已加宽，底部一格一条消息。数字是这次演示的输入估算，只有上层计入窗口。选中小格后可按 ← → 逐条查看。
+              {project ? '先看带入的规则，再看来源会话。查看历史不会把原文发给模型；不同会话的相同编号不能互换。'
+                : '模型看到 → 分段 → 分段投影。前两轨共用非线性比例；底部默认一格一条可读消息，也能切换到每段一格。只有生效内容计入上轨。'}
             </p>
             <button aria-label="收起读图说明" onClick={() => setHelp(false)}>
               <X size={15} />

@@ -47,7 +47,11 @@ function Canvas({place,change,session}:Board) {
 }
 
 function Other({place,panel,session}:Board) {
-  if(place.tab==='在场伙伴')return <div className="teamPage"><h2>在场伙伴</h2>{(session.id==='story'?['云深','青禾','砚秋','见微','知夏']:['云深']).map((name,i)=><div className="member" key={name}><Portrait who={name as Person}/><span><b>{name}</b><small>{['会话主控','文稿组代表 · 分工与验收','正文主笔','船期核对','旧物线索'][i]}</small></span></div>)}<button className="link" onClick={()=>panel('工作状态')}>查看工作状态<ChevronRight/></button></div>;
+  if(place.tab==='在场伙伴') {
+    const roles = session.id === 'batch' ? ['第七章主笔','第八章主笔','统稿审校'] : ['正文主笔','船期核对','旧物线索'];
+    const people:Person[]=session.project==='雾港来信'?['云深','青禾','砚秋','见微','知夏']:['云深'];
+    return <div className="teamPage"><h2>在场伙伴</h2>{people.map((name,i)=><div className="member" key={name}><Portrait who={name}/><span><b>{name}</b><small>{['会话主控','文稿组代表 · 分工与验收',...roles][i]}</small></span></div>)}<button className="link" onClick={()=>panel('工作状态')}>查看工作状态<ChevronRight/></button></div>;
+  }
   if(place.tab==='浏览器')return <div className="empty"><Globe/>没有可恢复的页面<p>不会自动打开外部链接</p></div>;
   return <div className="empty"><MonitorSmartphone/>未连接模拟器<p>不会自动启动设备</p></div>;
 }

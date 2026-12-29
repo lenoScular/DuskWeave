@@ -9,7 +9,7 @@ function Flow({proposal=false,waiting}:{proposal?:boolean;waiting:number}) {
   const ready=proposal&&waiting===2;
   const [who,job]=tasks[waiting];
   return <section className={'flow '+(proposal?'proposed':'')}>
-    <header><strong>{proposal?'建议':'现状'}</strong><b>{proposal?'只等必要产物，再过验收':'成员并行，但验收等全员'}</b><span>{proposal?'可选建议单独收，不自动改稿。':'每份回报都能先展示，但还不能进代表验收。'}</span></header>
+    <header><strong>{proposal?'现行':'旧版'}</strong><b>{proposal?'只等必要产物，再过验收':'成员并行，但验收等全员'}</b><span>{proposal?'可选建议不阻塞，晚到不改稿。':'每份回报都能先展示，但还不能进代表验收。'}</span></header>
     <div className="paths">
       <svg viewBox="0 0 1240 184" fill="none" aria-hidden="true">
         {[31,92,153].map((y,i)=>{

@@ -18,6 +18,7 @@ function ReviewCanvas({ task }: { task: WorkTask }) {
   const [note, setNote] = useState('');
   const [recovered, setRecovered] = useState(false);
   const [notice, setNotice] = useState('');
+  const [confirmReturn, askReturn] = useState(false);
   const [selectedNote, setSelectedNote] = useState<string>();
   const version = pickedVersion ?? sketch.version;
   const isLatest = version === sketch.version;
@@ -26,6 +27,7 @@ function ReviewCanvas({ task }: { task: WorkTask }) {
   const drafter = task.steps.find((step) => step.id === 'draft');
 
   function openVersion(next: number) {
+    askReturn(false);
     setPickedVersion(next === sketch.version ? undefined : next);
     setPart('整张画板');
     setSelectedNote(undefined);
@@ -35,11 +37,13 @@ function ReviewCanvas({ task }: { task: WorkTask }) {
   }
 
   function highlightPart(next: Part) {
+    askReturn(false);
     setPart(next);
     setSelectedNote(undefined);
   }
 
   function goToNote(id: string, location: string) {
+    askReturn(false);
     setView('design');
     if (location === '整张画板' || location === '状态提示' || location === '重试按钮') {
       setPart(location);
@@ -136,19 +140,30 @@ function ReviewCanvas({ task }: { task: WorkTask }) {
           <h2 className="text-lg font-semibold">设计审阅</h2>
           <p className="mt-1.5 text-xs leading-relaxed text-muted">审阅结论会回到原任务，不打断其他集群。</p>
           {canReview && (
-            <form className="mt-5" onSubmit={(event) => { event.preventDefault(); if (!note.trim()) return; work.review(task.id, part, note); setNote(''); setNotice('已将修改意见发回原任务。'); }}>
+            <form className="mt-5" onSubmit={(event) => {
+              event.preventDefault();
+              if (!note.trim()) return;
+              if (!confirmReturn) { askReturn(true); return; }
+              work.review(task.id, part, note);
+              askReturn(false);
+              setNote('');
+              setNotice('已将修改意见发回原任务。');
+            }}>
+              <p className="mb-3 text-xs text-muted">原任务 · {task.title} / {drafter?.who} · v{version}</p>
               <label className="block text-xs">批注位置
-                <select value={part} onChange={(event) => setPart(event.target.value as Part)} className="mt-2 block h-9 w-full rounded-control border border-line bg-surface px-2.5 text-sm">
+                <select value={part} onChange={(event) => highlightPart(event.target.value as Part)} className="mt-2 block h-9 w-full rounded-control border border-line bg-surface px-2.5 text-sm">
                   <option>整张画板</option>
                   <option>状态提示</option>
                   <option>重试按钮</option>
                 </select>
               </label>
               <label className="mt-4 block text-xs">修改意见
-                <textarea rows={3} className={area} maxLength={240} placeholder="例如：让用户知道配置还在。" value={note} onChange={(event) => setNote(event.target.value)} />
+                <textarea rows={3} className={area} maxLength={240} placeholder="例如：让用户知道配置还在。" value={note} onChange={(event) => {askReturn(false);setNote(event.target.value)}} />
               </label>
-              <button type="submit" disabled={!note.trim()} className={`${secondary} mt-3 w-full`}>发送修改意见</button>
-              <button type="button" onClick={() => { work.approve(task.id); setNotice('已通过此版本，并通知会话负责人。'); }} className={`${primary} mt-2 w-full`}>通过此版本</button>
+              {confirmReturn && <p className="mt-3 text-xs text-muted">只把这条意见和定位交给{drafter?.who}。正式版会消耗模型额度，此处仅演示。</p>}
+              <button type="submit" disabled={!note.trim()} className={`${secondary} mt-3 w-full`}>{confirmReturn?'确认派发给原负责人':'退回修改'}</button>
+              {confirmReturn ? <button type="button" className={`${secondary} mt-2 w-full`} onClick={()=>askReturn(false)}>取消</button> :
+                <button type="button" onClick={() => { work.approve(task.id); setNotice('已通过此版本，并通知会话负责人。'); }} className={`${primary} mt-2 w-full`}>验收并通知主控</button>}
             </form>
           )}
           {!task.stopped && isLatest && sketch.status === 'changes' && (

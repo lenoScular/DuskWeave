@@ -12,6 +12,7 @@ import type { WorkKind } from '../components/workPreview';
 import { SessionSidebar } from '../components/SessionSidebar';
 import { SessionHistoryDialog, type HistoryAction } from '../components/SessionHistoryActions';
 import { SoftwareUpdate } from '../components/SoftwareUpdate';
+import { MemoryPreview, useCards } from '../components/TeamMemory';
 import type { ChatChoice } from '../components/ComposerModel';
 import type { Reasoning } from '../components/chat-models';
 
@@ -90,7 +91,7 @@ export function useWorkspace() {
 export default function Layout() {
   // 写作场景自带侧栏和会话标签，不能再套一层主工作台。
   const { pathname } = useLocation();
-  return pathname.startsWith('/writing-') ? <Outlet /> : <WorkspaceLayout />;
+  return <MemoryPreview>{pathname.startsWith('/writing-') ? <Outlet /> : <WorkspaceLayout />}</MemoryPreview>;
 }
 
 function WorkspaceLayout() {
@@ -128,6 +129,7 @@ function WorkspaceLayout() {
   const [reasoning, setReasoning] = useState<Record<string, Record<string, Reasoning>>>({});
   const [leaders, setLeaders] = useState<Record<string, string>>({ bridge: 'yun' });
   const work = useWorkPreview(withDemo);
+  const [, setCards] = useCards();
   const images = useImagePreview(withDemo);
   const navigate = useNavigate();
   const folder = folders.find((entry) => entry.id === folderId);
@@ -204,6 +206,7 @@ function WorkspaceLayout() {
     removedSessions.current.add(id);
     replies.stop(id);
     work.removeSession(id);
+    setCards(all => all.filter(card => card.source !== id));
     setSessions((all) => all.filter((entry) => entry.id !== id));
     setLastSession((all) => Object.fromEntries(Object.entries(all).filter(([, value]) => value !== id)));
     const forget = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([key]) => key !== id));
@@ -347,7 +350,11 @@ function WorkspaceLayout() {
     },
     modelFor,
     saveParty: (party) => setParties((all) => all.some((item) => item.id === party.id) ? all.map((item) => item.id === party.id ? party : item) : [...all, party]),
-    saveMember: (id, member, at) => setParties((all) => all.map((party) => party.id === id ? { ...party, members: at === undefined ? [...party.members, member] : party.members.map((item, index) => index === at ? member : item) } : party)),
+    saveMember: (id, member, at) => {
+      const key = (at === undefined ? undefined : parties.find(p => p.id === id)?.members[at]?.key) ?? member.key ?? crypto.randomUUID();
+      const entry = { ...member, key };
+      setParties(all => all.map(p => p.id === id ? { ...p, members: at === undefined ? [...p.members, entry] : p.members.map((item, index) => index === at ? entry : item) } : p));
+    },
     setLead: (id, at) => setParties((all) => all.map((party) => party.id === id && party.members[at] ? { ...party, members: [party.members[at], ...party.members.filter((_, index) => index !== at)] } : party)),
   };
 

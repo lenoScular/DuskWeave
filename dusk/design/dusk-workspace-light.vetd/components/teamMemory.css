@@ -1,0 +1,47 @@
+.tm-notebook, .tm-empty {
+  --tm-ink: var(--color-surface-foreground);
+  --tm-mid: var(--color-muted);
+  --tm-brand: var(--color-primary);
+  --tm-paper: var(--color-panel);
+  --tm-soft: var(--color-raised);
+  --tm-line: color-mix(in srgb, var(--color-line) 75%, transparent);
+  --tm-ok: var(--color-cool);
+  padding: 16px 20px 24px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--tm-ink);
+  overflow-wrap: anywhere;
+}
+.studio :is(.tm-notebook, .tm-empty) {
+  --tm-ink: var(--ink); --tm-mid: var(--muted); --tm-brand: var(--blue); --tm-paper: var(--paper);
+  --tm-soft: var(--hint); --tm-line: var(--line); --tm-ok: var(--green); padding: 0;
+}
+.tm-notebook :is(header, footer, .tm-toolbar, button, .tm-status, h3) { display: flex; align-items: center; gap: 7px; }
+.tm-notebook header { font-size: 16px; font-weight: 600; }
+.tm-notebook svg { width: 16px; height: 16px; color: var(--tm-brand); flex: none; }
+.tm-notebook .tm-tag, .tm-notebook h3 span { color: var(--tm-brand); font-size: 11px; font-weight: 500; background: var(--tm-soft); padding: 2px 8px; border-radius: 7px; }
+.tm-notebook .tm-tag { margin-left: auto; }
+.tm-notebook .tm-scope { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0 7px; }
+.tm-notebook :is(select,textarea) { color: var(--tm-ink); font: inherit; width: 100%; min-width: 0; padding: 7px 9px; border: 1px solid var(--tm-line); background: var(--tm-paper); border-radius: 9px; }
+.tm-notebook textarea:focus { border-color: var(--tm-brand); }
+.tm-notebook .tm-caption, .tm-notebook small { color: var(--tm-mid); font-size: 12px; }
+.tm-notebook .tm-toolbar, .tm-notebook footer { justify-content: space-between; margin-top: 8px; }
+.tm-notebook button { font-size: 12px; font-weight: 550; color: var(--tm-brand); padding: 5px 10px; border-radius: 8px; min-height: 30px; }
+.tm-notebook button:disabled { opacity: .5; cursor: not-allowed; }
+.tm-notebook button:hover:not(:disabled), .tm-notebook .tm-toolbar button, .tm-notebook article footer button:last-child { background: var(--tm-soft); }
+.tm-notebook .tm-toolbar button:hover, .tm-notebook article footer button:last-child:hover { background: color-mix(in srgb,var(--tm-brand) 15%,var(--tm-paper)); }
+.tm-notebook .tm-status { color: var(--tm-ok); margin-top: 10px; font-size: 12px; }
+.tm-notebook section { border-top: 1px solid var(--tm-line); padding-top: 14px; margin-top: 14px; }
+.tm-notebook section h3 { color: var(--tm-ink); font-size: 14px; font-weight: 600; }
+.tm-notebook article, .tm-notebook .tm-editor { padding: 12px 14px; margin-top: 9px; border: 1px solid var(--tm-line); border-radius: 13px; background: var(--tm-paper); }
+.tm-notebook article[data-draft=false] { border-left: 3px solid var(--tm-ok); }
+.tm-notebook article p { margin-top: 4px; white-space: pre-wrap; }
+.tm-notebook article footer button:first-child { color: var(--tm-mid); margin-left: -8px; }
+.tm-notebook .tm-suggestion { padding: 8px; border-radius: 8px; background: var(--tm-soft); color: var(--tm-brand); }
+.tm-notebook .tm-editor { display: grid; gap: 11px; margin-top: 14px; background: var(--tm-soft); }
+.tm-notebook .tm-editor label { display: flex; align-items: flex-start; gap: 8px; padding: 10px; border-radius: 9px; background: var(--tm-paper); cursor: pointer; }
+.tm-notebook input[type=checkbox] { flex: none; margin-top: 4px; accent-color: var(--tm-brand); }
+.tm-notebook .tm-editor button { justify-self: start; }
+.tm-notebook button.tm-main { background: var(--tm-brand); color: var(--tm-paper); justify-self: end; padding: 7px 14px; }
+.tm-notebook button.tm-main:hover:not(:disabled) { background: color-mix(in srgb,var(--tm-brand) 85%,var(--tm-ink)); color: var(--tm-paper); }
+.tm-notebook button.tm-main svg { color: currentColor; }

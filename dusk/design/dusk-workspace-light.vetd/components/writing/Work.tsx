@@ -2,6 +2,12 @@ import { ArrowRight, ArrowUpRight, Check, ChevronRight, Clock3, FileCheck2, File
 import type { Board } from './Desk';
 import { Portrait } from './Chat';
 import { files, type Person } from './story';
+import { TeamMemory } from '../TeamMemory';
+import { BatchProgress } from './Batch';
+
+const writers = [{ id: 'writers', name: '文稿组', members: [
+  {id:'writer',name:'砚秋'}, {id:'clock',name:'见微'}, {id:'prop',name:'知夏'},
+]}];
 
 const jobs:{who:Person;job:string;role:string;copy:string[]}[]=[
   {who:'砚秋',job:'正文主笔',role:'必要',copy:['独自维护第七章的正文，先交可读初稿。','只修改第 2 段的开船时间。','已交 v2，没有重写其余段落。','完整稿 v2 已交付。']},
@@ -11,17 +17,26 @@ const jobs:{who:Person;job:string;role:string;copy:string[]}[]=[
 const state=[['初稿已交','核对中','查找中'],['改 1 句','有冲突','查找中'],['修订已交','已核对','未纳入'],['已交稿','已核对','未纳入']];
 const steps=['演示收到核对结果','演示局部修订','演示主控复核','重看分工'];
 
-export function Work({session,phase,stage,change,place,panel}:Board) {
+export function Work({session,phase,stage,change,place,panel,batch,advanceBatch,sessions}:Board) {
   const {detail,notes}=place;
   const story=session.id==='story';
+  const divided=story||session.id==='batch';
+  const memory=!!place.memory;
+  const inHarbor=session.project==='雾港来信';
   const showFile=(n=0)=>panel('文件',n);
   const done=phase===3;
   const revision=phase===1;
   const task=jobs[detail];
   const concept=story?'收束第七章，不揭开寄信人。':({cover:'封面双案，书名与船不要重叠。',short:'保留一句话，口吻自然。',notes:'统一林舟的动机和动作。'} as Record<string,string>)[session.id]??session.name;
   return <div className="workPage">
-    <div className="workTop"><h2>工作状态</h2>{story&&<div className="selector"><button onClick={()=>change({notes:false})} aria-pressed={!notes}>分工进度</button><button onClick={()=>change({notes:true})} aria-pressed={notes}>目标与笔记</button></div>}</div>
-    {!story||notes?<div className="goals"><h3><Flag/>当前目标</h3><p>{concept}</p><hr/><h3><NotebookPen/>工作笔记</h3><p>{story?'船期以第三章为准。旧物只作备选，不为它重写正文。':session.answer||'暂无笔记'}</p>{story&&<button className="link" onClick={()=>change({notes:false})}><GitFork/>查看分工进度<ChevronRight/></button>}</div>:<>
+    <div className="workTop"><h2>工作状态</h2><div className="selector" role="group" aria-label="工作状态视图">
+      {divided&&<button onClick={()=>change({memory:false,notes:false})} aria-pressed={!memory&&!notes}>分工进度</button>}
+      <button onClick={()=>change({memory:false,notes:true})} aria-pressed={!memory&&(!divided||notes)}>目标与笔记</button>
+      <button onClick={()=>change({memory:true})} aria-pressed={memory}>协作记忆</button>
+    </div></div>
+    {memory ? <TeamMemory project={session.project==='临时会话'?null:inHarbor?'harbor':'cover'} provider="daily" model="GPT-5 mini" source={session.id} groups={inHarbor?writers:[]} sessions={sessions}/>
+    :!divided||notes?<div className="goals"><h3><Flag/>当前目标</h3><p>{concept}</p><hr/><h3><NotebookPen/>工作笔记</h3><p>{story?'船期以第三章为准。旧物只作备选，不为它重写正文。':session.answer||'暂无笔记'}</p>{divided&&<button className="link" onClick={()=>change({notes:false})}><GitFork/>查看分工进度<ChevronRight/></button>}</div>
+    :!story?<BatchProgress stage={batch} advance={advanceBatch} openMemory={()=>change({memory:true})}/>:<>
       <div className="projectLine"><Portrait who="青禾"/><span><b>第七章 · 夜渡</b><small>文稿组　/　青禾负责分工与验收</small></span><em className={done?'green':revision?'amber':''}>{['并行中','局部修订','待复核','已交付'][phase]}</em></div>
       <div className="lanes">
         <div className="laneTitle"><b>同时开始</b><span>点选成员查看分工</span></div>

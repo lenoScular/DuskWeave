@@ -302,6 +302,20 @@
 			}
 		},
 		{
+			"id": "mind-memory",
+			"file": "frames/mind-memory.tsx",
+			"x": 3040,
+			"y": 4080,
+			"width": 1440,
+			"height": 900,
+			"title": "01C · 协作记忆 / 共享与个人",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "01C · 协作记忆 / 共享与个人"
+			}
+		},
+		{
 			"id": "mind-quote",
 			"file": "frames/mind-quote.tsx",
 			"x": 6080,
@@ -565,6 +579,20 @@
 				"width": 1440,
 				"height": 900,
 				"title": "02A · 另一个项目 / 画布缩放"
+			}
+		},
+		{
+			"id": "writing-batch",
+			"file": "frames/writing-batch.tsx",
+			"x": 12160,
+			"y": 4080,
+			"width": 1440,
+			"height": 900,
+			"title": "03D · 后台分章 / 核稿与中断",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "03D · 后台分章 / 核稿与中断"
 			}
 		},
 		{

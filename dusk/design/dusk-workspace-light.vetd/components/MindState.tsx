@@ -104,6 +104,7 @@ export function WorkPane({
           {history ? '最近一次审阅' : '核对云深的修改'}
         </h2>
         <p className="caption mt-1">21:18 · 来自 {reference(78)}　仅影响本会话</p>
+        <p className="caption mt-1">编号回查为交互提案。正式版可对照笔记修改前后内容。</p>
         <div className="mt-6 border-l-2 border-line pl-4">
           <h3>
             工作笔记 <span className="tag soft ml-2">补充细节</span>
@@ -196,7 +197,7 @@ export function WorkPane({
         <p className="caption mt-2 flex items-center gap-2">
           <Pin size={13} />
           {constraint}
-          {reference(7)}
+          {reference(7)} <span className="tag soft">回查提案</span>
         </p>
       </section>
       <section className="mt-5">

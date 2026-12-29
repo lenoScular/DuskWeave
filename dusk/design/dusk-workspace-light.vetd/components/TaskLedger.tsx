@@ -5,14 +5,14 @@ import { taskState } from './workPreview';
 import type { Step, WorkTask } from './workPreview';
 
 const stepState: Record<Step['status'], { text: string; style: string; icon: string }> = {
-  active: { text: '执行中', style: 'text-primary', icon: 'icon-[lucide--circle-dot]' },
-  review: { text: '待审阅', style: 'text-iris', icon: 'icon-[lucide--eye]' },
-  waiting: { text: '等待依赖', style: 'text-quiet', icon: 'icon-[lucide--clock-3]' },
+  active: { text: '处理中', style: 'text-primary', icon: 'icon-[lucide--circle-dot]' },
+  review: { text: '已提交', style: 'text-iris', icon: 'icon-[lucide--eye]' },
+  waiting: { text: '等待前置', style: 'text-quiet', icon: 'icon-[lucide--clock-3]' },
   done: { text: '已完成', style: 'text-cool', icon: 'icon-[lucide--check]' },
-  stopped: { text: '已停止', style: 'text-pollen', icon: 'icon-[lucide--square]' },
+  stopped: { text: '已中断', style: 'text-pollen', icon: 'icon-[lucide--square]' },
 };
 
-export function TaskLedger({ task }: { task: WorkTask }) {
+export function TaskLedger({ task, compact = false }: { task: WorkTask; compact?: boolean }) {
   const { parties, work } = useWorkspace();
   const owner = parties.find((party) => party.id === task.owner);
   const state = taskState(task);
@@ -22,7 +22,7 @@ export function TaskLedger({ task }: { task: WorkTask }) {
   const active = task.steps.filter((step) => step.status === 'active');
 
   return (
-    <section id={`task-${task.id}`} aria-label={`任务：${task.title}`} className="mt-3 scroll-mt-3 rounded-control border border-line/70 bg-panel">
+    <section id={`${compact ? 'panel-' : ''}task-${task.id}`} aria-label={`任务：${task.title}`} className="mt-3 scroll-mt-3 rounded-control border border-line/70 bg-panel">
       <div className="flex items-start justify-between gap-3 px-4 pb-3 pt-4">
         <div className="flex min-w-0 items-start gap-3">
           {owner && <PartyStamp party={owner} />}
@@ -47,12 +47,12 @@ export function TaskLedger({ task }: { task: WorkTask }) {
           const pending = (step.needs ?? []).filter((id) => !task.steps.some((item) => item.id === id && item.status === 'done'));
           const waitingOn = task.steps.filter((item) => pending.includes(item.id)).map((item) => item.who);
           return (
-            <li key={step.id} data-step={step.id} data-status={step.status} className="grid grid-cols-[minmax(0,144px)_minmax(0,1fr)_84px] items-start gap-3 py-2.5">
+            <li key={step.id} data-step={step.id} data-status={step.status} className={`grid items-start gap-3 py-2.5 ${compact ? 'grid-cols-[minmax(0,1fr)_80px]' : 'grid-cols-[minmax(0,144px)_minmax(0,1fr)_84px]'}`}>
               <div className="flex min-w-0 items-center gap-2">
                 {member?.avatar && <img src={member.avatar.src} alt="" className="size-7 shrink-0 rounded-full object-cover" />}
                 <p className="min-w-0 break-words font-medium">{step.who}<span className="mt-0.5 block text-xs font-normal text-quiet">{step.role ? `${step.team} · ${step.role}` : step.team}</span></p>
               </div>
-              <p className="min-w-0 break-words text-xs leading-relaxed text-muted">{step.work}{step.status === 'waiting' && waitingOn.length > 0 && <span className="block text-quiet">等待：{waitingOn.join('、')}的结果</span>}</p>
+              <p className={`min-w-0 break-words text-xs leading-relaxed text-muted ${compact ? 'col-span-2 row-start-2' : ''}`}>{step.work}{step.status === 'waiting' && waitingOn.length > 0 && <span className="block text-quiet">等待：{waitingOn.join('、')}的结果</span>}</p>
               <span className={`flex items-center justify-end gap-1.5 whitespace-nowrap text-xs ${label.style}`}><span className={`${label.icon} size-3.5`} aria-hidden="true" />{label.text}</span>
             </li>
           );

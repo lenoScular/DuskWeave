@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUp, ArrowUpRight, BadgeCheck, ChartPie, Check, ChevronDown, ChevronRight, Clock3, Feather, FileText, FolderOpen, GitFork, Hash, ListChecks, MessageSquareDashed, Pencil, Sparkles, UsersRound } from 'lucide-react';
 import type { Board } from './Desk';
+import { BatchMessage, BatchStrip } from './Batch';
 import { faces, files, night, stages, type Person } from './story';
 
 export function Portrait({who}:{who:Person}) { return <img className="portrait" src={faces[who]} alt={who}/>; }
@@ -9,7 +10,7 @@ const nextMode = [
   { name:'直接写', Icon:Feather, text:'由主控执笔，不额外派单。' },
   { name:'分工协作', Icon:GitFork, text:'一人主笔，其他人并行查证、校对。' },
 ];
-export function Chat({ session,place,panel,phase,pop,setPop,rename }:Board) {
+export function Chat({ session,place,panel,phase,pop,setPop,rename,batch }:Board) {
   const {id,name,project,ask,answer}=session;
   const story=id==='story', cover=id==='cover', done=phase===3;
   const [mode,choose]=useState(0);
@@ -19,16 +20,17 @@ export function Chat({ session,place,panel,phase,pop,setPop,rename }:Board) {
   const direct=id==='short';
   return <main className="chat">
     <div className="crumbs">{project==='临时会话'?<MessageSquareDashed/>:<FolderOpen/>}{project}<ChevronRight/><button onClick={rename}><b>{name}</b><Pencil/></button></div>
+    {id==='batch' && <BatchStrip stage={batch} showWork={showWork} />}
     <section className="thread"><div className="lines">
       <div className="date">今天　21:08</div>
       {ask&&<div className="ask"><p>{ask}</p><span>我</span></div>}
       {ask?<div className="reply"><Portrait who="云深"/><div className="bubble">
         <div className="speaker"><b>云深</b><small>会话主控</small><small>21:09</small></div>
-        {story?<>
+        {id==='batch'?<BatchMessage stage={batch} showWork={showWork}/>:story?<>
           <p>砚秋写正文，见微同时核对第三章的船期。知夏找旧物线索，这一项不耽误交稿。</p>
           <button className="crewLine" onClick={showWork}>
             <span className="portraits"><Portrait who="砚秋"/><Portrait who="见微"/><Portrait who="知夏"/></span>
-            <b>文稿组</b><span>3 人并行</span><span className="space"/><span>查看分工</span><ChevronRight/>
+            <b>文稿组</b><span>{done?'已交付':'3 人并行'}</span><span className="space"/><span>查看分工</span><ChevronRight/>
           </button>
         </>:<>
           <p className={direct?'phrase':''}>{answer}</p>

@@ -214,6 +214,16 @@
   .proof3,.proof2{background:linear-gradient(125deg,var(--mint),var(--paper));border-color:color-mix(in srgb,var(--green) 24%,transparent)}.proof3 h3,.proof2 h3,.proof p svg{color:var(--green)}.proof p svg{display:inline-block;vertical-align:middle;margin-right:7px;width:14px}
   .workPage .workFile{padding:8px 3px;gap:7px;color:var(--blue);font-size:13px}.workFile b{color:var(--ink)}.workFile span{font-size:12px;color:var(--muted)}
   .progression{margin-top:auto;border-top:1px solid var(--fine);padding-top:13px;color:var(--muted);font-size:12px}
+  .workTop,.batchActions{flex-wrap:wrap;row-gap:9px}
+  .chat .batchStrip{margin:0 24px 4px;padding:10px 12px;gap:12px;background:var(--glass);border:1px solid var(--line);border-radius:12px;flex-wrap:wrap;justify-content:space-between;font-size:12px;flex:none}
+  .batchStrip span{display:inline-flex;align-items:center;gap:6px}.batchStrip img{width:23px;height:23px;border-radius:50%}
+  .batchStrip small{color:var(--blue);font-size:11px}.batchStrip>svg{color:var(--muted)}
+  .batchReceipt{margin:18px 0;padding:9px 14px;background:var(--hint);border-left:2px solid var(--focus);border-radius:0 10px 10px 0}
+  .batchReceipt p{font-size:13px;line-height:1.7}.batchLane{--job:var(--amber)}.batchLane[data-state=已提交]{--job:var(--green)}.batchLane[data-state=处理中]{--job:var(--blue)}
+  .batchLane[data-state=等待前置]{--job:var(--muted)}.batchLane[data-state=等待前置] .track i{border-top-style:dashed}
+  .batchProof{font-size:12px;border-top:1px solid var(--line);padding-top:10px;margin-top:10px;color:var(--mid)}.batchProof summary{cursor:pointer}.batchProof p{font-size:12px}
+  .batchActions .link{font-size:12px}.batchActions .primary{padding:8px 10px;font-size:12px}
+  @container (max-width:520px){.chat .batchStrip{gap:6px;margin:0 18px}.batchStrip img,.batchStrip>svg{display:none}}
   .goals{padding:20px}.goals hr{margin:21px 0;border-color:var(--line)}.goals p{font-size:14px}.goals .link{margin-top:18px}
   @container (max-width:440px){.workPage{padding:15px}.panelNav{gap:4px;padding:8px 8px 0}.panelNav button{padding:0 7px}.readerFoot{gap:5px;padding:0 12px}.fileBar{padding:0 14px}.selector button{padding:5px 8px}.track{margin:0}.lane .jobStatus{min-width:54px}.lanes .lane{gap:6px;padding:8px}.workPage h2{font-size:16px}}
   @container (max-width:620px){.lines,.composer{padding-left:20px;padding-right:20px}.tools{gap:8px}.tools .model{display:none}.ask p{max-width:85%}.actions,.tools .ref,.tools .mode{font-size:12px}.reply{margin-top:19px}.crumbs{padding-left:20px}.attachment>img{width:90px}}

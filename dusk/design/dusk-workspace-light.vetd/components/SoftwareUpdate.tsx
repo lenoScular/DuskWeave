@@ -3,12 +3,12 @@ import owl from '../assets/night-owl.png';
 
 type Stage = 'checking' | 'available' | 'downloading' | 'verifying' | 'ready' | 'latest' | 'error' | 'manual';
 
-const installed = '0.3.54';
-const nextVersion = '0.3.55';
-const packageSize = 191.6;
+const installed = '0.3.65';
+const nextVersion = '0.3.66';
+const packageSize = 203.6;
 const releaseNotes = [
-  ['模型目录分栏', '新获取的模型留在可选区，筛选后可以批量加入已选。'],
-  ['行内设置默认模型', '对话和生图服务都可在已选列表中直接设置默认模型。'],
+  ['协作记忆', '在「工作状态」为集群记录共同约定，或只给一位成员留下经验。'],
+  ['先审阅，再带入', '验收后在本机生成短记草稿。AI 整理需确认，发布后才用于后续工单。'],
 ];
 
 const stageCopy = {
