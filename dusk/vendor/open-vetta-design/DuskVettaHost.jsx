@@ -77,7 +77,7 @@ function scopedHost(lease, notify) {
   };
 }
 
-function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, onRefresh, memory }) {
+function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, onRefresh, memory,renderReview }) {
   const { t } = useTranslation();
   const [position] = useState(() => memory?.position?.id === current ? memory.position : {id: current});
   const [interacting, setInteracting] = useState(Boolean(position.interaction && session.manifest.frames.length));
@@ -109,6 +109,7 @@ function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, 
   </div>;
   return <div className="flex h-full min-h-0 flex-col">
     {documentBar}
+    {renderReview?.({lease,notes})}
     <div className="relative min-h-0 flex-1">
       <div className="absolute inset-0" style={{ visibility: interacting ? 'hidden' : 'visible' }}>
         <DesignCanvas position={position} session={session} notes={notes} cwd={null} port={lease} bridge={bridge}
@@ -120,7 +121,7 @@ function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, 
   </div>;
 }
 
-export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn, memory }) {
+export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn, memory,renderReview }) {
   const [runtime, setRuntime] = useState(null);
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
@@ -154,7 +155,7 @@ export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn,
   }, [sessionId, current, attempt]);
   return (
     <section aria-label="Vetta 设计画布" className="dusk-vetta-host relative min-h-0 min-w-0 flex-1 overflow-hidden">
-      {runtime && !error ? <Runtime key={runtime.lease} {...runtime} memory={memory} designs={designs} current={current} onSelect={onSelect} onReturn={onReturn} onRefresh={refresh} /> : (
+      {runtime && !error ? <Runtime key={runtime.lease} {...runtime} memory={memory} designs={designs} current={current} onSelect={onSelect} onReturn={onReturn} onRefresh={refresh} renderReview={renderReview} /> : (
         <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
           <p role={error ? 'alert' : 'status'}>{error || '正在用 Vetta 引擎加载设计稿…'}</p>
           {error && <button type="button" className="rounded-md border border-border px-4 py-2" onClick={refresh}>重试</button>}

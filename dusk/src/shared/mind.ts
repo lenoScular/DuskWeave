@@ -1,5 +1,6 @@
 import { type Static, Type as T } from 'typebox';
 import { Value } from 'typebox/value';
+import { reviewSchema } from './designReview';
 
 const strict = { additionalProperties: false };
 const id = T.String({ minLength: 1, maxLength: 256, pattern: '^[^\\s/\\\\\\x00-\\x1F]+$' });
@@ -53,6 +54,7 @@ const plan = {
 export const mindSchema = T.Object(
   {
     project: id,
+    reviews: T.Optional(T.Array(reviewSchema, { maxItems: 120 })),
     policy,
     work,
     changes: T.Optional(

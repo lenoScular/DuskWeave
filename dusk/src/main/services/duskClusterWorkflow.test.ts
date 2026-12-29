@@ -61,6 +61,17 @@ describe('受邀集群真实协作', () => {
       expect.objectContaining({ kind: 'report', files: ['资料/章节表.md'], body: '依据是章节表' })
     );
   });
+  it('定点退回仅投给经 Main 核实的原负责人，禁止代表重新分配', async () => {
+    const ports = { ...harness([]), returnTo: two.id, manual: true };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '已修正', images: [] });
+    await runDuskCluster(design, '修改画板颜色', '', ports, signal);
+    expect(ports.runMember).toHaveBeenCalledTimes(1);
+    expect(ports.runMember.mock.calls[0][0].id).toBe(two.id);
+    await expect(
+      runDuskCluster(design, '修改', '', { ...ports, returnTo: '未受邀' }, signal)
+    ).rejects.toThrow();
+    expect(ports.runMember).toHaveBeenCalledTimes(1);
+  });
   it('验收已读的文件关联原任务，文本中的路径不自动认领', async () => {
     const ports = {
       ...harness([{ memberId: one.id, task: '第一章', draft: true }]),

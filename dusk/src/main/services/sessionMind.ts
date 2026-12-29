@@ -4,6 +4,7 @@ import { existsSync, lstatSync, readFileSync, realpathSync, rmSync, statSync } f
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
+import type { DesignRecord } from '@shared/designReview';
 import {
   emptyMind,
   librarySchema,
@@ -144,6 +145,7 @@ export class SessionMind {
     if (!state) return emptyMind(s.project);
     if (state.project !== s.project) {
       state.project = s.project;
+      delete state.reviews;
       delete state.knowledge;
       delete state.newVersion;
       delete state.queued;
@@ -155,6 +157,15 @@ export class SessionMind {
     check(this.source(s.id).project === s.project);
     check(Value.Check(mindSchema, state), '工作状态超出限制。');
     writeJsonAtomic(mindFile(this.deps.root, 'session', s.id), state);
+  }
+  designReviews(id: string, record?: DesignRecord) {
+    const source = this.source(id);
+    const state = this.state(source);
+    if (record) {
+      state.reviews = [record, ...(state.reviews ?? [])].slice(0, 120);
+      this.save(source, state);
+    }
+    return state.reviews ?? [];
   }
   private library(project: string): MindLibrary {
     const file = mindFile(this.deps.root, 'project', project);

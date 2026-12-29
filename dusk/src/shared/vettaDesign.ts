@@ -8,6 +8,7 @@ export interface VettaDesignEntry {
 }
 
 export type VettaDesignCommand =
+  | { action: 'review'; lease: string; request?: import('./designReview').ReviewInstruction }
   | { action: 'list'; sessionId: string }
   | { action: 'open'; sessionId: string; designId: string }
   | { action: 'close' | 'build'; lease: string }

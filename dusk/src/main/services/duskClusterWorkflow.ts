@@ -58,6 +58,8 @@ export class DuskClusterSlots {
 }
 
 export interface DuskClusterPorts {
+  /** 仅 Main 对已交付的设计工单核实后设置，不允许模型自行指定。 */
+  returnTo?: string;
   proof?: Proof;
   editorial?: Editorial;
   lead?(input: string, images?: readonly AttachedImage[]): Promise<string>;
@@ -118,12 +120,16 @@ export async function runDuskCluster(
     task.includes('<mentioned-file ') ||
     /(?:写入|生成图片|出图|文件|独立审校|执行命令|运行测试|必须分工)/u.test(task);
   const direct = !requireWork && mayAnswerDirectly(task);
-  const ready = writingPlan(
-    task,
-    ports.writing,
-    members.map((m) => m.id),
-    Math.min(limit, ports.capacity?.() ?? limit)
-  );
+  if (ports.returnTo && !members.some((m) => m.id === ports.returnTo))
+    throw new DuskClusterError('原负责人已不在集群中。');
+  const ready = ports.returnTo
+    ? { assignments: [{ memberId: ports.returnTo, task }] }
+    : writingPlan(
+        task,
+        ports.writing,
+        members.map((m) => m.id),
+        Math.min(limit, ports.capacity?.() ?? limit)
+      );
   if (ready && 'error' in ready)
     throw new DuskClusterError(`代表分工失败：${ready.error}，未启动任何成员。`);
   const planPrompt = [

@@ -43,6 +43,7 @@ import { DuskWorkPanel } from '../mind/DuskWorkPanel';
 import { ManuscriptReader, type ReadingActions } from '../mind/ManuscriptReader';
 import { fileChapter, readingList, type TaskPosition } from '../mind/manuscript';
 import { ConversationFilePanelContext, DuskProgressContext } from './conversationFilePanel';
+import { DesignReview } from './DesignReview';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
 import { DuskCanvas } from './DuskCanvas';
@@ -755,6 +756,15 @@ export function DuskConversation({
                   }
                 >
                   <VettaCanvas
+                    renderReview={(scope) => (
+                      <DesignReview
+                        key={scope.lease}
+                        {...scope}
+                        entries={actions.entries ?? []}
+                        working={working}
+                        onTask={openProgress}
+                      />
+                    )}
                     memory={memory}
                     sessionId={sessionId}
                     designs={catalog.designs ?? []}

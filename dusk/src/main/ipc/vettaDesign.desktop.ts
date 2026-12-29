@@ -14,6 +14,7 @@ import {
 } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
+import { parseReview } from '@shared/designReview';
 import { canvasId } from '@shared/duskCanvas';
 import {
   isVettaDesignId,
@@ -30,11 +31,14 @@ import {
   serveVettaPreview,
   vendorRoot,
 } from '../desktop/vettaPreview';
+import { designRevision, reviewNote } from '../services/designReview';
 import { isMainRenderer } from '../services/renderers';
 import { scanVettaDesigns } from '../services/vettaDesignCatalog';
-import { getSourceAuthorityRegistry, pluginProjectRoot } from './agent';
+import { getSourceAuthorityRegistry, handleDesignReview, pluginProjectRoot } from './agent';
 
 interface Lease {
+  designId: string;
+  version?: string;
   token: string;
   root: string;
   sessionId: string;
@@ -230,7 +234,13 @@ export function registerVettaDesignHandlers(): void {
         if ([...leases.values()].filter((lease) => lease.owner === owner).length >= 4)
           return fail('同时打开的设计稿过多。');
         const token = randomBytes(16).toString('hex');
-        const lease: Lease = { token, owner, root: resolved, sessionId: row.sessionId };
+        const lease: Lease = {
+          token,
+          owner,
+          root: resolved,
+          sessionId: row.sessionId,
+          designId: design.id,
+        };
         leases.set(token, lease);
         if (!watchedOwners.has(owner)) {
           watchedOwners.add(owner);
@@ -265,6 +275,7 @@ export function registerVettaDesignHandlers(): void {
           if (lease.work)
             void rm(lease.work, { recursive: true, force: true }).catch(() => undefined);
           lease.work = work;
+          lease.version = undefined;
           work = undefined;
           previewSites.set(lease.token, site);
           return ok();
@@ -277,6 +288,65 @@ export function registerVettaDesignHandlers(): void {
           if (!leases.has(lease.token) && lease.work)
             await rm(lease.work, { recursive: true, force: true });
         }
+      }
+      if (row.action === 'review') {
+        if (
+          !lease.work ||
+          lease.building ||
+          Object.keys(row).some((k) => !['action', 'lease', 'request'].includes(k))
+        )
+          return fail('请等待画布载入。');
+        const request = parseReview(row.request);
+        if (row.request !== undefined && !request) return fail('无效的验收操作。');
+        const staging = lease.work;
+        const staged = path.join(staging, 'source');
+        const version = lease.version ?? (await designRevision(staged));
+        lease.version = version;
+        let label: string | undefined;
+        if (request?.step === 'return') {
+          const { resolved, info } = await inspect(lease.root, '.notes.json');
+          if (!info.isFile() || info.size > maxBytes) return fail('批注文件不可读。');
+          const handle = await open(
+            resolved,
+            constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+          );
+          try {
+            const notes: unknown = JSON.parse(await handle.readFile('utf8'));
+            if (
+              !notes ||
+              typeof notes !== 'object' ||
+              !('notes' in notes) ||
+              !Array.isArray(notes.notes)
+            )
+              return fail('批注未保存。');
+            const frames = (await readdir(path.join(staged, 'frames')))
+              .filter((f) => f.endsWith('.tsx'))
+              .map((f) => f.slice(0, -4));
+            const matches = notes.notes.filter((n) => n?.id === request.note);
+            label = matches.length === 1 ? reviewNote(matches[0], frames) : undefined;
+            if (!label || label !== request.comment)
+              return fail('批注已变化、无法定位或含敏感内容，请核对后重试。');
+          } finally {
+            await handle.close();
+          }
+        }
+        if (request && (await designRevision(lease.root)) !== version)
+          return fail('磁盘稿件已变化，请重新载入后再审阅。');
+        const sourceRoot = scope(lease.sessionId);
+        if ((await realpath(sourceRoot)) !== scoped) return fail('设计项目已切换。');
+        return await handleDesignReview(
+          lease.sessionId,
+          lease.designId,
+          relative,
+          version,
+          () =>
+            leases.get(lease.token) === lease &&
+            lease.work === staging &&
+            !lease.building &&
+            scope(lease.sessionId) === sourceRoot,
+          request ?? undefined,
+          label
+        );
       }
       if (row.action === 'history') return ok(await runHistory(lease, row.request));
       if (row.action === 'save') {

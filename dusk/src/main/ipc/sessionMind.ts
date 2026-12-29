@@ -72,6 +72,7 @@ export function registerSessionMind(options: {
   }, 60000);
   timer.unref();
   return {
+    designReviews: mind.designReviews.bind(mind),
     reconcile,
     dispose: () => {
       windows.clear();

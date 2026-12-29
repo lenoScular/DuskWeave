@@ -263,6 +263,12 @@ export function mindBackground(state: MindState) {
     work.goal && `目标${work.locked ? '（已锁定）' : ''}：${work.goal}`,
     ...work.todos.map((t) => `[${t.done ? 'x' : ' '}] ${t.text}`),
     work.note && `工作笔记：${work.note}`,
+    ...(state.reviews ?? [])
+      .slice(0, 5)
+      .map(
+        (r) =>
+          `设计 ${r.design.slice(0, 8)} · 原任务 ${r.run} · 成员 ${r.member} · v${r.number}（${r.version.slice(0, 8)}）${r.step === 'accept' ? '用户验收通过' : r.step === 'return' ? '用户退回修改' : '提交待审'}`
+      ),
     ...(knowledge?.rules ?? []).map((r) => `项目记忆 v${knowledge?.version}：${r.text}`),
     newVersion ? `项目记忆已更新到 v${newVersion}，本会话尚未切换。` : '',
   ].filter(Boolean);
