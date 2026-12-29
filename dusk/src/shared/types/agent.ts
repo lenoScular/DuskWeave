@@ -1224,6 +1224,14 @@ export interface DuskSpeaker {
   id: string;
   name: string;
 }
+export interface DuskUsage {
+  model: string;
+  provider: string;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+}
 
 export const DUSK_MEMBER_RECEIPT_STATUSES = [
   'ready_for_review',
@@ -1234,6 +1242,7 @@ export const DUSK_MEMBER_RECEIPT_STATUSES = [
 export type DuskMemberReceiptStatus = (typeof DUSK_MEMBER_RECEIPT_STATUSES)[number];
 
 export type AgentSessionCustomEntry =
+  | { kind: 'dusk-usage'; speaker: DuskSpeaker; usage: DuskUsage; at: number }
   | { kind: 'dusk-chat-speaker'; speaker: DuskSpeaker; at: number }
   | {
       kind: 'dusk-cluster-note';
@@ -2544,7 +2553,7 @@ export type AgentWorkerEvent =
       conversationId: string;
       error: string;
     }
-  | { type: 'text-completed'; requestId: string; text: string }
+  | { type: 'text-completed'; requestId: string; text: string; usage?: DuskUsage }
   | { type: 'text-failed'; requestId: string; error: string }
   | { type: 'choice-classified'; requestId: string; probabilities: Record<string, number> }
   | { type: 'choice-failed'; requestId: string; error: string }
@@ -3631,7 +3640,28 @@ function parseDuskSpeaker(value: unknown): DuskSpeaker | null {
     : null;
 }
 
+export function isDuskUsage(value: unknown): value is DuskUsage {
+  const counts = ['input', 'output', 'cacheRead', 'cacheWrite'];
+  return (
+    isRecord(value) &&
+    hasExactKeys(value, ['model', 'provider', ...counts]) &&
+    isModelRefPart(value.provider) &&
+    isModelRefPart(value.model) &&
+    counts.every((k) => isTokenCount(value[k]) && Number.isSafeInteger(value[k]))
+  );
+}
 const agentSessionCustomEntryParsers = {
+  'dusk-usage': (value: Record<string, unknown>): AgentSessionCustomEntry | null => {
+    const speaker = parseDuskSpeaker(value.speaker);
+    return speaker &&
+      hasExactKeys(value, ['kind', 'at', 'speaker', 'usage']) &&
+      isDuskUsage(value.usage) &&
+      typeof value.at === 'number' &&
+      Number.isSafeInteger(value.at) &&
+      value.at >= 0
+      ? { kind: 'dusk-usage', speaker, usage: value.usage, at: value.at }
+      : null;
+  },
   'dusk-chat-speaker': (value: Record<string, unknown>): AgentSessionCustomEntry | null => {
     const speaker = parseDuskSpeaker(value.speaker);
     return speaker &&
@@ -5123,7 +5153,8 @@ const agentWorkerEventParsers = {
       : null;
   },
   'text-completed': (value: Record<string, unknown>): AgentWorkerEvent | null => {
-    return hasExactKeys(value, ['type', 'requestId', 'text']) &&
+    return hasOnlyKeys(value, ['type', 'requestId', 'text', 'usage']) &&
+      (value.usage === undefined || isDuskUsage(value.usage)) &&
       isNonEmptyString(value.requestId) &&
       typeof value.text === 'string'
       ? (value as unknown as AgentWorkerEvent)

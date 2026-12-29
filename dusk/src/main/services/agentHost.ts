@@ -2327,9 +2327,10 @@ export function steerSession(
   });
 }
 
+type CompletionUsage = import('@shared/types/agent').DuskUsage;
 const pendingCompletions = new Map<
   string,
-  { resolve: (text: string) => void; reject: (error: Error) => void }
+  { resolve: (text: string, usage?: CompletionUsage) => void; reject: (error: Error) => void }
 >();
 
 function settleCompletion(event: AgentWorkerEvent): boolean {
@@ -2337,7 +2338,7 @@ function settleCompletion(event: AgentWorkerEvent): boolean {
   const p = pendingCompletions.get(event.requestId);
   if (!p) return true;
   pendingCompletions.delete(event.requestId);
-  if (event.type === 'text-completed') p.resolve(event.text);
+  if (event.type === 'text-completed') p.resolve(event.text, event.usage);
   else p.reject(new Error(event.error));
   return true;
 }
@@ -2352,6 +2353,7 @@ export function isAgentWorkerReady(): boolean {
  * worker 不在 / 退出 / 超时都以 reject 收尾，调用方自己决定重试。
  */
 export function completeText(input: {
+  onUsage?: (usage: CompletionUsage) => void;
   requestId?: string;
   systemPrompt: string;
   userText: string;
@@ -2368,7 +2370,7 @@ export function completeText(input: {
   if (!worker || !workerReady) return Promise.reject(new Error('Agent worker is not running.'));
   if (input.signal?.aborted) return Promise.reject(new Error('aborted'));
   const requestId = input.requestId?.trim() || randomUUID();
-  const { requestId: _requestId, stream, reasoning, probe, signal, ...rest } = input;
+  const { requestId: _requestId, stream, reasoning, probe, signal, onUsage, ...rest } = input;
   return new Promise<string>((resolve, reject) => {
     let settled = false;
     const finish = (fn: () => void) => {
@@ -2393,7 +2395,16 @@ export function completeText(input: {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
     pendingCompletions.set(requestId, {
-      resolve: (text) => finish(() => resolve(text)),
+      resolve: (text, usage) =>
+        finish(() => {
+          resolve(text);
+          if (usage && onUsage)
+            try {
+              onUsage(usage);
+            } catch {
+              console.warn('[usage] skipped unavailable metadata');
+            }
+        }),
       reject: (error) => finish(() => reject(error)),
     });
     const posted = sendAgentCommand({

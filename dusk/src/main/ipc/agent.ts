@@ -258,7 +258,7 @@ import { SourceAuthorityRegistry } from '../services/sourceAuthorityRegistry';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import { SubagentProgressPush } from '../services/subagentProgressPush';
 import { titleModelCandidates } from '../services/titleSummary';
-import { ingestSessionJsonl } from '../services/usage/ledgerStore';
+import { ingestSessionJsonl, recordMindUsage } from '../services/usage/ledgerStore';
 import {
   botModeEnabled,
   botScreenshots,
@@ -1872,6 +1872,17 @@ async function executeDuskCluster(
         tools: resolved.expectedToolIds ?? [],
       };
     };
+    const meter =
+      (actor?: { id: string; name: string }) =>
+      (usage: import('@shared/types/agent').DuskUsage) => {
+        if (actor && current())
+          appendSessionCustomEntry(identity, {
+            kind: 'dusk-usage',
+            at: Date.now(),
+            speaker: { id: actor.id, name: actor.name },
+            usage,
+          });
+      };
     const result = await runDuskCluster(
       cluster,
       task,
@@ -1887,6 +1898,7 @@ async function executeDuskCluster(
             maxTokens,
             signal: abort,
             candidates: [selected.selection.config],
+            onUsage: meter(representative),
             ...(stage === 'repair'
               ? { reasoning: 'low' as const }
               : partnerModel?.thinkingLevel
@@ -1922,6 +1934,7 @@ async function executeDuskCluster(
             systemPrompt: `你是${member.name}，职责：${member.role}。${notes}\n只给可选的简短文字建议，不能调用工具、写稿或声称核实过外部资料。`,
             userText: memberTask,
             candidates: [config.model],
+            onUsage: meter(member),
             maxTokens: 900,
             timeoutMs: 90_000,
             signal: abort,
@@ -2187,7 +2200,8 @@ export function registerAgentHandlers(): void {
     busy: (id) => agentSessionIndex.workspaceTreeRunning(id),
     complete: async (id, systemPrompt, userText, signal) => {
       const keys = await readStoredOauthCredentialKeys();
-      const model = sourceAuthority?.conversation(id)?.selection;
+      const conversation = sourceAuthority?.conversation(id);
+      const model = conversation?.selection;
       if (!model) throw new Error('Missing session model');
       const result = resolveModelSelection(model.providerId, model.modelId, keys);
       if (!result.ok) throw new Error('Unavailable session model');
@@ -2196,6 +2210,13 @@ export function registerAgentHandlers(): void {
         userText,
         signal,
         candidates: [result.selection.config],
+        onUsage: (usage) => {
+          const file = conversation?.sessionFile;
+          if (file && sourceAuthority?.conversation(id)?.sessionFile === file)
+            void recordMindUsage(agentSessionDir(), file, usage).catch(() =>
+              console.warn('[usage] 无法保存上下文用量')
+            );
+        },
         timeoutMs: 60000,
         maxTokens: 2000,
         reasoning: 'off',

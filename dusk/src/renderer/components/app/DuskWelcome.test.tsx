@@ -268,6 +268,7 @@ describe('暮色正式工作台', () => {
     );
   });
   it('保留原图的文案与两个入口，不自行加入传奇选择或演示历史', () => {
+    expect(container.querySelector('.dusk-start-nav')?.textContent).toContain('用量统计');
     expect(container.querySelector('#dusk-welcome-title')?.textContent).toBe('欢迎来到暮色');
     expect(container.textContent).toContain('传奇与集群可以在你需要时加入。');
     expect(container.textContent).toContain('还没有临时会话');

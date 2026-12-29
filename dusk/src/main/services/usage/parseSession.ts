@@ -1,3 +1,4 @@
+import { parseAgentSessionCustomEntry } from '@shared/types/agent';
 import type { ActivitySpan } from '@shared/usage/aggregate';
 import type { UsageRecord } from '@shared/usage/types';
 
@@ -68,6 +69,7 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
   let turnStart: number | null = null;
   let turnEnd: number | null = null;
   let anonymous = 0;
+  let actor: UsageRecord['actor'];
 
   const closeTurn = () => {
     if (turnStart !== null && turnEnd !== null && turnEnd > turnStart) {
@@ -96,6 +98,22 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
       }
       continue;
     }
+    if (e.type === 'custom' && e.customType === 'enso-agent-session') {
+      const value = parseAgentSessionCustomEntry(e.data);
+      if (value?.kind === 'dusk-chat-speaker') actor = value.speaker;
+      if (value?.kind === 'dusk-usage' && typeof e.id === 'string' && e.id) {
+        records.set(e.id, {
+          id: e.id,
+          ts: value.at,
+          actor: value.speaker,
+          project,
+          sessionId: sessionId ?? '',
+          reasoning: 0,
+          ...value.usage,
+        });
+      }
+      continue;
+    }
     if (e.type !== 'message' || !e.message || typeof e.message !== 'object') continue;
     const message = e.message as Record<string, unknown>;
     const ts = entryTs(e, message);
@@ -119,6 +137,7 @@ export function parseSessionJsonl(text: string): ParsedSession | null {
       ts,
       model: str(message.model, 'unknown'),
       provider: str(message.provider, ''),
+      ...(actor ? { actor } : {}),
       project,
       sessionId: sessionId ?? '',
       input: num(u.input),

@@ -69,6 +69,46 @@ function jsonl(lines: unknown[]): string {
   return lines.map((line) => JSON.stringify(line)).join('\n');
 }
 
+it('按发言时的角色而非最后一位主控归属，并纳入无正文的代表用量', () => {
+  const speaker = { id: '00000000-0000-4000-8000-000000000011', name: '云深' };
+  const custom = (id: string, data: unknown) => ({
+    type: 'custom',
+    customType: 'enso-agent-session',
+    id,
+    data,
+  });
+  const usage = {
+    input: 32,
+    output: 20,
+    cacheRead: 1,
+    cacheWrite: 0,
+    model: 'example',
+    provider: 'demo',
+  };
+  const parsed = parseSessionJsonl(
+    jsonl([
+      sessionHeader(),
+      assistantMessage('1', null, 1),
+      custom('2', { kind: 'dusk-chat-speaker', speaker, at: BASE }),
+      assistantMessage('3', '2', 2),
+      custom('4', {
+        kind: 'dusk-usage',
+        speaker: { ...speaker, name: '拾径' },
+        usage,
+        at: BASE + 3,
+      }),
+      assistantMessage('5', '4', 4),
+      custom('6', { kind: 'dusk-usage', speaker, usage: { ...usage, input: -1 }, at: BASE + 4 }),
+    ])
+  );
+  expect(parsed?.records.map((r) => [r.id, r.actor?.name, r.input])).toEqual([
+    ['1', undefined, 2],
+    ['3', '云深', 2],
+    ['4', '拾径', 32],
+    ['5', '云深', 2],
+  ]);
+});
+
 describe('parseSessionJsonl — session 头', () => {
   it('没有 session 头时返回 null', () => {
     const text = jsonl([userMessage('a', null, 0)]);

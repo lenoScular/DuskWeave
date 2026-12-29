@@ -10,6 +10,7 @@ export function isUsageRangeDays(value: unknown): value is UsageRangeDays {
 }
 
 export interface UsageRecord {
+  actor?: { id: string; name: string };
   /** jsonl 行 id；fork 复制同一行时全局只计一次 */
   id: string;
   /** assistant 消息时间戳（ms） */
@@ -71,7 +72,16 @@ export interface UsageProjectRow {
   sessions: number;
 }
 
+export interface UsageBreakdown {
+  key: string;
+  name: string;
+  cost: number | null;
+  tokens: number;
+  messages: number;
+}
 export interface UsageSummary {
+  byProvider: UsageBreakdown[];
+  byAgent: UsageBreakdown[];
   days: UsageRangeDays;
   /** [rangeStart, rangeEnd)，ms */
   rangeStart: number;

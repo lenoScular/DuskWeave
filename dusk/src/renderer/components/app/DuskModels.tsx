@@ -9,6 +9,7 @@ import type { ModelEntry, ModelProvider, ProviderApiConfig } from '@shared/types
 import { ArrowRight, Download, Plus, Server, Sparkles } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { ComputerPermissionSettings } from '@/components/settings/ComputerPermissionSettings';
+import { UsageSettings } from '@/components/settings/UsageSettings';
 import { Switch } from '@/components/ui/switch';
 import { useSettingsStore } from '@/stores/settings';
 import { flushElectronPersist } from '@/stores/settings/storage';
@@ -52,7 +53,24 @@ const PROTOCOL_LABELS: Record<string, string> = {
   'typesafe-system-one': '分类服务',
 };
 
-export function DuskModels(props: ConfigProps) {
+export function DuskModels(props: ConfigProps | (Omit<ConfigProps, 'mode'> & { mode: 'usage' })) {
+  if (props.mode === 'usage')
+    return (
+      <section className="dusk-models" data-dusk="usage" aria-label="用量统计">
+        <header className="dusk-start-header drag-region" data-enso="title-bar">
+          <span>用量统计</span>
+          <WindowControls kind={props.chromeKind} />
+        </header>
+        <div className="dusk-models-content">
+          <div className="mx-auto max-w-6xl">
+            <UsageSettings dashboard />
+            <button type="button" className="dusk-model-link mt-5" onClick={props.onBack}>
+              返回会话
+            </button>
+          </div>
+        </div>
+      </section>
+    );
   if (props.mode === 'memory')
     return (
       <div className="dusk-models" data-dusk="models" data-model-mode="memory">

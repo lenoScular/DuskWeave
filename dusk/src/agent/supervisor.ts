@@ -133,7 +133,11 @@ import type {
   ThinkingLevel,
   VirtualClassifierCredentials,
 } from '@shared/types/agent';
-import { parseAgentSessionCustomEntry, STALE_SESSION_ERROR } from '@shared/types/agent';
+import {
+  isDuskUsage,
+  parseAgentSessionCustomEntry,
+  STALE_SESSION_ERROR,
+} from '@shared/types/agent';
 import { type EditMode, resolveEditMode } from '@shared/types/editMode';
 import type { ModelEntry } from '@shared/types/llm';
 import { providerIdOfAccountKey } from '@shared/types/oauthProviders';
@@ -4291,6 +4295,14 @@ export class SessionSupervisor {
       ...(result.requestBudget ? { requestBudget: result.requestBudget } : {}),
     });
     this.attachChildPlugins(managedRef, result, Boolean(resumeFile));
+    if (!resumeFile && identity.typeKey.startsWith('dusk:')) {
+      const marker = parseAgentSessionCustomEntry({
+        kind: 'dusk-chat-speaker',
+        speaker: { id: identity.typeKey.slice(5), name: identity.instanceName },
+        at: Date.now(),
+      });
+      if (marker) result.session.sessionManager.appendCustomEntry('enso-agent-session', marker);
+    }
     if (!resumeFile) managedRef.pendingRole = config.systemPrompt;
     this.options.emit({
       type: 'child-ready',
@@ -6765,7 +6777,20 @@ export class SessionSupervisor {
             lastError = `${label}: empty completion`;
             continue;
           }
-          this.options.emit({ type: 'text-completed', requestId: command.requestId, text });
+          const usage = message.usage && {
+            model: candidate.modelId,
+            provider: candidate.settingsProviderId ?? model.provider,
+            input: message.usage.input,
+            output: message.usage.output,
+            cacheRead: message.usage.cacheRead,
+            cacheWrite: message.usage.cacheWrite,
+          };
+          this.options.emit({
+            type: 'text-completed',
+            requestId: command.requestId,
+            text,
+            ...(isDuskUsage(usage) ? { usage } : {}),
+          });
           return;
         } catch (error) {
           lastError = `${label}: ${toErrorMessage(error)}`;

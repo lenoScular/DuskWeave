@@ -93,6 +93,13 @@ describe('custom entry and snapshot projection', () => {
     expect(parseAgentSessionCustomEntry({ role: 'assistant', content: [] })).toBeNull();
   });
 
+  it('辅助补全的用量必须为有限非负数且不能携带额外配置', () => {
+    const usage = { model: 'abc', provider: 'p', input: 1, output: 2, cacheRead: 0, cacheWrite: 0 };
+    const e = { type: 'text-completed', requestId: 'abc', text: 'ok', usage };
+    expect(parseAgentWorkerEvent(e)).toEqual(e);
+    for (const change of [{ input: -1 }, { output: NaN }, { key: 'private' }, { model: '' }])
+      expect(parseAgentWorkerEvent({ ...e, usage: { ...usage, ...change } })).toBeNull();
+  });
   it('会话署名保留稳定角色 ID，并拒绝损坏或不相关字段', () => {
     const speaker = { id: '00000000-0000-4000-8000-000000000001', name: '银梢' };
     const marker = { kind: 'dusk-chat-speaker', speaker, at: 10 };

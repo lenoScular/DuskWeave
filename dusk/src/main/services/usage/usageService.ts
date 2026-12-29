@@ -7,7 +7,7 @@ import { type ModelPricing, mergePricingTable, type PricingTable } from '@shared
 import type { UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
 import { getModelsDevModels } from '../modelsDevCatalog';
 import { getRuntime } from '../oauthProviders';
-import { loadUsageModelPricing, loadUsageProjectAliases } from './aliases';
+import { loadUsageModelPricing, loadUsageProjectAliases, loadUsageProviders } from './aliases';
 import { loadLedger } from './ledgerStore';
 import { loadParsedSession, pruneParseCache, usageCacheDir } from './parseCache';
 import type { ParsedSession } from './parseSession';
@@ -161,7 +161,7 @@ export async function getUsageSummary(days: UsageRangeDays): Promise<UsageSummar
         records,
         activity,
         mergePricingTable(pricing, loadUsageModelPricing()),
-        { days, now }
+        { days, now, provider: loadUsageProviders() }
       ),
     };
   } catch (error) {

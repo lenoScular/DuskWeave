@@ -26,7 +26,7 @@ const RANGE_LABEL_KEYS: Record<UsageRangeDays, string> = {
 };
 
 /** 用量：本机 pi 会话的 token 统计与按 catalog 估算的费用。只读，不联网。 */
-export function UsageSettings() {
+export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {}) {
   const { t } = useI18n();
   const [days, setDays] = React.useState<UsageRangeDays>(7);
   const [summary, setSummary] = React.useState<UsageSummary | null>(null);
@@ -42,7 +42,9 @@ export function UsageSettings() {
       const id = ++requestId.current;
       setLoading(true);
       const [result, bots] = await Promise.all([
-        window.electronAPI.usage.summary(range),
+        window.electronAPI.usage
+          .summary(range)
+          .catch(() => ({ ok: false as const, error: '暂时无法读取本地用量，请重试。' })),
         botMode ? window.electronAPI.bots.usageSummary(range).catch(() => null) : null,
       ]);
       if (id !== requestId.current) return;
@@ -67,9 +69,11 @@ export function UsageSettings() {
     <div className="space-y-4">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h3 className="text-lg font-medium">{t('Usage')}</h3>
+          {dashboard ? <h1>用量统计</h1> : <h3 className="text-lg font-medium">{t('Usage')}</h3>}
           <p className="text-sm text-muted-foreground">
-            {t('Token usage across all local sessions; cost is estimated from catalog prices.')}
+            {dashboard
+              ? '仅汇总本机已记录的对话、成员及集群辅助请求。费用按已知模型单价估算，不是账单；没有角色记录的请求归为「未署名」。'
+              : t('Token usage across all local sessions; cost is estimated from catalog prices.')}
           </p>
         </div>
         <Button
@@ -84,11 +88,19 @@ export function UsageSettings() {
       </div>
 
       <RangePills value={days} onChange={setDays} />
+      {loading && (
+        <p role="status" className="text-sm text-muted-foreground">
+          正在汇总本地记录…
+        </p>
+      )}
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      {summary && (
+      {summary && summary.days === days && (
         <>
+          {!summary.totals.messages && (
+            <p className="text-sm text-muted-foreground">本周期暂无用量记录。</p>
+          )}
           <StatGrid totals={summary.totals} previous={summary.previous} />
           <DailyTrendChart daily={summary.daily} />
           <HourlyHeatmap heatmap={summary.heatmap} />
@@ -115,6 +127,24 @@ export function UsageSettings() {
                 cost: row.cost,
                 tokens: row.tokens,
                 count: row.sessions,
+              }))}
+            />
+            <RankingTable
+              title="按服务商"
+              countLabel="请求"
+              emptyLabel={t('No usage in this period')}
+              rows={summary.byProvider.map((r) => ({ ...r, count: r.messages }))}
+            />
+            <RankingTable
+              title="按智能体"
+              countLabel="请求"
+              emptyLabel={t('No usage in this period')}
+              rows={summary.byAgent.map((r) => ({
+                ...r,
+                count: r.messages,
+                name: summary.byAgent.some((o) => o.key !== r.key && o.name === r.name)
+                  ? `${r.name} · ${r.key.slice(-6)}`
+                  : r.name,
               }))}
             />
           </div>
@@ -165,6 +195,7 @@ function RangePills({
           key={days}
           type="button"
           onClick={() => onChange(days)}
+          aria-pressed={value === days}
           className={cn(
             'rounded-full px-3 py-1 font-mono text-xs transition-colors',
             value === days

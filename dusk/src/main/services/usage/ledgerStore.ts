@@ -1,5 +1,7 @@
-import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import type { DuskUsage } from '@shared/types/agent';
 import { loadUsageProjectAliases } from './aliases';
 import { loadParsedSession, usageCacheDir } from './parseCache';
 import { coerceParsedSession, type ParsedSession } from './parseSession';
@@ -13,6 +15,57 @@ interface LedgerEntry {
 
 /** 账本文件按 mtime/size 复用，避免每次打开用量页都重读全部快照 */
 const ledgerMemory = new Map<string, LedgerEntry>();
+
+// 压缩与记忆整理不能向原始会话插入消息。用独立快照、原 sessionId，避免多算会话。
+const writing = new Map<string, Promise<void>>();
+export async function recordMindUsage(sessionDir: string, file: string, usage: DuskUsage) {
+  const owner = await loadParsedSession(file, usageCacheDir(sessionDir));
+  if (!owner) return;
+  const { sessionId, cwd, project } = owner;
+  const dir = usageLedgerDir(sessionDir);
+  const target = path.join(
+    dir,
+    `mind-${createHash('sha256').update(sessionId).digest('hex')}.json`
+  );
+  const update = (writing.get(target) ?? Promise.resolve())
+    .catch(() => {})
+    .then(async () => {
+      const current = await loadLedgerFile(target);
+      const record = {
+        ...usage,
+        id: randomUUID(),
+        sessionId,
+        project,
+        ts: Date.now(),
+        reasoning: 0,
+        actor: { id: 'system:mind', name: '上下文与记忆' },
+      };
+      const next: ParsedSession = {
+        sessionId,
+        cwd,
+        project,
+        activeMs: 0,
+        userMessages: 0,
+        spans: [],
+        records: [...(current?.records ?? []), record],
+      };
+      await mkdir(dir, { recursive: true });
+      const tmp = `${target}.${record.id}.tmp`;
+      try {
+        await writeFile(tmp, JSON.stringify(next), { flag: 'wx', mode: 0o600 });
+        await rename(tmp, target);
+        ledgerMemory.delete(target);
+      } finally {
+        await rm(tmp, { force: true });
+      }
+    });
+  writing.set(target, update);
+  try {
+    await update;
+  } finally {
+    if (writing.get(target) === update) writing.delete(target);
+  }
+}
 
 export function usageLedgerDir(sessionDir: string): string {
   return path.join(path.dirname(sessionDir), 'usage-ledger');

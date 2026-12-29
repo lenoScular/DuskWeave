@@ -2,6 +2,7 @@ import { defaultDuskTeam, resolveDuskRoster } from '@shared/duskRoster';
 import { projectDisplayName } from '@shared/projectName';
 import {
   Archive,
+  ChartNoAxesCombined,
   ChevronDown,
   ChevronRight,
   Folder,
@@ -87,7 +88,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [query, setQuery] = useState('');
   const term = query.trim().toLocaleLowerCase();
-  const [modelTab, setModelTab] = useState<DuskConfigTab>('chat');
+  const [modelTab, setModelTab] = useState<DuskConfigTab | 'usage'>('chat');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
   const lock = useRef(false);
@@ -389,10 +390,21 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
           </button>
           <button
             type="button"
-            aria-current={showModels ? 'page' : undefined}
+            aria-current={showModels && modelTab !== 'usage' ? 'page' : undefined}
             onClick={openModelSettings}
           >
             <SlidersHorizontal {...icons} /> 基础配置
+          </button>
+          <button
+            type="button"
+            aria-current={showModels && modelTab === 'usage' ? 'page' : undefined}
+            onClick={() => {
+              setShowRoster(false);
+              setModelTab('usage');
+              setShowModels(true);
+            }}
+          >
+            <ChartNoAxesCombined {...icons} /> 用量统计
           </button>
         </nav>
         <nav className="dusk-start-history" aria-label="项目与会话">

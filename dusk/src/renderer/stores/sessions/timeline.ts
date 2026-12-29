@@ -1673,12 +1673,13 @@ export function buildTimeline(
   const batchLabels = new Map<string, string>();
   const rowEntries: Exclude<
     AgentSessionCustomEntry,
-    { kind: 'tool-batch-label' | 'dusk-chat-speaker' }
+    { kind: 'tool-batch-label' | 'dusk-chat-speaker' | 'dusk-usage' }
   >[] = [];
   for (const entry of customEntries) {
     if (entry.kind === 'tool-batch-label') batchLabels.set(entry.callId, entry.label);
     else if (
       entry.kind !== 'dusk-chat-speaker' &&
+      entry.kind !== 'dusk-usage' &&
       !(entry.kind === 'dusk-cluster-note' && entry.stage === 'progress')
     )
       rowEntries.push(entry);

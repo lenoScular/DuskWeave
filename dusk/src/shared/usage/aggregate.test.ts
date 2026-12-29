@@ -32,6 +32,46 @@ const PRICING: PricingTable = {
   'claude-opus-5': { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
 };
 
+it('对话和无工具审校请求使用同一服务商，成员名不携带一次性实例号', () => {
+  const a = { id: '001', name: '回枝（设计集群）-8b4517cc' };
+  const summary = aggregateUsage(
+    [
+      record({ ts: NOW, input: 10, provider: 'runtime', actor: a }),
+      record({ ts: NOW, input: 7, provider: 'p1', actor: { ...a, name: '回枝' } }),
+    ],
+    [],
+    {},
+    { now: NOW, days: 7, provider: () => ({ key: 'p1', name: '本地模型' }) }
+  );
+  expect(summary.byAgent[0].name).toBe('回枝（设计集群）');
+  expect(summary.byProvider).toEqual([
+    { key: 'p1', name: '本地模型', messages: 2, cost: null, tokens: 17 },
+  ]);
+});
+it('跨服务商同名模型分开计数，同名角色不能合并；未署名、未定价均有明确归属', () => {
+  const result = aggregateUsage(
+    [
+      record({ ts: NOW, input: 1000000, provider: 'a', actor: { id: 'a1', name: '同名' } }),
+      record({ ts: NOW - 1, input: 600, provider: 'b', actor: { id: 'a2', name: '同名' } }),
+      record({ ts: NOW - 2, output: 44, provider: 'b', model: 'unknown' }),
+    ],
+    [],
+    PRICING,
+    { now: NOW, days: 1 }
+  );
+  expect(result.byProvider.map((r) => [r.name, r.tokens, r.messages])).toEqual([
+    ['a', 1000000, 1],
+    ['b', 644, 2],
+  ]);
+  expect(result.byAgent.map((r) => [r.key, r.tokens])).toEqual([
+    ['a1', 1000000],
+    ['a2', 600],
+    ['', 44],
+  ]);
+  expect(result.byAgent[2].cost).toBeNull();
+  expect(result.byProvider[0].cost).toBe(15);
+});
+
 describe('aggregateUsage — 区间边界', () => {
   it('days=1 表示今天：今天零点及之后、明天零点之前的记录计入', () => {
     const records = [

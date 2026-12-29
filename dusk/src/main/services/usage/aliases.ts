@@ -3,6 +3,7 @@ import { app } from '@platform';
 import { type PricingTable, parseUsageModelPricing } from '@shared/usage/pricing';
 import { readSettings } from '../../ipc/settings';
 import { getSharedWorktreeRegistry } from '../worktree/registry';
+import { usageProviders } from './attribution';
 import {
   buildUsageProjectAliases,
   type UsageProjectAliases,
@@ -46,4 +47,7 @@ export function loadUsageProjectAliases(): UsageProjectAliases {
 
 export function loadUsageModelPricing(): PricingTable {
   return parseUsageModelPricing(settingsState(readSettings())?.usageModelPricing);
+}
+export function loadUsageProviders() {
+  return usageProviders(settingsState(readSettings())?.providers);
 }

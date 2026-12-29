@@ -1,5 +1,6 @@
 import { costOf, type PricingTable, resolvePricing } from './pricing';
 import type {
+  UsageBreakdown,
   UsageDailyPoint,
   UsageModelRow,
   UsageProjectRow,
@@ -10,6 +11,7 @@ import type {
 } from './types';
 
 export interface AggregateOptions {
+  provider?: (value: string) => { key: string; name: string };
   days: UsageRangeDays;
   /** ms */
   now: number;
@@ -136,10 +138,39 @@ export function aggregateUsage(
   const byModel = new Map<string, UsageModelRow>();
   const byProject = new Map<string, UsageProjectRow & { sessionIds: Set<string> }>();
   const unpriced = new Set<string>();
+  const byProvider = new Map<string, UsageBreakdown>();
+  const byAgent = new Map<string, UsageBreakdown>();
+  function add(
+    bucket: Map<string, UsageBreakdown>,
+    key: string,
+    name: string,
+    cost: number | null,
+    tokens: number
+  ) {
+    const row = bucket.get(key) ?? { key, name, cost: null, tokens: 0, messages: 0 };
+    row.cost = addCost(row.cost, cost);
+    row.tokens += tokens;
+    row.messages++;
+    bucket.set(key, row);
+  }
 
   for (const r of current) {
     const cost = costOf(r, pricing);
     const tokens = tokensOf(r);
+    const provider = typeof r.provider === 'string' ? r.provider : '';
+    const label = opts.provider?.(provider) ?? { key: provider, name: provider || '未知服务商' };
+    add(byProvider, label.key, label.name, cost, tokens);
+    const actor =
+      typeof r.actor?.id === 'string' && r.actor.id && typeof r.actor.name === 'string'
+        ? r.actor
+        : undefined;
+    add(
+      byAgent,
+      actor?.id ?? '',
+      actor?.name.replace(/(）)-[\da-f]{8}$/i, '$1') || '未署名',
+      cost,
+      tokens
+    );
 
     const point = daily[dayIndex.get(localDayKey(r.ts)) ?? daily.length - 1];
     point.input += r.input;
@@ -194,6 +225,8 @@ export function aggregateUsage(
     heatmap,
     byModel: modelRows,
     byProject: projectRows,
+    byProvider: [...byProvider.values()].sort((a, b) => b.tokens - a.tokens),
+    byAgent: [...byAgent.values()].sort((a, b) => b.tokens - a.tokens),
     unpricedModels: [...unpriced],
     pricing,
   };

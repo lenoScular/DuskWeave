@@ -1709,7 +1709,7 @@ function SessionCustomRow({ entry }: { entry: AgentSessionCustomEntry }) {
   const { t } = useI18n();
   const openProgress = useDuskProgress();
   if (entry.kind === 'oauth-account-selected') return <OauthAccountRow entry={entry} />;
-  if (entry.kind === 'dusk-chat-speaker') return null;
+  if (entry.kind === 'dusk-chat-speaker' || entry.kind === 'dusk-usage') return null;
   if (entry.kind === 'dusk-cluster-note') {
     if (entry.stage === 'progress') return null;
     const labels = {

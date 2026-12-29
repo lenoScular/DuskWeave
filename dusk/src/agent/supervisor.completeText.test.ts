@@ -118,6 +118,22 @@ describe('SessionSupervisor.completeText：用户中止 vs 超时换候选', () 
     timeoutMs: 1_000,
   });
 
+  it('无工具辅助补全只转发实际四类计数和模型标识，不回传凭证和计价信息', async () => {
+    const usage = { input: 123, output: 45, cacheRead: 4, cacheWrite: 0 };
+    mocks.completeSimple.mockResolvedValueOnce({
+      ...text('通过'),
+      usage: { ...usage, cost: { total: 99 } },
+    });
+    supervisor.handleCommand(complete([candidate('writer')]));
+    await flush();
+    expect(events.find((e) => e.type === 'text-completed')).toEqual({
+      type: 'text-completed',
+      requestId: 'btw-1',
+      text: '通过',
+      usage: { ...usage, model: 'writer', provider: 'provider-writer' },
+    });
+  });
+
   it('只有支持图片输入的代表模型才收到真实验收图片块', async () => {
     const image = { mimeType: 'image/png', data: 'AQID' };
     mocks.completeSimple.mockResolvedValueOnce(text('看到了图片'));
