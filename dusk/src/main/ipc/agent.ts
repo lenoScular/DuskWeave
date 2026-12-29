@@ -2033,6 +2033,10 @@ async function executeDuskCluster(
             return;
           }
         },
+        memories: () =>
+          packet && current() && sameSource() && !signal.aborted
+            ? mind?.team.open(id, source.parentProjectId, provider, clusterId, task)
+            : undefined,
         capacity: () => agentSessionIndex.duskCapacity(identity),
         runId: flow.runId,
         proof: (item) => {
@@ -2406,12 +2410,15 @@ export function registerAgentHandlers(): void {
   sourceAuthority.ensureScratchProject(path.join(app.getPath('userData'), 'scratch'));
   mind = registerSessionMind({
     root: agentDataDir,
+    invited: duskInvitedClusters,
     projection: () => sourceAuthority!.rendererProjection(),
     sender: isMainRenderer,
     persisted: (id) => agentSessionIndex.persistedConversation(id),
     busy: (id) => agentSessionIndex.workspaceTreeRunning(id),
-    complete: async (id, systemPrompt, userText, signal) => {
+    complete: async (id, systemPrompt, userText, signal, validate) => {
       const keys = await readStoredOauthCredentialKeys();
+      if (signal.aborted) throw new Error('Memory request cancelled');
+      validate?.();
       const conversation = sourceAuthority?.conversation(id);
       const model = conversation?.selection;
       if (!model) throw new Error('Missing session model');

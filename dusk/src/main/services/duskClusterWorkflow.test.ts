@@ -48,6 +48,84 @@ function harness(
 }
 
 describe('受邀集群真实协作', () => {
+  it.each(['pass', 'manual', 'hold', 'broken-store'] as const)(
+    '共同约定进入验收，个人资料只进入本人工单；按最终验收生成短记草稿：%s',
+    async (mode) => {
+      const jobs = [
+        { memberId: one.id, task: '核实钟楼' },
+        { memberId: two.id, task: '核实灯塔' },
+      ];
+      const memory = {
+        shared: '旧港共识',
+        personal: (id: string) => (id === one.id ? '本人甲的经验' : '本人乙的纠正'),
+        record: vi.fn(() => {
+          if (mode === 'broken-store') throw Error('磁盘写入失败');
+        }),
+      };
+      const ports = {
+        ...harness([]),
+        jobs,
+        runId: 'r',
+        manual: mode === 'manual',
+        memories: () => memory,
+        lead: vi.fn(async (_input: string) =>
+          JSON.stringify({
+            status: mode === 'hold' ? 'needs_revision' : 'accepted',
+            summary: '核对原件',
+          })
+        ),
+      };
+      ports.complete.mockReset().mockImplementation(async (_s: string, input: string) =>
+        JSON.stringify({
+          status: 'accepted',
+          summary: '已核对',
+          reviews: JSON.parse(input).replies.map((r: { memberId: string }) => ({
+            memberId: r.memberId,
+            status: 'accepted',
+            text: '已核实位置',
+          })),
+        })
+      );
+      ports.runMember.mockResolvedValue({
+        status: 'ready_for_review',
+        text: '本次实际交付正文',
+        images: [],
+      });
+      const result = await runDuskCluster(design, '雾港', '', ports, signal);
+      const [first, second] = ports.runMember.mock.calls.map((c) => c[1]);
+      expect(first).toContain('旧港共识');
+      expect(first).toContain('本人甲的经验');
+      expect(first).not.toContain('本人乙');
+      expect(second).toContain('本人乙的纠正');
+      expect(second).not.toContain('本人甲');
+      expect(ports.complete.mock.calls[0][1]).toContain('旧港共识');
+      expect(
+        JSON.stringify([
+          ports.lead.mock.calls,
+          ports.complete.mock.calls,
+          ports.record.mock.calls,
+          result,
+        ])
+      ).not.toMatch(/本人甲|本人乙/);
+      if (mode === 'hold') {
+        expect(result.acceptance.status).toBe('needs_revision');
+        expect(memory.record).not.toHaveBeenCalled();
+      } else {
+        expect(result.acceptance.status).toBe('accepted');
+        expect(memory.record).toHaveBeenCalledOnce();
+        expect(memory.record).toHaveBeenCalledWith({
+          run: 'r',
+          summary: expect.any(String),
+          deliveries: jobs.map((j) => ({
+            member: j.memberId,
+            assignment: j.task,
+            review: '已核实位置',
+          })),
+        });
+        expect(JSON.stringify(memory.record.mock.calls)).not.toContain('本次实际交付正文');
+      }
+    }
+  );
   it('相近时间到达的独立工单共用一次代表验收；少量工作不放大调用量', async () => {
     const jobs = [
       { memberId: one.id, task: '核对 A' },

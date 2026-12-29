@@ -267,6 +267,21 @@ describe('agent IPC Main identity boundary', () => {
     expect(mocks.dispatchHost.resolveSubagentModel).toBe(resolveSubagentModelSelection);
   });
 
+  it('协作记忆只允许本地主窗口顶层页面，不接受伪造来源或未授权会话', async () => {
+    const handler = mocks.handlers.get('agent:team-memory')!;
+    expect(handler).toBeTypeOf('function');
+    const frame = {};
+    const fake = { sender: { ...sender, mainFrame: frame }, senderFrame: frame };
+    for (const caller of [event, { ...fake, senderFrame: {} }, fake]) {
+      for (const raw of [
+        null,
+        { op: 'read', id: 'unbound' },
+        { id: 'parent', op: 'read', file: '/tmp/a' },
+      ])
+        expect(await handler(caller, raw)).toMatchObject({ ok: false });
+    }
+  });
+
   it('来源图仅接收桌面主窗口传入的有权主会话 ID，不能传文件或读取任意日志', async () => {
     const handler = mocks.handlers.get(IPC_CHANNELS.AGENT_MIND)!;
     expect(handler).toBeTypeOf('function');

@@ -23,6 +23,7 @@ import {
   reconcileDrafts,
   screenDraft,
 } from './duskEditorial';
+import type { TeamContext } from './teamMemory';
 
 export class DuskClusterError extends Error {}
 export type DuskClusterStage = 'request' | 'plan' | 'review' | 'error' | 'progress';
@@ -69,6 +70,8 @@ export interface DuskClusterPorts {
   writing?: DuskWriting;
   jobs?: DuskOrder[];
   brief?: (members: string[]) => string | undefined;
+  /** 须在 brief 验明本批全部服务商之后读取。 */
+  memories?(): TeamContext | undefined;
   capacity?(): number;
   validate?(memberId: string): void;
   hasAttachments?: boolean;
@@ -246,7 +249,9 @@ export async function runDuskCluster(
       );
     }
   }
-  const background = ports.brief?.(work.map((w) => w.memberId));
+  const brief = ports.brief?.(work.map((w) => w.memberId));
+  const memory = requiredCount ? ports.memories?.() : undefined;
+  const background = [brief, memory?.shared].filter(Boolean).join('\n\n');
   const shared = background ? { task, background } : { task };
   const jobs: DuskJob[] = work.map(({ member, task, after, optional }) => ({
     memberId: member.id,
@@ -355,6 +360,7 @@ export async function runDuskCluster(
             `会话交给集群的任务：${task}`,
             `代表交给你的分工：${job.task}`,
             background,
+            memory?.personal(member.id, job.task),
             writes
               ? writes.length
                 ? `本单只允许用文件工具修改这些路径，必须交付：${JSON.stringify(writes)}。不运行命令；有待执行的验证单独列出。`
@@ -756,6 +762,23 @@ export async function runDuskCluster(
       .join('\n\n')
       .slice(0, 12_000)
   );
+  // 已通过且已记录最终回执后，只摘短分工和验收意见。不把回执原文、图像或工具输入当作记忆。
+  if (memory && ports.runId && review.status === 'accepted' && (ports.manual || leadPassed)) {
+    try {
+      if (signal.aborted || !ports.current()) throw new Error('协作已停止');
+      memory.record({
+        run: ports.runId,
+        summary: representativeReview.summary,
+        deliveries: prepared.map(({ memberId, assignment }) => ({
+          member: memberId,
+          assignment: outlines ? assignment.split('\n', 1)[0] : assignment,
+          review: review.reviews.find((row) => row.memberId === memberId)?.text ?? '',
+        })),
+      });
+    } catch {
+      console.warn('[team-memory] 无法保存待审记忆，不改变本批验收结论。');
+    }
+  }
   return {
     cluster: party.name,
     representative: representative.name,

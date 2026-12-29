@@ -1391,6 +1391,10 @@ const electronAPI = {
       request: import('@shared/mind').MindRequest
     ): Promise<import('@shared/mind').MindResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.AGENT_MIND, request),
+    teamMemory: (
+      request: import('@shared/teamMemory').TeamRequest
+    ): Promise<import('@shared/teamMemory').TeamResult> =>
+      ipcRenderer.invoke(IPC_CHANNELS.AGENT_TEAM_MEMORY, request),
     /** 回退到已持久化的 user entry；结果经 rewind-done 事件回来。
      *  restoreFiles 同时把工作树还原到该轮首个写操作前(无快照静默降级) */
     rewind: (
