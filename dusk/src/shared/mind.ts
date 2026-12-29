@@ -24,10 +24,25 @@ const work = T.Object(
   },
   strict
 );
-const rule = T.Object({ id, source: id, title: text, text, refs }, strict);
-const version = T.Object({ version: ref, rules: T.Array(rule, { maxItems: 80 }) }, strict);
+const rule = T.Object({ id, source: id, title: text, text, refs, prior: T.Optional(id) }, strict);
+const version = T.Object(
+  {
+    version: ref,
+    rules: T.Array(rule, { maxItems: 80 }),
+    at: T.Optional(ref),
+    restored: T.Optional(ref),
+  },
+  strict
+);
+const sentence = T.Object({ text, refs }, strict);
 const fold = T.Object(
-  { key: id, state: T.Union([T.Literal('draft'), T.Literal('applied')]), summary: text, refs },
+  {
+    key: id,
+    state: T.Union([T.Literal('draft'), T.Literal('applied')]),
+    summary: text,
+    refs,
+    sentences: T.Optional(T.Array(sentence, { maxItems: 50 })),
+  },
   strict
 );
 const plan = {
@@ -40,6 +55,21 @@ export const mindSchema = T.Object(
     project: id,
     policy,
     work,
+    changes: T.Optional(
+      T.Array(
+        T.Object(
+          {
+            at: ref,
+            from: T.Union([T.Literal('manual'), T.Literal('assistant')]),
+            before: text,
+            after: text,
+            model: T.Optional(text),
+          },
+          strict
+        ),
+        { maxItems: 40 }
+      )
+    ),
     folds: T.Array(fold),
     pinned: T.Array(id),
     deferred: T.Optional(T.Array(id)),
@@ -56,7 +86,22 @@ export const librarySchema = T.Object(
   {
     inbox: T.Array(rule, { maxItems: 80 }),
     drafts: T.Array(
-      T.Object({ ...rule.properties, replaces: T.Optional(id), reason: text }, strict)
+      T.Object(
+        {
+          ...rule.properties,
+          replaces: T.Optional(id),
+          reason: text,
+          kind: T.Optional(
+            T.Union([
+              T.Literal('new'),
+              T.Literal('revision'),
+              T.Literal('duplicate'),
+              T.Literal('conflict'),
+            ])
+          ),
+        },
+        strict
+      )
     ),
     versions: T.Array(version),
     schedule: T.Optional(
@@ -128,6 +173,7 @@ const request = T.Union([
       base: T.Integer({ minimum: 0 }),
       accept: T.Array(id),
       skip: T.Array(id),
+      resolve: T.Optional(T.Array(id, { maxItems: 80 })),
     },
     strict
   ),
@@ -170,6 +216,7 @@ export interface MindRow {
   group: string;
 }
 export interface MindGroup {
+  sentences?: Static<typeof sentence>[];
   bundle?: string[];
   key: string;
   kind: 'eligible' | 'recent' | 'native' | 'pinned' | 'summary' | 'excluded';

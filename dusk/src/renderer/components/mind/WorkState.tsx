@@ -196,7 +196,9 @@ export function WorkState({ id, onMemory }: { id: string; onMemory?: () => void 
         </div>
         {suggestion && (
           <div className="dm-box mt-3">
-            <h3>建议修改</h3>
+            <h3>修改前 · 已保存</h3>
+            <p className="dm-content">{data.state.work.note || '空笔记'}</p>
+            <h3>建议修改 · 采纳后生效</h3>
             <p className="dm-content">{suggestion}</p>
             <div className="dm-row">
               <button type="button" disabled={locked} onClick={() => void run({ op: 'dismiss' })}>
@@ -212,6 +214,29 @@ export function WorkState({ id, onMemory }: { id: string; onMemory?: () => void 
               </button>
             </div>
           </div>
+        )}
+        {!!data.state.changes?.length && (
+          <details className="mt-3">
+            <summary className="cursor-pointer text-xs">
+              修改记录 · 最近 {data.state.changes.length} 次
+            </summary>
+            {data.state.changes.map((change, i) => (
+              <details
+                key={`${change.at}-${change.from}-${change.after.slice(0, 32)}`}
+                className="dm-rule"
+              >
+                <summary className="cursor-pointer">
+                  {change.from === 'manual' ? '手动保存' : `采纳建议 · ${change.model ?? '模型'}`} ·{' '}
+                  {new Date(change.at).toLocaleString()} {i === 0 ? ' · 最新' : ''}
+                </summary>
+                <small>修改前</small>
+                <p className="dm-content">{change.before || '空笔记'}</p>
+                <small>修改后</small>
+                <p className="dm-content">{change.after || '空笔记'}</p>
+              </details>
+            ))}
+            <small>只保留最近 40 次脱敏修改，不随笔记发给模型。</small>
+          </details>
         )}
       </section>
       {data.library && (

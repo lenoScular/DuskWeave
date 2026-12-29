@@ -489,24 +489,55 @@ function SegmentDetail({
           {g.summary ? (
             <>
               <div className="sg-prose" key={g.key}>
-                {g.summary}
+                {g.sentences?.length
+                  ? g.sentences.map((s, i) => (
+                      <div
+                        key={`${g.key}-${s.text}-${s.refs.join()}`}
+                        className="mb-2 rounded-md px-1"
+                        data-cited={s.refs.includes(active.no) || undefined}
+                      >
+                        {s.text}{' '}
+                        {s.refs.length ? (
+                          s.refs.map((no) => {
+                            const row = rows.find((r) => r.no === no);
+                            return row ? (
+                              <button
+                                type="button"
+                                className="dm-pill"
+                                key={no}
+                                aria-label={`第 ${i + 1} 句依据 ${mindNo(no)}`}
+                                aria-pressed={active.no === no}
+                                onClick={() => select(row)}
+                              >
+                                {mindNo(no)}
+                              </button>
+                            ) : null;
+                          })
+                        ) : (
+                          <small> 无明确依据</small>
+                        )}
+                      </div>
+                    ))
+                  : g.summary}
               </div>
-              <div className="dm-row sg-refs">
-                {!!refs.size && <small>{draft ? '草稿' : '摘要'}依据</small>}
-                {rows
-                  .filter((r) => refs.has(r.no))
-                  .map((r) => (
-                    <button
-                      type="button"
-                      key={r.id}
-                      className="dm-pill"
-                      aria-pressed={r === active}
-                      onClick={() => select(r)}
-                    >
-                      {mindNo(r.no)}
-                    </button>
-                  ))}
-              </div>
+              {!g.sentences?.length && (
+                <div className="dm-row sg-refs">
+                  {!!refs.size && <small>{draft ? '草稿' : '摘要'}依据</small>}
+                  {rows
+                    .filter((r) => refs.has(r.no))
+                    .map((r) => (
+                      <button
+                        type="button"
+                        key={r.id}
+                        className="dm-pill"
+                        aria-pressed={r === active}
+                        onClick={() => select(r)}
+                      >
+                        {mindNo(r.no)}
+                      </button>
+                    ))}
+                </div>
+              )}
               {g.kind !== 'native' && (
                 <small>
                   {refs.has(active.no)

@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useState } from 'react';
+import { versionDiff } from './mindReview';
 import { type MindController, useMind } from './useMind';
 import './mind.css';
 
@@ -70,7 +71,13 @@ export function DreamPanel({ id }: { id: string }) {
       {page === 'dream' ? (
         <Plan library={lib} control={control} review={() => setPage('review')} />
       ) : page === 'review' ? (
-        <Review library={lib} control={control} showVersions={() => setPage('versions')} />
+        <Review
+          id={id}
+          key={`${id}/${lib.versions[0]?.version ?? 0}`}
+          library={lib}
+          control={control}
+          showVersions={() => setPage('versions')}
+        />
       ) : (
         <Versions library={lib} control={control} />
       )}
@@ -234,27 +241,93 @@ function Plan({ library, control: { data, run, waiting }, review }: View & { rev
   );
 }
 
+const categories = { new: '新增', revision: '修订', duplicate: '重复', conflict: '冲突' };
+function category(d: MindLibrary['drafts'][number]) {
+  return d.kind ?? (d.replaces ? 'conflict' : 'new');
+}
+function Evidence({ id, rule }: { id: string; rule: MindLibrary['inbox'][number] }) {
+  const [source, setSource] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <small>
+        {rule.title} · {rule.refs.length ? '核对原话' : '工作笔记'}
+      </small>
+      {rule.refs.map((no) => (
+        <button
+          key={no}
+          disabled={busy}
+          className="dm-pill"
+          type="button"
+          onClick={async () => {
+            setBusy(true);
+            try {
+              const result = await window.electronAPI.agent.mind({
+                id,
+                op: 'history',
+                source: rule.source,
+              });
+              setSource(
+                result.ok
+                  ? (result.value.rows.find((r) => r.no === no)?.text ?? '原文不可用')
+                  : '来源不可用'
+              );
+            } catch {
+              setSource('来源不可用');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {mindNo(no)}
+        </button>
+      ))}
+      {source && <blockquote className="dm-content">{source}</blockquote>}
+    </>
+  );
+}
 function Review({
+  id,
   library,
   control: { run, waiting },
   showVersions,
-}: View & { showVersions: () => void }) {
+}: View & { id: string; showVersions: () => void }) {
   const [selected, setSelected] = useState('');
   const [decisions, setDecisions] = useState<Record<string, 'accept' | 'skip' | 'later'>>({});
   const current = library.versions[0];
   const drafts = library.drafts;
-  const draft = drafts.find((d) => d.id === selected) ?? drafts[0];
+  const [filter, setFilter] = useState('');
+  const visible = drafts.filter((d) => !filter || category(d) === filter);
+  const draft = visible.find((d) => d.id === selected) ?? visible[0];
   const accept = drafts.filter((d) => decisions[d.id] === 'accept').map((d) => d.id);
   const skip = drafts.filter((d) => decisions[d.id] === 'skip').map((d) => d.id);
-  const [source, setSource] = useState('');
-  if (!draft) return <p className="dm-note py-8">没有待审阅的草稿。先到「做梦」中选择笔记。</p>;
-  const old = current?.rules.find((r) => r.id === draft.replaces);
+  if (!drafts.length)
+    return <p className="dm-note py-8">没有待审阅的草稿。先到「做梦」中选择笔记。</p>;
+  const old =
+    current?.rules.find((r) => r.id === draft?.replaces) ??
+    drafts.find((r) => r.id === draft?.replaces);
+  const resolve = drafts
+    .filter((d) => category(d) === 'conflict' && accept.includes(d.id))
+    .map((d) => d.id);
   return (
     <section className="dm-box mt-4">
       <div className="dm-split">
         <div>
           <h3>本次整理</h3>
-          {drafts.map((d) => (
+          <div className="dm-row my-2 flex-wrap">
+            {Object.entries({ '': '全部', ...categories }).map(([key, label]) => (
+              <button
+                key={key}
+                className="dm-pill"
+                type="button"
+                aria-pressed={filter === key}
+                onClick={() => setFilter(key)}
+              >
+                {label} {drafts.filter((d) => !key || category(d) === key).length}
+              </button>
+            ))}
+          </div>
+          {visible.map((d) => (
             <button
               className="dm-item"
               key={d.id}
@@ -262,12 +335,11 @@ function Review({
               aria-pressed={draft.id === d.id}
               onClick={() => {
                 setSelected(d.id);
-                setSource('');
               }}
             >
               <strong>{d.text}</strong>
               <small>
-                {d.replaces ? '修订 / 冲突' : '新增'} ·{' '}
+                {categories[category(d)]} ·{' '}
                 {decisions[d.id] === 'accept'
                   ? '已采纳'
                   : decisions[d.id] === 'skip'
@@ -278,60 +350,57 @@ function Review({
           ))}
           <p className="dm-note">未处理的条目留在草稿中，不替换现有规则。</p>
         </div>
-        <section>
-          <h3>原记忆 · v{current?.version ?? 0}</h3>
-          <p className="dm-content">{old?.text ?? '无对应规则'}</p>
-          <div className="dm-box my-4">
+        {draft ? (
+          <section key={draft.id}>
             <h3>
-              <Sparkles />
-              建议内容
+              {categories[category(draft)]} · 对照 v{current?.version ?? 0}
             </h3>
-            <p>{draft.text}</p>
-          </div>
-          <h3>依据 · {draft.title}</h3>
-          <p className="dm-note">{library.inbox.find((n) => n.id === draft.id)?.text}</p>
-          <p>{draft.reason}</p>
-          {draft.refs.map((n) => (
-            <button
-              key={n}
-              className="dm-pill"
-              type="button"
-              onClick={async () => {
-                const result = await window.electronAPI.agent.mind({
-                  id: draft.source,
-                  op: 'read',
-                });
-                setSource(
-                  result.ok
-                    ? (result.value.rows.find((r) => r.no === n)?.text ?? '原文不可用')
-                    : '来源不可用'
-                );
-              }}
-            >
-              {mindNo(n)}
-            </button>
-          ))}
-          {source && <blockquote className="dm-content">{source}</blockquote>}
-          <div className="dm-row mt-4">
-            {(
-              [
-                ['later', '稍后处理'],
-                ['skip', '跳过'],
-                ['accept', old ? '采纳并替换' : '采纳'],
-              ] as const
-            ).map(([key, title]) => (
-              <button
-                type="button"
-                key={key}
-                aria-pressed={(decisions[draft.id] ?? 'later') === key}
-                className="dm-btn"
-                onClick={() => setDecisions({ ...decisions, [draft.id]: key })}
-              >
-                {title}
-              </button>
-            ))}
-          </div>
-        </section>
+            <p className="dm-content">{old?.text ?? '无对应规则'}</p>
+            {old && <Evidence id={id} rule={old} />}
+            <div className="dm-box my-4">
+              <h3>
+                <Sparkles />
+                建议内容
+              </h3>
+              <p>{draft.text}</p>
+            </div>
+            <h3>依据 · {draft.title}</h3>
+            <p className="dm-note">{library.inbox.find((n) => n.id === draft.id)?.text}</p>
+            <p>{draft.reason}</p>
+            <Evidence id={id} rule={draft} />
+            {draft.kind === 'duplicate' && (
+              <p className="dm-note">已存在相同内容，不重复发布。可跳过，或留待稍后核对。</p>
+            )}
+            <div className="dm-row mt-4">
+              {(
+                [
+                  ['later', '稍后处理'],
+                  ['skip', category(draft) === 'conflict' ? '保留原规则' : '跳过'],
+                  [
+                    'accept',
+                    category(draft) === 'conflict' ? '解决冲突并替换' : old ? '采纳并替换' : '采纳',
+                  ],
+                ] as const
+              ).map(([key, title]) => (
+                <button
+                  type="button"
+                  key={key}
+                  aria-pressed={(decisions[draft.id] ?? 'later') === key}
+                  disabled={
+                    waiting ||
+                    (key === 'accept' && (draft.kind === 'duplicate' || (!!draft.replaces && !old)))
+                  }
+                  className="dm-btn"
+                  onClick={() => setDecisions({ ...decisions, [draft.id]: key })}
+                >
+                  {title}
+                </button>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <p>此分类没有待审条目。</p>
+        )}
       </div>
       <div className="dm-row dm-rule">
         采纳 {accept.length} 条 · 跳过 {skip.length} 条 · 其余留在草稿
@@ -340,7 +409,7 @@ function Review({
           type="button"
           disabled={waiting || !(skip.length + accept.length)}
           onClick={async () => {
-            if (await run({ op: 'review', base: current?.version ?? 0, accept, skip }))
+            if (await run({ op: 'review', base: current?.version ?? 0, accept, skip, resolve }))
               showVersions();
           }}
         >
@@ -357,6 +426,8 @@ function Versions({ library, control: { run, data, waiting } }: View) {
   const current = library.versions[0];
   const version = library.versions.find((v) => v.version === selected) ?? current;
   if (!current) return <p className="dm-note">暂无已发布的项目记忆。</p>;
+  const prev = library.versions[library.versions.indexOf(version) + 1];
+  const changes = versionDiff(prev?.rules ?? [], version.rules);
   return (
     <div className="dm-split mt-4">
       <section className="dm-box">
@@ -421,6 +492,31 @@ function Versions({ library, control: { run, data, waiting } }: View) {
             </button>
           </div>
         )}
+        <div className="dm-rule">
+          <h3>
+            相对 v{prev?.version ?? 0} · {changes.length} 处变更
+          </h3>
+          <small>
+            {version.at && new Date(version.at).toLocaleString()}{' '}
+            {version.restored && `从 v${version.restored} 恢复`}
+          </small>
+          {changes.map((change) => (
+            <article className="mt-2" key={`${change.type}-${change.before}-${change.after}`}>
+              <b>{change.type}</b>
+              {change.before && (
+                <p className="dm-content">
+                  <del>{change.before}</del>
+                </p>
+              )}
+              {change.after && (
+                <p className="dm-content">
+                  <ins>{change.after}</ins>
+                </p>
+              )}
+            </article>
+          ))}
+        </div>
+        <h3 className="mt-4">本版规则</h3>
         {version.rules.map((rule) => (
           <article key={rule.id} className="dm-rule">
             <p>{rule.text}</p>

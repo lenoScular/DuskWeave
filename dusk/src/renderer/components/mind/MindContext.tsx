@@ -9,7 +9,8 @@ import {
   Route,
   Search,
 } from 'lucide-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { searchProject } from './mindReview';
 import { fmt, isSummary, shownRows, who } from './traceLayout';
 
 export function RecallPanel({
@@ -138,6 +139,116 @@ export function RecallPanel({
   );
 }
 
+function ProjectSearch({ id, data }: { id: string; data: MindSnapshot }) {
+  const [query, setQuery] = useState('');
+  const [result, save] = useState<Awaited<ReturnType<typeof searchProject>>>();
+  const [busy, setBusy] = useState(false);
+  const [detail, show] = useState<{ key: string; text: string }>();
+  const op = useRef<AbortController | null>(null);
+  useEffect(() => () => op.current?.abort(), []);
+  async function load(source: string) {
+    const r = await window.electronAPI.agent.mind({ op: 'history', source, id });
+    if (!r.ok) throw Error();
+    return r.value.rows;
+  }
+  function clear() {
+    op.current?.abort();
+    setBusy(false);
+    save(undefined);
+    show(undefined);
+  }
+  async function search() {
+    clear();
+    const active = new AbortController();
+    op.current = active;
+    setBusy(true);
+    const results = await searchProject(data.sessions, query, load, active.signal);
+    if (!active.signal.aborted) {
+      save(results);
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="dm-box mt-3">
+      <form
+        className="dm-row"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!busy && query.trim()) void search();
+        }}
+      >
+        <input
+          aria-label="搜索整个项目的历史"
+          placeholder="跨会话查找原话或编号"
+          type="search"
+          maxLength={200}
+          className="dm-field min-w-0 flex-1"
+          value={query}
+          onChange={(e) => {
+            clear();
+            setQuery(e.target.value);
+          }}
+        />
+        {busy ? (
+          <button type="button" onClick={clear}>
+            停止搜索
+          </button>
+        ) : (
+          <button type="submit" disabled={!query.trim()}>
+            <Search />
+            搜索项目
+          </button>
+        )}
+      </form>
+      {result && (
+        <>
+          <small>
+            {result.limited ? '仅展示前 ' : ''}
+            {result.matches.length} 条 · {result.unavailable} 个来源不可用 · 仅本地查看
+          </small>
+          <div className="dm-scroll">
+            {result.matches.map((r) => {
+              const key = `${r.source}/${r.rowId}`;
+              return (
+                <article key={key} className="dm-rule">
+                  <button
+                    type="button"
+                    className="dm-item w-full text-left"
+                    aria-expanded={detail?.key === key}
+                    onClick={async () => {
+                      op.current?.abort();
+                      if (detail?.key === key) {
+                        show(undefined);
+                        return;
+                      }
+                      const active = new AbortController();
+                      op.current = active;
+                      const rows = await load(r.source).catch(() => []);
+                      if (!active.signal.aborted)
+                        show({
+                          key,
+                          text:
+                            rows.find((row) => row.id === r.rowId && row.no === r.no)?.text ??
+                            '原文已变化，请重新检索。',
+                        });
+                    }}
+                  >
+                    <b>
+                      {r.title} · {mindNo(r.no)}
+                    </b>
+                    <small>{r.snippet}</small>
+                  </button>
+                  {detail?.key === key && <p className="dm-content">{detail.text}</p>}
+                </article>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}
+
 /** 项目规则只按来源会话联动；同号消息不在不同会话间跳转，不拿会话 Token 冒充规则体积。 */
 export function ProjectTrace({
   id,
@@ -194,6 +305,7 @@ export function ProjectTrace({
           返回分段
         </button>
       </div>
+      {!!data.library && <ProjectSearch id={id} data={data} />}
       <div className="sg-rule-map" role="group" aria-label="项目记忆来源">
         <div className="sg-rule-axis">
           <b>带入规则</b>

@@ -129,6 +129,66 @@ function setup(extra = 0) {
   };
 }
 
+it('手改和采纳建议都记时间和前后值，未采纳的建议和仅改目标不进入变更记录', async () => {
+  const { run, complete } = setup();
+  const note = { ...work, note: '旧笔记' };
+  await run({ op: 'work', work: note });
+  await run({ op: 'work', work: { ...note, goal: '仅改目标' } });
+  complete.mockResolvedValueOnce('{"note":"新笔记"}');
+  const suggested = await run({ op: 'suggest' });
+  expect(suggested.state.changes).toHaveLength(1);
+  const accepted = await run({ op: 'adopt' });
+  expect(accepted.state.changes).toMatchObject([
+    { from: 'assistant', before: '旧笔记', after: '新笔记', at: expect.any(Number) },
+    { from: 'manual', before: '', after: '旧笔记' },
+  ]);
+});
+it('逐句引用只保留同段、可核对的消息号，应用后保持对应', async () => {
+  const { run, complete } = setup();
+  const key = (await run({ op: 'read' })).groups[0].key;
+  complete.mockResolvedValueOnce(
+    JSON.stringify({
+      sentences: [
+        { text: '目标：调研。', refs: [1, 1, 9] },
+        { text: '确认收尾。', refs: [2, 3] },
+      ],
+      summary: '不得混入',
+    })
+  );
+  await run({ op: 'preview', key });
+  const applied = await run({ op: 'apply', key });
+  expect(applied.groups[0]).toMatchObject({
+    summary: '目标：调研。\n确认收尾。',
+    refs: [1, 2],
+    sentences: [
+      { text: '目标：调研。', refs: [1] },
+      { text: '确认收尾。', refs: [2] },
+    ],
+  });
+});
+it('重复规则不二次入库，冲突必须主动确认，版本能追溯修订对象', async () => {
+  const { run, complete } = setup();
+  const generate = async (note: string, kind: string, existing?: number) => {
+    await run({ op: 'work', work: { ...work, note } });
+    const key = (await run({ op: 'collect', refs: [1] })).library!.inbox.at(-1)!.id;
+    complete.mockResolvedValueOnce(
+      JSON.stringify([{ index: 0, text: note, reason: '对照', kind, existing }])
+    );
+    return (await run({ op: 'dream', keys: [key] })).library!.drafts.at(-1)!;
+  };
+  const base = await generate('日落出发', 'new');
+  await run({ op: 'review', accept: [base.id], skip: [], base: 0 });
+  const same = await generate('日落出发', 'new');
+  expect(same.kind).toBe('duplicate');
+  await expect(run({ op: 'review', base: 1, accept: [same.id], skip: [] })).rejects.toThrow();
+  const clash = await generate('改成日出', 'conflict', 0);
+  expect(clash.kind).toBe('conflict');
+  const review = { op: 'review' as const, base: 1, accept: [clash.id], skip: [same.id] };
+  await expect(run(review)).rejects.toThrow();
+  const v = (await run({ ...review, resolve: [clash.id] })).library!.versions;
+  expect(v[0].rules).toMatchObject([{ text: '改成日出', prior: base.id }]);
+  expect(v[1].rules[0].text).toBe('日落出发');
+});
 it('预览不改变窗口，确认才生效，重启保留，撤销不改 JSONL；拒绝保护段与过期请求', async () => {
   const { run, root, file, deps } = setup();
   const original = readFileSync(file);

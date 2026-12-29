@@ -92,6 +92,7 @@
 .sg-links {font-size:12px;justify-content:space-between;min-height:34px;}
 .sg-result .sg-prose {margin:7px 0 11px;}
 .sg-refs {gap:6px;margin-bottom:5px;}
+.sg-prose [data-cited] {background:var(--wash);box-shadow:inset 2px 0 var(--accent);}
 .sg-explain,.sg-facts,.sg-delta {font-size:12px;line-height:1.7;color:var(--quiet);}
 .sg-facts>div {display:flex;justify-content:space-between;border-bottom:1px solid var(--rim);padding:7px 0;}
 .sg-facts b {font-weight:550;color:var(--ink);}

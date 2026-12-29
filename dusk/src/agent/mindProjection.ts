@@ -239,6 +239,14 @@ export function planMind(manager: Source, state: MindState) {
       after,
       summary,
       refs: batch.filter((r) => cited.has(r.no)).map((r) => r.no),
+      ...(summary && !older && fold?.sentences?.map((s) => s.text).join('\n') === summary
+        ? {
+            sentences: fold?.sentences?.map((s) => ({
+              ...s,
+              refs: s.refs.filter((no) => batch.some((r) => r.no === no)),
+            })),
+          }
+        : {}),
     });
   }
   for (const row of rows) {

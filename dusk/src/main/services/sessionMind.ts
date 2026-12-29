@@ -65,6 +65,29 @@ function clean(v: unknown) {
   check(scanMemoryInjection(v).length === 0, '内容包含可疑指令，已阻止写入。请只保留事实。');
   return redactSecrets(v.trim());
 }
+function noteChange(state: MindState, after: string, from: 'manual' | 'assistant', model?: string) {
+  const before = state.work.note;
+  if (before === after) return;
+  const change = {
+    before: redactSecrets(before).slice(0, 2400),
+    after: redactSecrets(after).slice(0, 2400),
+    from,
+    at: Date.now(),
+    ...(model ? { model } : {}),
+  };
+  state.changes = [change, ...(state.changes ?? [])].slice(0, 40);
+}
+function referenced(rows: MindRow[], input: unknown) {
+  const numbers = new Set(
+    (Array.isArray(input) ? input : []).map((v) =>
+      typeof v === 'string' && /^#?\d+$/.test(v) ? Number(v.replace(/^#/, '')) : v
+    )
+  );
+  return rows
+    .filter((r) => numbers.has(r.no))
+    .map((r) => r.no)
+    .slice(0, 50);
+}
 function evidence(rows: MindRow[]) {
   const input = JSON.stringify(
     rows.map((r) => ({ no: r.no, role: r.role, text: redactSecrets(r.text) }))
@@ -250,20 +273,19 @@ export class SessionMind {
     const v = await this.job(
       s,
       s.id,
-      `判断该段任务是否确已收尾，不能凭空断言已验证。合并重复讨论，以最后一次明确更正为准。只保留后续接手所需的事实，按「目标 / 已定 / 约束 / 待办」分行，省去空项。保留必要的数值、专名和文件名；未解决的冲突注明，不能推断工具结果。摘要力求短于 ${Math.min(1800, Math.max(48, Math.floor(item.tokens * 1.2)))} 字，不要复述过程。格式 {"closed":true或false,"summary":"简洁摘要","refs":[依据消息的数字no]}。仅列直接支持结论的编号，不把整个范围都作为引用。`,
+      `判断该段任务是否确已收尾，不能凭空断言已验证。合并重复讨论，以最后一次明确更正为准。只保留后续接手所需的事实，按「目标 / 已定 / 约束 / 待办」分行，省去空项。保留必要的数值、专名和文件名；未解决的冲突注明，不能推断工具结果。摘要力求短于 ${Math.min(1800, Math.max(48, Math.floor(item.tokens * 1.2)))} 字，不要复述过程。格式 {"closed":true或false,"sentences":[{"text":"一句摘要","refs":[依据消息的数字no]}]}。每句一项，仅列直接支持该句的编号，不把整个范围都作为引用。`,
       evidence(segment)
     );
     check(isRecord(v), modelFailure);
-    const summary = clean(v.summary);
-    const citations = new Set(
-      (Array.isArray(v.refs) ? v.refs : []).map((n: unknown) =>
-        typeof n === 'string' && /^#?\d+$/.test(n) ? Number(n.replace(/^#/, '')) : n
-      )
-    );
-    const refs = segment
-      .filter((r) => citations.has(r.no))
-      .map((r) => r.no)
-      .slice(0, 50);
+    const sentences =
+      Array.isArray(v.sentences) && v.sentences.length
+        ? v.sentences.map((line: unknown) => {
+            check(isRecord(line), modelFailure);
+            return { text: clean(line.text), refs: referenced(segment, line.refs) };
+          })
+        : undefined;
+    const summary = clean(sentences ? sentences.map((r) => r.text).join('\n') : v.summary);
+    const refs = referenced(segment, sentences ? sentences.flatMap((s) => s.refs) : v.refs);
     const latest = this.state(s);
     check(
       !this.deps.busy(s.id) &&
@@ -284,7 +306,13 @@ export class SessionMind {
     }
     if (mode === 'queue') check(latest.queued === key, stale);
     latest.folds = latest.folds.filter((f) => f.key !== key);
-    latest.folds.push({ key, summary, refs, state: mode === 'preview' ? 'draft' : 'applied' });
+    latest.folds.push({
+      key,
+      summary,
+      refs,
+      ...(sentences ? { sentences } : {}),
+      state: mode === 'preview' ? 'draft' : 'applied',
+    });
     if (mode !== 'preview') {
       const projected = this.plan(s, latest).groups.find((g) => g.key === key);
       check(projected && projected.after < projected.tokens, '摘要不比原文短，已保留原文。');
@@ -386,7 +414,7 @@ export class SessionMind {
     const draft = await this.job(
       s,
       `project:${s.project}`,
-      '将用户选定的笔记整理为项目记忆。逐条去重、核对现有规则及提交标题。返回数组 [{"index":笔记下标从0开始,"text":"新规则","reason":"依据与冲突说明","existing":冲突或修订的已有规则下标, "commit":"对应的短提交号"}]。无证据的字段省略，不能根据提交标题断言功能已生效。',
+      '将用户选定的笔记整理为项目记忆。逐条核对现有规则及提交标题，保留重复项供审阅。返回数组 [{"index":笔记下标从0开始,"text":"新规则","kind":"new、revision、duplicate 或 conflict 四选一","reason":"依据与冲突说明","existing":重复、冲突或修订的已有规则下标, "commit":"对应的短提交号"}]。明确补充是 revision，互斥或无法确定新旧取舍是 conflict。无证据的字段省略，不能根据提交标题断言功能已生效。',
       input
     );
     check(Array.isArray(draft), modelFailure);
@@ -401,26 +429,40 @@ export class SessionMind {
       const old = typeof row.existing === 'number' ? base?.rules[row.existing] : undefined;
       const evidence = commits.find((c) => c.split(' ')[0] === row.commit);
       const text = clean(row.text);
-      if (base?.rules.some((r) => r.text === text) || next.drafts.some((r) => r.text === text))
+      const duplicate =
+        base?.rules.find((r) => r.text === text) ?? next.drafts.find((r) => r.text === text);
+      const target = duplicate ?? old;
+      if (
+        !target &&
+        (row.existing != null || ['duplicate', 'conflict', 'revision'].includes(String(row.kind)))
+      )
         continue;
+      const kind =
+        duplicate || row.kind === 'duplicate'
+          ? 'duplicate'
+          : !target
+            ? 'new'
+            : row.kind === 'revision'
+              ? 'revision'
+              : 'conflict';
       const reason = `${clean(row.reason)} · ${evidence ?? '无对应提交标题，需人工核对'}`.slice(
         0,
         2400
       );
-      next.drafts.push({ ...n, text, reason, ...(old ? { replaces: old.id } : {}) });
+      next.drafts.push({ ...n, text, reason, kind, ...(target ? { replaces: target.id } : {}) });
       added++;
     }
     check(added, '没有可新增的草稿，笔记已保留。');
     delete next.error;
     this.saveLibrary(s.project, next);
   }
-  private publish(s: MindSource, lib: MindLibrary, rules: MindLibrary['inbox']) {
+  private publish(s: MindSource, lib: MindLibrary, rules: MindLibrary['inbox'], restored?: number) {
     check(
       rules.length <= 80 && JSON.stringify(rules.map((r) => r.text)).length <= 8000,
       '项目记忆超出预算，请减少本次采纳的内容。'
     );
     const version = (lib.versions[0]?.version ?? 0) + 1;
-    lib.versions.unshift({ version, rules });
+    lib.versions.unshift({ version, rules, at: Date.now(), ...(restored ? { restored } : {}) });
     this.saveLibrary(s.project, lib);
     for (const peer of this.peers(s)) {
       if (!peer.file && peer.id !== s.id) continue;
@@ -532,6 +574,7 @@ export class SessionMind {
         state.pinned.push(key);
       }
     } else if (req.op === 'work') {
+      noteChange(state, req.work.note, 'manual');
       state.work = req.work;
       delete state.suggestion;
     } else if (req.op === 'policy') state.policy = req.policy;
@@ -558,7 +601,10 @@ export class SessionMind {
       this.save(s, fresh);
       return this.snapshot(s);
     } else if (req.op === 'adopt' || req.op === 'dismiss') {
-      if (req.op === 'adopt' && state.suggestion) state.work.note = state.suggestion;
+      if (req.op === 'adopt' && state.suggestion) {
+        noteChange(state, state.suggestion, 'assistant', s.model?.modelId);
+        state.work.note = state.suggestion;
+      }
       delete state.suggestion;
     } else {
       check(!s.temporary, '临时会话不共享项目记忆。');
@@ -604,7 +650,7 @@ export class SessionMind {
       else if (req.op === 'restore') {
         const previous = lib.versions.find((v) => v.version === req.version);
         check(previous);
-        this.publish(s, lib, previous.rules);
+        this.publish(s, lib, previous.rules, previous.version);
       } else if (req.op === 'review') {
         check(req.base === (lib.versions[0]?.version ?? 0));
         let rules = [...(lib.versions[0]?.rules ?? [])];
@@ -614,7 +660,13 @@ export class SessionMind {
             lib.drafts.filter((d) => selected.has(d.id)).length === selected.size
         );
         for (const d of lib.drafts.filter((r) => req.accept.includes(r.id))) {
-          const { reason: _, replaces, ...rule } = d;
+          const { reason: _, replaces, kind, ...rule } = d;
+          check(
+            kind !== 'duplicate' && !rules.some((r) => r.text === d.text),
+            '重复规则不可再次发布，请跳过。'
+          );
+          if (kind === 'conflict' || (!kind && replaces))
+            check(replaces && req.resolve?.includes(d.id), '请先对照冲突并选择替换。');
           if (replaces) {
             check(
               rules.some((r) => r.id === replaces),
@@ -622,7 +674,7 @@ export class SessionMind {
             );
             rules = rules.filter((r) => r.id !== replaces);
           }
-          rules.push(rule);
+          rules.push({ ...rule, ...(replaces ? { prior: replaces } : {}) });
         }
         lib.drafts = lib.drafts.filter((d) => !selected.has(d.id));
         lib.inbox = lib.inbox.filter((d) => !selected.has(d.id));
