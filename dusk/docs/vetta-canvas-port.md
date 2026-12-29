@@ -30,4 +30,10 @@
 
 本仓库的现行设计稿是 [dusk-workspace-light.vetd](../design/dusk-workspace-light.vetd/)。可在该项目的暮色会话中输入 `/vetd dusk-workspace-light.vetd` 打开。
 
-在 `dusk/` 依照工作区锁文件安装依赖，再运行 `pnpm vetta:prepare` 安装内置引擎的固定依赖并构建原版历史运行器，然后运行开发或打包命令。macOS 打包检查会拒绝缺少引擎或历史运行器的产物。
+在 `dusk/` 依照工作区锁文件安装依赖，再运行 `pnpm vetta:prepare` 安装内置引擎的固定依赖并构建原版历史运行器，然后运行开发或打包命令。Mac 与 Windows 打包都会检查运行资源；Windows 还检查 `portable.mjs`、`esbuild-wasm/lib/browser.js` 和 `esbuild.wasm`。
+
+## Windows 预览路径（v0.3.61 试用）
+
+`buildVettaPreview` 复用设计包租约、文件类型和体积限制。macOS 继续使用 `sandbox-exec`；Windows 不依赖系统 Node、开发者模式或链接权限。内置 Electron 以 Node 权限模式启动可移植编译进程，只允许读取引擎及本次暂存目录、写入本次 `site`。项目 TSX、CSS 和资源只作为编译输入；不执行稿件的 Vite 配置、安装脚本或自定义插件。使用固定依赖表、内存文件解析、Tailwind 和浏览器版 esbuild WASM，再由现有专用协议和 CSP 托管页面。不能编译时明确报错，不回退到无隔离的原生打包器。
+
+已在 macOS 上验证 Windows x64 交叉构建资源及可移植引擎。Windows 实机验收仍需从含空格和中文的路径打开 `.vetd`，确认列表、交互、切换、关闭重开，以及系统权限和临时文件清理；不把主机上的渲染对照算作 Windows 实机验收。

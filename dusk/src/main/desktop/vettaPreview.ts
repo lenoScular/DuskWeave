@@ -47,7 +47,8 @@ export async function buildVettaPreview(source: string, work: string): Promise<s
     if ((await realpath(from)) !== from) throw new Error('设计稿包含不受支持的目录链接。');
     await mkdir(to, { recursive: true });
     for (const item of await readdir(from, { withFileTypes: true })) {
-      if (item.name.startsWith('.') || ignored.has(item.name)) continue;
+      if (item.name.startsWith('.') || ignored.has(item.name.toLowerCase())) continue;
+      if (!isVettaEntryKey(item.name)) throw new Error('设计条目名称不可用。');
       const file = path.join(from, item.name);
       const destination = path.join(to, item.name);
       if (item.isDirectory()) await stage(file, destination);
@@ -73,8 +74,33 @@ export async function buildVettaPreview(source: string, work: string): Promise<s
       }
     }
   }
-  if (process.platform !== 'darwin') throw new Error('此版本的设计预览隔离器需要 macOS。');
+  if (process.platform !== 'darwin' && process.platform !== 'win32')
+    throw new Error('此平台暂无可用的设计预览隔离器。');
   await stage(source, staged);
+  if (process.platform === 'win32') {
+    // 不执行稿件代码，不加载 Vite 配置或平台原生插件。WASM 仅收到虚拟文件表。
+    const site = path.join(work, 'site');
+    await mkdir(site);
+    await execute(
+      process.execPath,
+      [
+        '--permission',
+        `--allow-fs-read=${runtime}`,
+        `--allow-fs-read=${staged}`,
+        `--allow-fs-write=${site}`,
+        path.join(runtime, 'portable.mjs'),
+        work,
+      ],
+      {
+        cwd: work,
+        env: { ELECTRON_RUN_AS_NODE: '1', SYSTEMROOT: process.env.SYSTEMROOT },
+        timeout: 60000,
+        maxBuffer: 1024 * 1024,
+        windowsHide: true,
+      }
+    );
+    return site;
+  }
   await copyFile(path.join(runtime, 'tsconfig.json'), path.join(staged, 'tsconfig.json'));
   await symlink(path.join(runtime, 'node_modules'), path.join(staged, 'node_modules'), 'dir');
   const env = {

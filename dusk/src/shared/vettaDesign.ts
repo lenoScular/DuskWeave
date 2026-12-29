@@ -38,6 +38,13 @@ export function isVettaEntryKey(value: unknown): value is string {
     value.length <= 1024 &&
     !/[\\:]/.test(value) &&
     ![...value].some((character) => character.charCodeAt(0) < 32) &&
-    value.split('/').every((part) => part && part !== '.' && part !== '..')
+    value
+      .split('/')
+      .every(
+        (part) =>
+          part &&
+          !/[. ]$/.test(part) &&
+          !/^(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)(?: *\.|$)/i.test(part)
+      )
   );
 }

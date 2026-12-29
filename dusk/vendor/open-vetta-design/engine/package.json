@@ -20,6 +20,7 @@
 		"@iconify/tailwind4": "^1.0.0",
 		"@tailwindcss/vite": "^4.1.12",
 		"@vitejs/plugin-react": "^5.0.0",
+		"esbuild-wasm": "0.28.2",
 		"html-to-image": "^1.11.11",
 		"tailwindcss": "^4.1.12",
 		"vite": "^7.1.7"

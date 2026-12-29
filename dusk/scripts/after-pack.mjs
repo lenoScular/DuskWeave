@@ -28,9 +28,16 @@ function packagedResourcesDir(context) {
 export default async function afterPack(context) {
   await stripPackagedNatives(context);
   const resources = packagedResourcesDir(context);
-  if (context.electronPlatformName === 'darwin') {
+  if (['darwin', 'win32'].includes(context.electronPlatformName)) {
     const engine = path.join(resources, 'open-vetta-design');
     for (const file of [
+      ...(context.electronPlatformName === 'win32'
+        ? [
+            'engine/portable.mjs',
+            'engine/node_modules/esbuild-wasm/lib/browser.js',
+            'engine/node_modules/esbuild-wasm/esbuild.wasm',
+          ]
+        : []),
       'engine/dusk-build.mjs',
       'engine/node_modules/vite/package.json',
       'history-runner/dist/runner.mjs',
