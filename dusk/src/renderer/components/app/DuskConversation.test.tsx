@@ -131,7 +131,8 @@ async function render(
   projectId?: string,
   scratch?: boolean,
   openDesignRequest?: { target: string; sequence: number },
-  roster?: { parties: ReturnType<typeof resolveDuskRoster>['parties']; team: DuskTeam }
+  roster?: { parties: ReturnType<typeof resolveDuskRoster>['parties']; team: DuskTeam },
+  entries?: readonly import('@shared/types/agent').AgentSessionCustomEntry[]
 ) {
   await act(async () =>
     root.render(
@@ -149,7 +150,13 @@ async function render(
         locked={false}
         inviting={false}
         onInviteOpen={onInviteOpen}
-        actions={{ chromeKind: 'linux', onRoster: vi.fn(), onModels: vi.fn(), panelMemory: memory }}
+        actions={{
+          chromeKind: 'linux',
+          onRoster: vi.fn(),
+          onModels: vi.fn(),
+          panelMemory: memory,
+          entries,
+        }}
         onTeam={async () => null}
         onRename={vi.fn()}
       >
@@ -666,6 +673,65 @@ it('重开预览时只渲染新读取的正文，不重复挂载上一次的长�
   observer.disconnect();
   expect(container.querySelector('.dusk-markdown-preview h2')?.textContent).toBe('第二稿');
   expect(mounted).toEqual([]);
+});
+
+it('当前文件随同一份分工验收变更，正文已改即使空白差异也不冒充定稿', async () => {
+  const flow = {
+    runId: 'task',
+    phase: 'checking' as const,
+    jobs: [
+      {
+        memberId: 'author',
+        task: '写正文',
+        status: 'ready_for_review' as const,
+        name: '主笔',
+        after: [],
+        optional: false,
+      },
+    ],
+  };
+  const note = {
+    kind: 'dusk-cluster-note' as const,
+    stage: 'progress' as const,
+    flow,
+    id: 'draft',
+    speaker: '代表',
+    cluster: '团队',
+    text: '审核中',
+    at: 1,
+    proof: {
+      memberId: 'author',
+      kind: 'draft' as const,
+      body: 'docs/结果.md\n# 标题',
+      files: ['docs/结果.md'],
+    },
+  };
+  const approved = {
+    ...note,
+    id: 'done',
+    stage: 'review' as const,
+    flow: { ...flow, phase: 'accepted' as const },
+    proof: { memberId: 'task', kind: 'lead_pass' as const, body: '已核对' },
+  };
+  const show = async (done: boolean) =>
+    render('阅读', false, 'pid', false, undefined, undefined, done ? [note, approved] : [note]);
+  const click = async (selector: string) =>
+    act(async () => container.querySelector<HTMLButtonElement>(selector)!.click());
+  await show(false);
+  const reader = vi.mocked(window.electronAPI.workspaceFiles.read);
+  reader
+    .mockResolvedValueOnce({ ok: true, content: '# 标题' } as never)
+    .mockResolvedValueOnce({ ok: true, content: '    # 标题' } as never);
+  await act(async () => toggle()!.click());
+  await act(async () => activityTab('文件').click());
+  await click('[title=docs]');
+  await click('[title="docs/结果.md"]');
+  expect(container.textContent).toContain('主笔 · 代表验收中');
+  await show(true);
+  expect(container.textContent).toContain('主笔 · 定稿');
+  await click('[aria-label=关闭预览]');
+  await click('[title="docs/结果.md"]');
+  expect(container.textContent).toContain('当前文件未核对');
 });
 
 it('普通文本文件也进入右侧预览，用等宽字体显示', async () => {

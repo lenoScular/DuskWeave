@@ -1,4 +1,5 @@
 import { isUuid } from './builtinAgents';
+import { isDuskReceiptFiles } from './duskReceiptFiles';
 import { DUSK_CLUSTER_MEMBER_LIMIT } from './maxActiveCoworkers';
 import type { AgentSessionCustomEntry } from './types/agent';
 
@@ -80,6 +81,7 @@ export const proofLabels = {
   manual: '直接委托 · 由代表交付',
 };
 export interface DuskProof {
+  files?: string[];
   kind: keyof typeof proofLabels;
   memberId: string;
   body: string;
@@ -102,10 +104,12 @@ export function isDuskProof(value: unknown, flow: DuskFlow): value is DuskProof 
   return (
     !!value &&
     typeof value === 'object' &&
-    Object.keys(value).length === 3 &&
+    Object.keys(value).length === ('files' in value ? 4 : 3) &&
     'kind' in value &&
     typeof value.kind === 'string' &&
     Object.hasOwn(proofLabels, value.kind) &&
+    (!('files' in value) ||
+      ((value.kind === 'draft' || value.kind === 'report') && isDuskReceiptFiles(value.files))) &&
     'body' in value &&
     typeof value.body === 'string' &&
     !!value.body.trim() &&

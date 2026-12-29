@@ -364,11 +364,21 @@ export async function runDuskCluster(
       }
     }
     if (report.status === 'ready_for_review') {
+      const files = report.written?.length
+        ? report.written.map((f) => f.rel)
+        : !checkWriting
+          ? report.files
+          : undefined;
       const artifact = report.written?.length
         ? report.written.map((f) => `${f.rel}\n${f.content}`).join('\n\n')
         : report.text;
       if (artifact.trim() && artifact.length <= 32000)
-        proof({ memberId: member.id, kind: checkWriting ? 'draft' : 'report', body: artifact });
+        proof({
+          memberId: member.id,
+          kind: checkWriting ? 'draft' : 'report',
+          body: artifact,
+          ...(files?.length ? { files: [...files] } : {}),
+        });
       // 先到的稿件不必等待最慢一章；最终统稿仍要求所有必要产物齐全。
       const reviewer = work.find(
         (r) =>

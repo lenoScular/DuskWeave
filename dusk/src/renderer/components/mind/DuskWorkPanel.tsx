@@ -12,6 +12,8 @@ import { useMemo, useState } from 'react';
 import { DuskStamp, useDuskArtLibrary } from '../app/DuskRosterArt';
 import type { PanelMemory } from '../app/duskRecent';
 import { Markdown } from '../chat/Markdown';
+import { type ReadingActions, ReadingLinks } from './ManuscriptReader';
+import { readingList } from './manuscript';
 import { WorkState } from './WorkState';
 
 export function DuskWorkPanel({
@@ -19,11 +21,13 @@ export function DuskWorkPanel({
   memory,
   entries,
   onMemory,
+  reading,
 }: {
   id: string;
   memory: PanelMemory;
   entries?: readonly AgentSessionCustomEntry[];
   onMemory?: () => void;
+  reading?: ReadingActions;
 }) {
   const flows = useMemo(() => latestFlows(entries ?? []), [entries]);
   const [selected, setSelected] = useState(memory.work);
@@ -33,6 +37,8 @@ export function DuskWorkPanel({
   const { runId, phase, jobs } = current.flow;
   const waiting = jobs.filter((j) => !j.optional && ['waiting', 'running'].includes(j.status));
   const focus = jobs.find((j) => j.memberId === selected?.member) ?? waiting[0] ?? jobs[0];
+  const chapters = readingList(entries ?? [], runId);
+  const chapter = chapters.find((c) => c.member === focus?.memberId);
   const goals = selected?.notes ?? false;
   const finished = current.stage === 'review' || current.stage === 'error';
   const evidence = (entries ?? []).flatMap((e) =>
@@ -124,6 +130,16 @@ export function DuskWorkPanel({
                 </small>
               )}
               {focus.optional && <p className="dm-note">必要项齐备时截止，晚到不改定稿。</p>}
+              {reading && chapter && <ReadingLinks actions={reading} chapter={chapter} />}
+              {reading &&
+                chapters
+                  .filter((c) => focus.after.includes(c.member))
+                  .map((c) => (
+                    <div key={c.member} className="dm-rule">
+                      <small>前置依据 · {c.job.name}</small>
+                      <ReadingLinks actions={reading} chapter={c} />
+                    </div>
+                  ))}
               <Manuscript
                 key={`${runId}/${focus.memberId}`}
                 records={evidence.filter((p) => p.memberId === focus.memberId)}

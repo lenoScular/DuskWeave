@@ -40,6 +40,8 @@ import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
 import { DuskWorkPanel } from '../mind/DuskWorkPanel';
+import { ManuscriptReader, type ReadingActions } from '../mind/ManuscriptReader';
+import { fileChapter, readingList, type TaskPosition } from '../mind/manuscript';
 import { ConversationFilePanelContext, DuskProgressContext } from './conversationFilePanel';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
@@ -133,7 +135,9 @@ export function DuskConversation({
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
   const [view, setView] = useState<ActivityTab | null>(memory.view ?? null);
   const [progressRequest, showProgress] = useState(0);
+  const [reading, read] = useState<TaskPosition>();
   function openProgress(run: string, member?: string) {
+    read(undefined);
     memory.work = { run, member, notes: false };
     showProgress((n) => n + 1);
     setView('work');
@@ -297,15 +301,28 @@ export function DuskConversation({
   }
 
   /** 会话里的文件链接：切到文件标签并在右侧预览，不跳外部应用。 */
-  function openFileInPanel(rel: string) {
+  function openFileInPanel(rel: string, owner?: TaskPosition) {
+    read(undefined);
     setView('files');
     lastActivityView.current = 'files';
     setPreview({
       rel,
+      owner,
       name: rel.split(/[/\\]/u).at(-1) || rel,
       mode: isMarkdownPath(rel) ? 'markdown' : 'text',
     });
   }
+
+  const readerActions: ReadingActions = { read, task: openProgress, file: openFileInPanel };
+  const related =
+    preview && actions.entries
+      ? fileChapter(
+          actions.entries,
+          preview.rel,
+          markdownBody?.target === preview ? markdownBody.content : undefined,
+          preview.owner
+        )
+      : undefined;
 
   function returnToDesignList() {
     setDesignView('list');
@@ -515,6 +532,7 @@ export function DuskConversation({
           <TabsPanel value="work" className="dusk-activity-body">
             {activeTab === 'work' && (
               <DuskWorkPanel
+                reading={readerActions}
                 entries={actions.entries}
                 key={progressRequest}
                 id={sessionId}
@@ -770,6 +788,35 @@ export function DuskConversation({
             </div>
             {preview && (
               <DuskMarkdownPreview
+                review={
+                  related && (
+                    <div
+                      className="dm dm-row flex-wrap border-b px-3 py-2 text-xs"
+                      aria-live="polite"
+                    >
+                      <span>
+                        {related.job.name} ·{' '}
+                        {related.exact
+                          ? related.status
+                          : `交付快照：${related.status} · 当前文件未核对`}
+                      </span>
+                      <button
+                        type="button"
+                        className="dm-pill"
+                        onClick={() => openProgress(related.run, related.member)}
+                      >
+                        核对任务
+                      </button>
+                      <button
+                        type="button"
+                        className="dm-pill"
+                        onClick={() => read({ run: related.run, member: related.member })}
+                      >
+                        读交付稿
+                      </button>
+                    </div>
+                  )
+                }
                 memory={memory}
                 key={preview.rel}
                 name={preview.name}
@@ -801,6 +848,14 @@ export function DuskConversation({
             if (resizing) dragWidth.current = activity.current?.getBoundingClientRect().width ?? 0;
           }}
           onReset={() => setActivityWidth(undefined)}
+        />
+      )}
+      {reading && (
+        <ManuscriptReader
+          member={reading.member}
+          chapters={readingList(actions.entries ?? [], reading.run)}
+          actions={readerActions}
+          close={() => read(undefined)}
         />
       )}
       {partner && (

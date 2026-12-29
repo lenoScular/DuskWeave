@@ -48,6 +48,36 @@ function harness(
 }
 
 describe('受邀集群真实协作', () => {
+  it('非正文的成功回执可以打开真实依据文件，但不将文件名冒充已读内容', async () => {
+    const ports = { ...harness([{ memberId: one.id, task: '校验关联资料' }]), proof: vi.fn() };
+    ports.runMember.mockResolvedValue({
+      status: 'ready_for_review',
+      text: '依据是章节表',
+      files: ['资料/章节表.md'],
+      images: [],
+    });
+    await runDuskCluster(design, '核对资料', '', ports, signal);
+    expect(ports.proof).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'report', files: ['资料/章节表.md'], body: '依据是章节表' })
+    );
+  });
+  it('验收已读的文件关联原任务，文本中的路径不自动认领', async () => {
+    const ports = {
+      ...harness([{ memberId: one.id, task: '第一章', draft: true }]),
+      proof: vi.fn(),
+    };
+    ports.runMember.mockResolvedValue({
+      status: 'ready_for_review',
+      text: '另有 b.md',
+      files: ['a.md'],
+      written: [{ rel: 'a.md', content: '正文' }],
+      images: [],
+    });
+    await runDuskCluster(design, '写第一章', '', ports, signal);
+    expect(ports.proof).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'draft', files: ['a.md'], body: 'a.md\n正文' })
+    );
+  });
   it.each([true, false])(
     '统稿之后才发现冲突：让原审稿人按全组新版复验，通过=%s；不重跑子会话',
     async (pass) => {

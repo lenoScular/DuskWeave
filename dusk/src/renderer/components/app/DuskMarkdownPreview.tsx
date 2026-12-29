@@ -99,6 +99,7 @@ function textHits(root: HTMLElement, needle: string) {
  * 不把文件内容交给任何脚本或 HTML 属性（sanitize 在前）。
  */
 export function DuskMarkdownPreview({
+  review,
   name,
   path,
   mode = 'markdown',
@@ -114,6 +115,7 @@ export function DuskMarkdownPreview({
   readError?: string;
   onClose?: () => void;
   memory?: PanelMemory;
+  review?: React.ReactNode;
 }) {
   const [reader] = useState(() => {
     const rel = path ?? name;
@@ -199,6 +201,7 @@ export function DuskMarkdownPreview({
             </Button>
           )}
         </div>
+        {review}
         <p role="alert" className="px-4 py-6 text-sm text-muted-foreground">
           {readError}
         </p>
@@ -212,6 +215,7 @@ export function DuskMarkdownPreview({
     );
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {review}
       <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
         <div className="mr-auto min-w-0">
           <p className="truncate text-[13px] font-semibold" title={path ?? name}>

@@ -1,6 +1,11 @@
 export type ActivityTab = 'partners' | 'design' | 'files' | 'browser' | 'android' | 'work';
 export type DesignView = 'list' | 'canvas' | 'vetta';
-export type FilePanelPreview = { rel: string; name: string; mode: 'markdown' | 'text' };
+export type FilePanelPreview = {
+  rel: string;
+  name: string;
+  mode: 'markdown' | 'text';
+  owner?: { run: string; member: string };
+};
 export interface VettaPosition {
   id: string;
   canvas?: { x: number; y: number; zoom: number };
