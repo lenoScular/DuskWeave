@@ -36,6 +36,19 @@ Main 通过当前租约查找稿件，核对原会话的分工、负责人、邀
 
 本仓库的现行设计稿是 [dusk-workspace-light.vetd](../design/dusk-workspace-light.vetd/)。可在该项目的暮色会话中输入 `/vetd dusk-workspace-light.vetd` 打开。
 
+### v0.3.66 原型对照
+
+主稿共 **51 张画板**，仍在同一个 `.vetd` 目录。原有 49 张的标识、位置和尺寸不变，新增两个独立入口。`design.json` 的位置以画布坐标为准，打开后不必重置视角。
+
+| 入口 | 在画布中找哪里 | 验证重点 |
+| --- | --- | --- |
+| [01C · 协作记忆](../design/暮色-上下文与记忆设计.md) | 上下文组「02C · 休眠」下方，`mind-memory` | 受邀集群、个人范围、待审稿、确认后发布、遗忘 |
+| [03D · 后台分章](../design/暮色-最近会话与写作分工/设计与排查.md) | 写作组「04 · 协作机制对照」右侧，`writing-batch` | 最终稿核实、前置阻塞、两处中断状态、主控复核后生成草稿 |
+
+原型模拟流程，不接入主进程、真实文件和服务商。`components/collaboration.ts` 只管理演示数据；正式判断以 `src/main/services/teamMemory.ts`、`duskMemberReceipt.ts`、`duskClusterWorkflow.ts` 为准。使用支持 TypeScript 类型擦除的 Node（如 Node 24），在 `dusk/` 运行 `node --test design/workspace-preview.test.mjs` 检查范围隔离和分章状态。提交时不要加入主稿的 `.history/`、`.snapshots/`、`.notes.json` 和 `node_modules/`。
+
+**原型与产品的界限**：项目历史默认按正式版显示规则列，流线关系图可切换查看，仍是提案。工作笔记的来源编号回查同样是提案，不代表正式版已经保存逐条来源。设计审阅画板用固定任务演示批注与二次确认；正式版在会话的「设计验收」选择已提交的工单，绑定真实稿件版本。
+
 在 `dusk/` 依照工作区锁文件安装依赖，再运行 `pnpm vetta:prepare` 安装内置引擎的固定依赖并构建原版历史运行器，然后运行开发或打包命令。Mac 与 Windows 打包都会检查运行资源；Windows 还检查 `portable.mjs`、`esbuild-wasm/lib/browser.js` 和 `esbuild.wasm`。
 
 ## Windows 预览路径（v0.3.61 试用）
