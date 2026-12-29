@@ -108,17 +108,45 @@ export function findHistoryMessage(
   return message ? { index, message } : null;
 }
 
-function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string, strict: boolean) {
+function duskWrittenFiles(
+  turn: readonly ProjectedMessage[],
+  cwd: string,
+  strict: boolean,
+  missing?: (rel: string) => boolean
+) {
   const observed = new Map<string, { name: string; file: string; content?: string }>();
   const drafts = new Map<string, string>();
   const files = new Set<string>();
-  const update = (file: string, deleted = false, content?: string) => {
+  const relativeFile = (file: string) => {
     if (path.win32.isAbsolute(file) && !path.isAbsolute(file)) return;
     const relative = path.relative(cwd, path.resolve(cwd, file)).split(path.sep).join('/');
-    if (!isDuskReceiptFile(relative)) return;
+    return isDuskReceiptFile(relative) ? relative : undefined;
+  };
+  const invalidate = (file: string) => {
+    const relative = relativeFile(file);
+    if (!relative) return;
+    drafts.delete(relative);
+    if (strict) files.delete(relative);
+  };
+  const update = (file: string, deleted: boolean, content?: string, previous?: string) => {
+    const relative = relativeFile(file);
+    if (!relative) return;
+    // 只延续本轮完整写入的稿件。对已有文件的局部编辑不能把未授权的原文带入验收。
+    let continuous = previous === undefined || drafts.get(relative) === previous;
+    // 成员可能先更名再修稿。不能解析 shell 命令猜路径，也不能凭相同文件名认领。
+    if (!continuous && missing && !strict && !files.has(relative) && content && previous) {
+      const sources = [...drafts].filter(([, body]) => body === previous);
+      if (sources.length === 1 && missing(sources[0][0])) {
+        const [source] = sources[0];
+        drafts.delete(source);
+        files.delete(source);
+        continuous = true;
+      }
+    }
     drafts.delete(relative);
     if (
       !deleted &&
+      continuous &&
       content?.trim() &&
       content.length <= 32000 &&
       /\.(?:md|txt|markdown)$/iu.test(relative)
@@ -145,16 +173,31 @@ function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string, strict
     }
     if (message.role !== 'toolResult') continue;
     if (message.toolName === 'apply_patch') {
+      const outcome = message.applyPatchOutcome;
+      const success = !message.isError && (!outcome || outcome.status === 'success');
+      if (outcome && !success) {
+        for (const file of [...outcome.failed, ...outcome.uncertain]) invalidate(file);
+      }
       for (const change of message.fileChanges ?? [])
         update(
           change.path,
-          change.type === 'delete' || (strict && message.isError === true),
-          !message.isError && change.type === 'add' ? change.newText : undefined
+          change.type === 'delete' || (strict && !success),
+          success && !change.truncated && (change.type !== 'add' || !change.oldText)
+            ? change.newText
+            : undefined,
+          change.type === 'update' ? change.oldText : undefined
         );
     }
     const call = message.toolCallId ? observed.get(message.toolCallId) : undefined;
-    if (call && call.name === message.toolName && (strict || message.isError !== true))
-      update(call.file, message.isError === true, call.content);
+    if (call && call.name === message.toolName) {
+      observed.delete(message.toolCallId!);
+      if (message.isError) {
+        invalidate(call.file);
+        continue;
+      }
+      const diff = call.name === 'edit' ? message.editDiff : undefined;
+      update(call.file, false, diff?.newText ?? call.content, diff?.oldText);
+    }
   }
   const confirmed = [...files].slice(0, DUSK_RECEIPT_FILE_LIMIT);
   return {
@@ -171,7 +214,8 @@ export function projectDuskMemberReply(
   messages: readonly ProjectedMessage[],
   scratchRoot: string,
   cwd?: string,
-  strict = false
+  strict = false,
+  missing?: (rel: string) => boolean
 ) {
   const start = messages.findLastIndex((message) => message.role === 'user');
   const turn = start >= 0 ? messages.slice(start + 1) : [];
@@ -200,7 +244,7 @@ export function projectDuskMemberReply(
       })
     ),
   ].slice(0, 10);
-  return { text, images, ...(cwd ? duskWrittenFiles(turn, cwd, strict) : {}) };
+  return { text, images, ...(cwd ? duskWrittenFiles(turn, cwd, strict, missing) : {}) };
 }
 
 /** 暮色协作记录是主会话的普通 custom 条目，冷启动也应恢复。 */

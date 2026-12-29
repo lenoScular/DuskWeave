@@ -165,6 +165,7 @@ import {
   type DuskClusterStage,
   runDuskCluster,
 } from '../services/duskClusterWorkflow';
+import { verifiedDuskMemberReply } from '../services/duskMemberReceipt';
 import {
   duskInvitedClusters,
   duskManualCandidate,
@@ -248,7 +249,6 @@ import {
   findHistoryMessage,
   type HistoryProjectionOptions,
   projectDuskClusterEntries,
-  projectDuskMemberReply,
   projectParentHistoryAll,
   projectParentHistoryPage,
   projectParentHistoryTail,
@@ -2188,42 +2188,7 @@ async function executeDuskCluster(
               const messages = await readFullSessionHistory(file);
               if (!messages.length) return;
               const scratch = path.join(realpathSync(homedir()), '.pi', 'scratch');
-              const reply = projectDuskMemberReply(messages, scratch, cwd, writes !== undefined);
-              return {
-                ...reply,
-                // 仅比较本轮成功写入的文稿与磁盘是否一致，绝不把磁盘读取内容作为新输入。
-                written: draft
-                  ? reply.written?.filter(({ rel, content }) => {
-                      const file = resolveLocalUnderCwd(cwd, rel);
-                      if (!file || redactSecrets(content) !== content) return false;
-                      try {
-                        const stat = lstatSync(file);
-                        return (
-                          stat.isFile() &&
-                          stat.size === Buffer.byteLength(content) &&
-                          readFileSync(file, 'utf8') === content
-                        );
-                      } catch {
-                        return false;
-                      }
-                    })
-                  : undefined,
-                files: (reply.files ?? []).filter((relative) => {
-                  const target = resolveLocalUnderCwd(cwd, relative);
-                  try {
-                    return target !== null && statSync(target, { throwIfNoEntry: false })?.isFile();
-                  } catch {
-                    return false;
-                  }
-                }),
-                images: reply.images.filter((image) => {
-                  try {
-                    return lstatSync(image).isFile() && realpathSync(image) === image;
-                  } catch {
-                    return false;
-                  }
-                }),
-              };
+              return verifiedDuskMemberReply(messages, scratch, cwd, draft, writes !== undefined);
             },
           });
         },

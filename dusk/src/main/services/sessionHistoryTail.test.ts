@@ -1,4 +1,5 @@
 import path from 'node:path';
+import type { ProjectedMessage } from '@shared/types/agent';
 import { describe, expect, it, vi } from 'vitest';
 import * as projection from '../../agent/projection';
 import {
@@ -127,6 +128,103 @@ it('文稿仅来自本轮成功写入的全文，后续编辑让旧稿失效', (
       cwd
     ).written
   ).toEqual([]);
+});
+
+describe('分章文件按本轮成功回执衔接全文', () => {
+  const cwd = path.resolve('work');
+  const user = { role: 'user', content: [] };
+  const rel = '章节/一.md';
+  const patch = (oldText: string, newText: string, file = rel): ProjectedMessage => ({
+    role: 'toolResult',
+    toolName: 'apply_patch',
+    content: [],
+    fileChanges: [{ path: file, type: oldText ? 'update' : 'add', oldText, newText }],
+  });
+  const added = patch('', '开场。\n');
+  const revise = patch('开场。\n', '抵达。\n', path.join(cwd, rel));
+  const project = (...messages: ProjectedMessage[]) =>
+    projectDuskMemberReply([user, ...messages], 'scratch', cwd);
+
+  it('相对和绝对路径的连续补丁只交最后一版，不把旧稿或中间稿交给审校', () => {
+    expect(project(added, revise, patch('抵达。\n', '归港。\n'))).toMatchObject({
+      files: [rel],
+      written: [{ rel, content: '归港。\n' }],
+    });
+  });
+
+  it('edit 有前后完整快照时续接本轮稿件，没有全文时不能沿用旧稿', () => {
+    const edit = {
+      role: 'assistant',
+      content: [{ type: 'toolCall' as const, name: 'edit', id: 'e', arguments: { path: rel } }],
+    };
+    const result = { role: 'toolResult', toolName: 'edit', toolCallId: 'e', content: [] };
+    const editDiff = { oldText: '开场。\n', newText: '去港口。' };
+    expect(project(added, edit, { ...result, editDiff }).written).toEqual([
+      { rel, content: '去港口。' },
+    ]);
+    expect(project(added, edit, result).written).toEqual([]);
+    expect(project(added, edit, { ...result, editDiff, isError: true }).written).toEqual([]);
+  });
+
+  it('既有文件、跨轮、断链、删除、截断、部分失败和超长文稿均不冒充已验全文', () => {
+    const truncated = (p: ProjectedMessage) => ({
+      ...p,
+      fileChanges: p.fileChanges?.map((change) => ({ ...change, truncated: true as const })),
+    });
+    const partial = {
+      ...revise,
+      applyPatchOutcome: {
+        status: 'partial' as const,
+        applied: [rel],
+        failed: ['b.md'],
+        unattempted: [],
+        uncertain: [],
+      },
+    };
+    for (const rows of [
+      [revise],
+      [added, user, revise],
+      [added, patch('开场。', '未记录的修改')],
+      [added, patch('其他内容', '抵达。\n'), patch('抵达。\n', '结束')],
+      [added, { ...revise, isError: true }],
+      [added, partial],
+      [truncated(added)],
+      [added, truncated(revise)],
+      [added, patch('开场。\n', ' '.repeat(5))],
+      [added, patch('开场。\n', '甲'.repeat(32001))],
+      [
+        added,
+        {
+          ...revise,
+          fileChanges: [{ path: rel, type: 'delete' as const, oldText: '开场。\n', newText: '' }],
+        },
+      ],
+    ])
+      expect(project(...rows).written).toEqual([]);
+  });
+
+  it('失败或写入结果未知的路径没有 fileChanges 也要撤销旧凭证', () => {
+    for (const key of ['failed', 'uncertain'] as const) {
+      const failure = {
+        role: 'toolResult',
+        toolName: 'apply_patch',
+        content: [],
+        isError: true,
+        applyPatchOutcome: {
+          status: 'failed' as const,
+          applied: [],
+          failed: [],
+          uncertain: [],
+          unattempted: [],
+          [key]: [rel],
+        },
+      };
+      expect(project(added, failure).written).toEqual([]);
+      expect(projectDuskMemberReply([user, added, failure], 'scratch', cwd, true).files).toEqual(
+        []
+      );
+    }
+  });
 });
 
 it('明确工单不能用失败的补丁、部分写入或上一次成功的同文件调用通过验收', () => {
