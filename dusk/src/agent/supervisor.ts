@@ -278,6 +278,7 @@ import {
   resetOauthPoolActivity,
   resolveOauthPoolModel,
 } from './oauthAccountPool';
+import { type FastRequestState, fastRequestExtension } from './openaiFast';
 import { outputLimitRecoveryExtension } from './outputLimitRecovery';
 import { withPathHints } from './pathHints';
 import { PendingNotificationStore } from './pendingNotifications';
@@ -585,6 +586,7 @@ interface ManagedSession {
   forkBase?: ForkBase;
   /** 暮色主聊记忆的偏好档；模型不支持时实际关闭，但切回支持的模型后恢复。 */
   duskThinkingLevel?: ThinkingLevel;
+  fastRequest?: FastRequestState;
   /** 仅父会话：Plan 模式状态机（设置里关闭时缺省） */
   plan?: PlanController;
   /** 父会话：按 Main 推来的禁用列表增删已注册的内置工具 */
@@ -698,6 +700,7 @@ function createSessionResourceLoader(options: {
   branchContext: InlineExtension;
   mind?: InlineExtension;
   duskGuard?: InlineExtension;
+  fastRequest?: FastRequestState;
   silentTurnRecovery: InlineExtension;
   oauthPoolRecovery?: InlineExtension;
   cwd: string;
@@ -763,6 +766,7 @@ function createSessionResourceLoader(options: {
       ...(options.codemode ? [options.codemode] : []),
       ...(options.oauthPoolRecovery ? [options.oauthPoolRecovery] : []),
       ...(options.mind ? [options.mind] : []),
+      ...(options.fastRequest ? [fastRequestExtension(options.fastRequest)] : []),
       options.branchContext,
       applyPatchResultExtension,
       approvalReviewResultExtension,
@@ -2072,14 +2076,23 @@ export class SessionSupervisor {
         const managed = this.must(command.identity);
         managed.plan?.supersede();
         const images = command.images?.map((image) => ({ type: 'image' as const, ...image }));
+        const submit = () =>
+          this.promptFresh(
+            managed,
+            command.text,
+            images,
+            command.deliveryId,
+            command.resume,
+            command.fastModel
+          );
         if (await this.interruptRetryIfAny(managed)) {
-          this.promptFresh(managed, command.text, images, command.deliveryId, command.resume);
+          submit();
           return;
         }
         // 活轮还在（含 resume）：prompt 是排队消息，用 followUp 排到本轮之后，不插话也不报错；
         // 插话走 steer 命令。resume 只对空闲会话开新轮时生效（promptFresh 内判流式）
         if (managed.status === 'running') {
-          this.promptFresh(managed, command.text, images, command.deliveryId, command.resume);
+          submit();
           return;
         }
         // 投影已 idle 但 pi 仍忙：压缩中（pi 拒收 prompt）不限时等压完；仍 streaming 要么
@@ -2101,7 +2114,7 @@ export class SessionSupervisor {
           this.emitDeliveryRejected(managed, command.deliveryId, 'turn-stuck');
           return;
         }
-        this.promptFresh(managed, command.text, images, command.deliveryId, command.resume);
+        submit();
         return;
       }
       case 'steer': {
@@ -2204,6 +2217,10 @@ export class SessionSupervisor {
           command.model.modelId
         );
         await managed.session.setModel(next);
+        if (managed.fastRequest) {
+          managed.fastRequest.model = settingsModelRef(command.model);
+          managed.fastRequest.requested = undefined;
+        }
         if (managed.duskThinkingLevel !== undefined) {
           managed.session.setThinkingLevel(duskThinkingForModel(next, managed.duskThinkingLevel));
         }
@@ -2778,7 +2795,10 @@ export class SessionSupervisor {
       : undefined;
     const reminders = new SystemReminderRegistry();
     const persona: PersonaHolder | undefined = systemPrompt ? { current: systemPrompt } : undefined;
+    const fastRequest: FastRequestState | undefined =
+      !botMode && !secretaryMode && !remote ? { model: settingsModelRef(model) } : undefined;
     const resourceLoader = createSessionResourceLoader({
+      fastRequest,
       ...(duskClusterTools && !botMode && !secretaryMode && !remote
         ? { duskGuard: duskDelegationGuard }
         : {}),
@@ -3744,6 +3764,7 @@ export class SessionSupervisor {
     if (instanceId) managedRef.instanceId = instanceId;
     managedRef.agentControl = agentControl;
     managedRef.duskThinkingLevel = duskThinkingLevel;
+    managedRef.fastRequest = fastRequest;
     managedRef.workflowRuns = workflowRuns;
     if (rolePrompt && !resumeFile) managedRef.pendingRole = rolePrompt;
     if (persona) managedRef.persona = persona;
@@ -5194,6 +5215,7 @@ export class SessionSupervisor {
 
   /** 本轮成功收口。budget：子代理因请求预算被强制停止，带上标记（及补报告的错误）交回已有输出。 */
   private completeTurn(managed: ManagedSession, budget?: { error?: string }): void {
+    if (managed.fastRequest) managed.fastRequest.requested = undefined;
     const turnId = managed.currentTurnId ?? managed.abortedTurnId ?? randomUUID();
     const aborted = managed.turnAborted === true;
     const run = managed.agentRun;
@@ -5610,7 +5632,8 @@ export class SessionSupervisor {
     images?: { type: 'image'; data: string; mimeType: string }[],
     deliveryId?: string,
     /** 带新消息的续跑：先按断点重试移出未完成的最后一条 assistant 再 prompt（正在流式时照常插话） */
-    resume?: true
+    resume?: true,
+    fastModel?: ModelRef
   ): void {
     this.flushPendingMcpTools(managed);
     this.flushPendingBuiltinTools(managed);
@@ -5626,6 +5649,9 @@ export class SessionSupervisor {
       ...(images ? { images } : {}),
       streamingBehavior: 'followUp' as const,
       preflightResult: (disposition: PromptDisposition) => {
+        // 正在生成时收到的 queued / handled 不能改变当前请求的费用档位。
+        if (disposition === 'started' && managed.fastRequest)
+          managed.fastRequest.requested = fastModel;
         if (disposition === 'queued') this.noteQueuedPrompt(managed, deliveryId);
       },
     };
@@ -5850,6 +5876,7 @@ export class SessionSupervisor {
   }
 
   private failTurn(managed: ManagedSession, error: string, retryExhausted = false): void {
+    if (managed.fastRequest) managed.fastRequest.requested = undefined;
     const turnId = managed.currentTurnId ?? managed.abortedTurnId ?? randomUUID();
     const aborted = managed.turnAborted === true;
     const run = managed.agentRun;

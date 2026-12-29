@@ -54,6 +54,7 @@ vi.stubGlobal('window', {
       onEvent: vi.fn(),
       requestSnapshot: vi.fn(async () => ({ ok: true })),
       spawn,
+      prompt: vi.fn(async () => ({ ok: true })),
     },
     agentDispatch: { onEvent: vi.fn() },
     sourceAuthority: {
@@ -350,6 +351,50 @@ describe('setModel follow-last default', () => {
       providerId: first.id,
       modelId: 'model',
     });
+  });
+
+  it('Fast 是当前会话的模型绑定，切换账号或模型后清除，不改默认模型、思考或另一会话', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const ref = { providerId: 'first', modelId: 'gpt-5.4' };
+    settingsModule.useSettingsStore.setState({
+      providers: [provider('first'), provider('other')],
+      defaultModelFollowLast: true,
+      defaultModel: ref,
+    });
+    const a = await resumableConversation('first', ref.modelId);
+    const b = await store.getState().newConversation('project');
+    if (!a || !b) throw Error('missing conversation');
+    expect(a).not.toBe(b);
+    const level = store.getState().conversations[a].thinkingLevel;
+    store.getState().setFastModel(a, ref);
+    expect(store.getState().conversations[a].fastModel).toEqual(ref);
+    expect(store.getState().conversations[b].fastModel).toBeUndefined();
+    expect(store.getState().conversations[a].thinkingLevel).toBe(level);
+    expect(settingsModule.useSettingsStore.getState().defaultModel).toEqual(ref);
+    store.getState().setModel(a, 'other', ref.modelId);
+    expect(store.getState().conversations[a].fastModel).toBeUndefined();
+  });
+
+  it('切换会话开关只改变下一轮 prompt 的优先通道标识，关闭后保持旧接口', async () => {
+    const store = sessionsModule.useSessionsStore;
+    const model = { providerId: 'first', modelId: 'gpt-5.4' };
+    const id = await resumableConversation(model.providerId, model.modelId);
+    store.setState((state) => ({
+      conversations: {
+        ...state.conversations,
+        [id]: { ...state.conversations[id], started: true },
+      },
+    }));
+    const prompt = vi.mocked(window.electronAPI.agent.prompt);
+    prompt.mockClear();
+    store.getState().setFastModel(id, model);
+    const persisted = store.persist.getOptions().partialize?.(store.getState());
+    expect(persisted).toMatchObject({ conversations: { [id]: { fastModel: model } } });
+    await store.getState().send('第一条', { ...model, cwd: '/workspace' }, [], id);
+    expect(prompt).toHaveBeenLastCalledWith(id, '第一条', [], expect.any(String), model);
+    store.getState().setFastModel(id, undefined);
+    await store.getState().send('第二条', { ...model, cwd: '/workspace' }, [], id);
+    expect(prompt).toHaveBeenLastCalledWith(id, '第二条', [], expect.any(String));
   });
 
   it('updates global reasoning defaults when follow-last is on', async () => {

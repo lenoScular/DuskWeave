@@ -164,6 +164,7 @@ import type {
   DispatchMainEvent,
   McpStatusEvent,
   McpStatusPush,
+  ModelRef,
   ParentHistoryTailResult,
   ProjectAuthorityProjection,
   RemoveProjectAuthorityRequest,
@@ -1230,9 +1231,17 @@ const electronAPI = {
       sessionId: string,
       text: string,
       images: AttachedImage[] | undefined,
-      deliveryId: string
+      deliveryId: string,
+      fastModel?: ModelRef
     ): Promise<AgentActionResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.AGENT_PROMPT, sessionId, text, images, deliveryId),
+      ipcRenderer.invoke(
+        IPC_CHANNELS.AGENT_PROMPT,
+        sessionId,
+        text,
+        images,
+        deliveryId,
+        ...(fastModel ? [fastModel] : [])
+      ),
     steer: (
       sessionId: string,
       text: string,

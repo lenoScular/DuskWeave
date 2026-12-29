@@ -20,6 +20,7 @@ import {
   classifyCodexPoolFailure,
   isCodexAccountKey,
   type OauthPoolFailure,
+  CODEX_POOL_PREFIX as PREFIX,
 } from '@shared/oauthAccountPool';
 import { ensureAccountProvider } from '@shared/piAccounts';
 import type { SpawnModelConfig } from '@shared/types/agent';
@@ -56,7 +57,6 @@ const selectedAccounts = new Map<
   }
 >();
 const failures = new Map<string, OauthPoolFailure>();
-const PREFIX = 'enso-codex-pool:';
 
 export function installOauthPoolSelector(runtime: ModelRuntime, selector: OauthPoolSelector): void {
   selectors.set(runtime, selector);

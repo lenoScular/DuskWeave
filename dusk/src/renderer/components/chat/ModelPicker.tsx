@@ -1,5 +1,6 @@
 import { pickModelCapabilityOverrides, resolveCustomModelView } from '@shared/modelCatalog';
 import { clampProjectThinkingLevel, visibleThinkingLevels } from '@shared/modelThinking';
+import { supportsOpenAiFast } from '@shared/openaiFast';
 import { CUSTOM_VENDOR_ID, groupProviders, type ProviderGroup } from '@shared/providerGroups';
 import type {
   ModelCapabilityOverrides,
@@ -15,7 +16,7 @@ import {
   VIRTUAL_PROVIDER_ID,
   type VirtualModelEntry,
 } from '@shared/virtualModels';
-import { Brain, Check, ChevronDown, Loader2, RefreshCw, Shuffle, Star } from 'lucide-react';
+import { Brain, Check, ChevronDown, Loader2, RefreshCw, Shuffle, Star, Zap } from 'lucide-react';
 import {
   type KeyboardEvent,
   useCallback,
@@ -295,6 +296,9 @@ function stopTypeaheadOnly(e: KeyboardEvent<HTMLInputElement>): void {
 }
 
 interface ModelPickerProps {
+  /** 只给对话输入框传，不能把付费优先通道作为所有模型选择器的默认值。 */
+  fastMode?: boolean;
+  onFastModeChange?: (enabled: boolean) => void;
   providers: ModelProvider[];
   /** 传入时在顶部列出可选虚拟模型 */
   virtualModels?: readonly VirtualModelEntry[];
@@ -686,6 +690,8 @@ export function ModelPicker({
   modelId,
   reasoningEnabled,
   thinkingLevel,
+  fastMode = false,
+  onFastModeChange,
   modelCapabilityOverrides,
   reasoningMode,
   onReasoningModeChange,
@@ -804,6 +810,8 @@ export function ModelPicker({
     [providers, capabilityRef.providerId]
   );
   const current = currentProvider?.models.find((m) => m.id === capabilityRef.modelId);
+  const canFast = !currentVirtual && supportsOpenAiFast(currentProvider, modelId);
+  const usingFast = !!onFastModeChange && canFast && fastMode;
   const formTrigger = Boolean(triggerClassName);
   const modelName = currentVirtual
     ? routedModelLabel
@@ -1229,12 +1237,21 @@ export function ModelPicker({
             compact ? 'h-[32px] w-full gap-0.5 px-1.5' : 'h-7 min-w-14 max-w-64 gap-1 px-2',
             triggerClassName
           )}
-          title={triggerLabel}
+          title={usingFast ? `${triggerLabel} · Fast 已请求优先通道` : triggerLabel}
         >
           <span className="flex min-w-0 items-center gap-1">
             <span className="min-w-0 truncate" data-model-picker-label>
               {visibleTriggerLabel}
             </span>
+            {usingFast && (
+              <span
+                data-trigger-fast="priority"
+                className="flex shrink-0 items-center gap-0.5 text-primary"
+              >
+                <Zap className="size-3 fill-current" aria-hidden="true" />
+                <span className={compact ? 'sr-only' : undefined}>Fast</span>
+              </span>
+            )}
             {hasSelection && showReasoningControls && reasoningMode ? (
               <span className="shrink-0 text-[10px]" data-reasoning-summary={reasoningMode}>
                 {t(
@@ -1602,6 +1619,36 @@ export function ModelPicker({
                 </p>
               )}
               {reasoningMode && thinkingLevelsControl}
+              {onFastModeChange && (
+                <div
+                  className="mt-1.5 flex items-center justify-between gap-3 border-t pt-2 pb-0.5"
+                  data-model-picker="fast"
+                >
+                  <div className="min-w-0">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground/85">
+                      <Zap
+                        className={cn(
+                          'size-3.5',
+                          usingFast ? 'fill-current text-primary' : 'text-muted-foreground'
+                        )}
+                        aria-hidden="true"
+                      />
+                      Fast 模式
+                    </span>
+                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                      {canFast
+                        ? '仅本会话请求 OpenAI 优先通道，不改变思考档位。可能额外计费，实际以服务商为准。'
+                        : '当前模型不可用。请选择支持 Fast 的 OpenAI 或 Codex 对话模型。'}
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="Fast 模式"
+                    checked={usingFast}
+                    onCheckedChange={(enabled) => onFastModeChange(enabled)}
+                    disabled={!canFast}
+                  />
+                </div>
+              )}
             </div>
           )}
         </MenuPopup>

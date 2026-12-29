@@ -1566,6 +1566,8 @@ export type AgentCommand =
     } & (
       | {
           type: 'prompt';
+          /** 仅主聊天显式请求 Fast，必须与 worker 当前的模型、服务商都匹配。 */
+          fastModel?: ModelRef;
           /** 投递标识：worker 在对应 user 消息上屏后以 delivery-settled 回执，没进 pi 时以 delivery-rejected 回执 */
           deliveryId: string;
         }
@@ -3306,7 +3308,7 @@ function parseSubagentModelOption(value: unknown): SubagentModelOption | null {
   return value as unknown as SubagentModelOption;
 }
 
-function parseModelRef(value: unknown): ModelRef | null {
+export function parseModelRef(value: unknown): ModelRef | null {
   if (!isRecord(value) || !hasExactKeys(value, ['providerId', 'modelId'])) return null;
   return isNonEmptyString(value.providerId) && isNonEmptyString(value.modelId)
     ? { providerId: value.providerId, modelId: value.modelId }
@@ -4102,6 +4104,7 @@ const parsePromptOrSteer = (value: Record<string, unknown>): AgentCommand | null
     'deliveryId',
     'activeOnly',
     'resume',
+    'fastModel',
     'instanceId',
   ]) &&
     parseAnySessionIdentity(value.identity) &&
@@ -4111,6 +4114,10 @@ const parsePromptOrSteer = (value: Record<string, unknown>): AgentCommand | null
     (value.activeOnly === undefined ||
       (value.type === 'steer' && value.activeOnly === true && isDeliveryId(value.deliveryId))) &&
     (value.resume === undefined || (value.type === 'prompt' && value.resume === true)) &&
+    (value.fastModel === undefined ||
+      (value.type === 'prompt' &&
+        parseSessionIdentity(value.identity) !== null &&
+        parseModelRef(value.fastModel) !== null)) &&
     ((value.type === 'steer' && value.deliveryId === undefined) ||
       isDeliveryId(value.deliveryId)) &&
     (value.instanceId === undefined ||

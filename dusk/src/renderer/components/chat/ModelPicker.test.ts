@@ -189,6 +189,45 @@ beforeEach(() => {
 });
 
 describe('ModelPicker reasoning controls mode', () => {
+  it('主聊天 Fast 可单独开启，保留当前思考档与费用提示；关闭移除触发器标志', () => {
+    const change = vi.fn();
+    const props = {
+      ...commonProps,
+      modelId: 'gpt-5.4',
+      providers: [{ ...providers[0], models: [{ id: 'gpt-5.4' }] }],
+      requireThinkingLevel: true,
+      fastMode: true,
+      onFastModeChange: change,
+    };
+    const html = renderToStaticMarkup(createElement(ModelPicker, props));
+    expect(html).toContain('data-trigger-fast');
+    expect(html).toContain('额外计费');
+    expect(html).toContain('data-trigger-thinking="medium"');
+    expect(harness.switchProps).toMatchObject({
+      checked: true,
+      disabled: false,
+      'aria-label': 'Fast 模式',
+    });
+    const onChange = harness.switchProps?.onCheckedChange;
+    if (typeof onChange !== 'function') throw Error('missing Fast toggle');
+    onChange(false);
+    expect(change).toHaveBeenCalledWith(false);
+    expect(commonProps.onThinkingChange).not.toHaveBeenCalled();
+    expect(commonProps.onSelect).not.toHaveBeenCalled();
+    expect(
+      renderToStaticMarkup(createElement(ModelPicker, { ...props, fastMode: false }))
+    ).not.toContain('data-trigger-fast');
+    const other = renderToStaticMarkup(
+      createElement(ModelPicker, {
+        ...commonProps,
+        requireThinkingLevel: true,
+        onFastModeChange: change,
+        fastMode: true,
+      })
+    );
+    expect(other).not.toContain('data-trigger-fast');
+    expect(harness.switchProps).toMatchObject({ checked: false, disabled: true });
+  });
   it('暮色保留有效档位，即使旧会话关闭过推理，也不显示开关', () => {
     const html = renderToStaticMarkup(
       createElement(ModelPicker, {

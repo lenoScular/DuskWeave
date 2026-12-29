@@ -142,6 +142,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   const parentTeam = useSessionsStore(
     (state) => state.conversations[chrome?.parentId ?? '']?.duskTeam
   );
+  const fastModel = useSessionsStore((state) => state.conversations[chrome?.id ?? '']?.fastModel);
   const parentPreset = useSessionsStore(
     (state) => state.conversations[chrome?.parentId ?? '']?.presetId
   );
@@ -552,6 +553,22 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
         providerId={selectedProviderId}
         modelId={effectiveModelId}
         requireThinkingLevel={Boolean(dusk)}
+        fastMode={
+          fastModel?.providerId === selectedProviderId && fastModel.modelId === effectiveModelId
+        }
+        onFastModeChange={
+          dusk && !duskTask && project?.kind !== 'ssh' && project?.kind !== 'secretary'
+            ? (enabled) =>
+                useSessionsStore
+                  .getState()
+                  .setFastModel(
+                    chrome.id,
+                    enabled
+                      ? { providerId: selectedProviderId, modelId: effectiveModelId }
+                      : undefined
+                  )
+            : undefined
+        }
         reasoningEnabled={chrome.reasoningEnabled ?? false}
         thinkingLevel={leaderModel?.thinkingLevel ?? chrome.thinkingLevel ?? 'medium'}
         onSelect={(pid, mid) =>

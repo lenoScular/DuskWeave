@@ -1,6 +1,8 @@
 import { isUuid } from './builtinAgents';
 import type { ModelProvider } from './types/llm';
 
+export const CODEX_POOL_PREFIX = 'enso-codex-pool:';
+
 export const isCodexAccountKey = (key: unknown): key is string =>
   typeof key === 'string' && /^openai-codex(?:#[2-9]\d*|#1\d+)?$/.test(key);
 

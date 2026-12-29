@@ -56,6 +56,7 @@ import {
   parseAgentCommand,
   parseConversationAuthorityRequest,
   parseCreateConversationAuthorityRequest,
+  parseModelRef,
   parseTitleSummaryInput,
   parseUpdateConversationSelectionRequest,
   STALE_SESSION_ERROR,
@@ -3357,7 +3358,8 @@ export function registerAgentHandlers(): void {
       sessionId: unknown,
       text: unknown,
       images?: unknown,
-      deliveryId?: unknown
+      deliveryId?: unknown,
+      requestedFast?: unknown
     ): AgentActionResult => {
       const rejected = botControlError(sessionId);
       if (rejected) return rejected;
@@ -3365,15 +3367,16 @@ export function registerAgentHandlers(): void {
       if (!identity || !isValidMessageInput(sessionId, text, images) || !isDeliveryId(deliveryId)) {
         return { ok: false, error: 'invalid prompt or stale session generation' };
       }
+      const fastModel = parseModelRef(requestedFast);
+      if (requestedFast !== undefined && (!fastModel || 'parent' in identity))
+        return { ok: false, error: 'invalid Fast model' };
       if (agentSessionIndex.isDetached(identity))
         return { ok: false, error: DETACHED_SESSION_ERROR };
       const typedImages = images as { data: string; mimeType: string }[] | undefined;
-      return promptSession(
-        identity,
-        withSecretaryImagePaths(identity.sessionId, text as string, typedImages),
-        typedImages,
-        deliveryId
-      );
+      const body = withSecretaryImagePaths(identity.sessionId, text as string, typedImages);
+      return fastModel
+        ? promptSession(identity, body, typedImages, deliveryId, undefined, fastModel)
+        : promptSession(identity, body, typedImages, deliveryId);
     }
   );
 

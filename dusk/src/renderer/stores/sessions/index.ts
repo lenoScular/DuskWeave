@@ -348,6 +348,8 @@ export interface Conversation extends SessionProjection {
   lastModelId?: string;
   /** 是否开启推理（per 会话记忆） */
   reasoningEnabled?: boolean;
+  /** Fast 授权只属于这个会话与所选服务商 / 模型，不跟随全局默认值。 */
+  fastModel?: DefaultModelRef;
   /** 推理档位（reasoning 开启时有效） */
   thinkingLevel?: ThinkingLevel;
   /** 注入组合预设（per 会话记忆）；缺省 = 默认预设。下次 spawn 生效 */
@@ -544,6 +546,7 @@ interface SessionsState {
   setReasoning(id: string, enabled: boolean): void;
   /** 设置推理档位；已 spawn 的会话即时生效 */
   setThinking(id: string, level: ThinkingLevel): void;
+  setFastModel(id: string, model: DefaultModelRef | undefined): void;
   /** 设置注入预设；下次 spawn 生效 */
   setPreset(id: string, presetId: string): void;
   /** 记忆会话选用的模型（选择器读写;send/resume 沿用） */
@@ -2135,9 +2138,19 @@ export const useSessionsStore = create<SessionsState>()(
             | { kind: 'goal' };
         }
       ): Promise<string | null> {
+        const conversation = get().conversations[id];
+        const fastModel =
+          !conversation?.parentId && !conversation?.btwParentId && rollback.restore.kind !== 'goal'
+            ? conversation?.fastModel
+            : undefined;
         const result = await (mode === 'steer'
           ? window.electronAPI.agent.steer(id, text, images, rollback.deliveryId)
-          : window.electronAPI.agent.prompt(id, text, images, rollback.deliveryId)
+          : fastModel
+            ? window.electronAPI.agent.prompt(id, text, images, rollback.deliveryId, {
+                providerId: fastModel.providerId,
+                modelId: fastModel.modelId,
+              })
+            : window.electronAPI.agent.prompt(id, text, images, rollback.deliveryId)
         ).catch(rejectedAction);
         if (result.ok) return null;
         const error = result.error ?? 'send failed';
@@ -2912,6 +2925,7 @@ export const useSessionsStore = create<SessionsState>()(
             set((state) =>
               patch(state, id, {
                 duskTeam: current.duskTeam,
+                fastModel: current.fastModel,
                 ...(clearModel
                   ? { lastProviderId: current.lastProviderId, lastModelId: current.lastModelId }
                   : {}),
@@ -2926,6 +2940,7 @@ export const useSessionsStore = create<SessionsState>()(
             set((state) =>
               patch(state, id, {
                 duskTeam: team,
+                ...(replacing || leaderModelChanged ? { fastModel: undefined } : {}),
                 ...(release ? { started: false, spawning: false, status: 'idle' } : {}),
                 ...(clearModel ? { lastProviderId: undefined, lastModelId: undefined } : {}),
               })
@@ -4008,6 +4023,18 @@ export const useSessionsStore = create<SessionsState>()(
           }
         },
 
+        setFastModel(id, model) {
+          const c = get().conversations[id];
+          if (!c || c.parentId || c.btwParentId) return;
+          set((state) =>
+            patch(state, id, {
+              fastModel: model
+                ? { providerId: model.providerId, modelId: model.modelId }
+                : undefined,
+            })
+          );
+        },
+
         setThinking(id, level) {
           const conversation = get().conversations[id];
           if (!conversation) return;
@@ -4033,6 +4060,11 @@ export const useSessionsStore = create<SessionsState>()(
             patch(state, parentId, {
               lastProviderId: providerId,
               lastModelId: modelId,
+              ...(conversation.fastModel &&
+              (conversation.fastModel.providerId !== providerId ||
+                conversation.fastModel.modelId !== modelId)
+                ? { fastModel: undefined }
+                : {}),
               ...(duskExplicit && state.conversations[parentId]?.duskTeam
                 ? { duskTeam: { ...state.conversations[parentId].duskTeam, modelExplicit: true } }
                 : {}),

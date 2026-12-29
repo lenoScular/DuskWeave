@@ -153,6 +153,7 @@ ImageGen 同时返回 JSON 回执和标准 image content 附件：附件进入�
 不能再叠“自定义”“深度跟随”要求第二次点击，也不要拿全局默认值伪装父会话状态。
 
 `ModelPicker` 主聊天保留二态开关；子模型传 `reasoningMode` 和 `onReasoningModeChange(mode, level)`。
+暮色主聊天额外传 `onFastModeChange`。Fast 是请求 OpenAI 优先通道，不是低思考或虚拟模型的 fast 成员。默认关闭；开关记在当前会话的 `fastModel`（服务商 ID 和模型 ID），不跟随全局最近使用，换模型或主控时清除。只有实际发出的父会话 prompt 可以携带该引用，插话不改变当前轮次。worker 在 Pi 接受新轮次后校验当前模型，并在 `before_provider_request` 合成 `service_tier: "priority"`。关闭则不指定档位，不能向共享 provider 写默认值。网关支持度和实际费率以服务端为准。
 自定义子模型编辑允许条目覆盖 provider 行，选择的努力档不能反过来缩小滑块而无法升档；OAuth 仍以 catalog 支持集为界。
 
 Slider tick 与 thumb 必须共用 `index / max(1, levels.length - 1)` 坐标。不要用等宽 flex 格子中心画刻度。

@@ -984,6 +984,33 @@ describe('agent IPC Main identity boundary', () => {
     });
   });
 
+  it('Fast 只向主会话的 prompt 转交已校验的模型引用，拒绝透传任意 payload', async () => {
+    const identity = { sessionId: 'conv-1', generation: 'gen-1' };
+    mocks.currentIdentity.mockReturnValue(identity);
+    mocks.promptSession.mockReturnValue({ ok: true });
+    const invoke = (arg: unknown) =>
+      mocks.handlers.get(IPC_CHANNELS.AGENT_PROMPT)?.(event, 'conv-1', 'hi', undefined, 'd-1', arg);
+    const ref = { providerId: 'pv', modelId: 'gpt-5.4' };
+    for (const bad of [
+      null,
+      true,
+      'priority',
+      { ...ref, service_tier: 'fast' },
+      { ...ref, providerId: '' },
+    ])
+      expect(await invoke(bad)).toMatchObject({ ok: false });
+    expect(mocks.promptSession).not.toHaveBeenCalled();
+    expect(await invoke(ref)).toMatchObject({ ok: true });
+    expect(mocks.promptSession).toHaveBeenCalledWith(
+      identity,
+      'hi',
+      undefined,
+      'd-1',
+      undefined,
+      ref
+    );
+  });
+
   describe('撤回未读插话', () => {
     const parent = { sessionId: 'conv-1', generation: 'gen-1' };
     const invoke = (...args: unknown[]) =>
