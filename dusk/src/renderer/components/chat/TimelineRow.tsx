@@ -155,6 +155,7 @@ import { compactionFreedPercent } from './contextBreakdown';
 import { DuskChatLine, DuskChatSpeakers } from './DuskChatSpeaker';
 import { DuskMemberArtifacts } from './DuskMemberArtifacts';
 import { duskReplyAuthorAt } from './duskChatPresentation';
+import { GeneratedImageReference } from './GeneratedImageReference';
 import { renderHighlighted, useChatSearchHighlight } from './highlightQuery';
 import { InboundImageList } from './InboundImageList';
 import { GOAL_FRAME, GoalIcon, NOTICE_BOX, NOTICE_FRAME, NOTICE_ICON } from './injectedVisual';
@@ -3182,12 +3183,16 @@ function ToolRow({ item }: { item: Extract<TimelineItem, { kind: 'tool' }> }) {
       </div>
       {item.generatedImages?.length ? (
         <div data-slot="generated-images" className="mt-2 mb-3 ml-5 grid gap-3">
-          {item.generatedImages.map((path) => (
-            <ReadImagePreview
-              key={path}
-              path={path}
-              fallback={<p className="break-all px-3 py-2 text-xs text-muted-foreground">{path}</p>}
-            />
+          {item.generatedImages.map((path, _, batch) => (
+            <div key={path} className="min-w-0">
+              <ReadImagePreview
+                path={path}
+                fallback={
+                  <p className="break-all px-3 py-2 text-xs text-muted-foreground">{path}</p>
+                }
+              />
+              <GeneratedImageReference path={path} batch={batch} />
+            </div>
           ))}
         </div>
       ) : null}

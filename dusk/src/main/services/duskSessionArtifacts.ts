@@ -34,6 +34,7 @@ function writtenBySession(messages: readonly ProjectedMessage[], cwd: string) {
 }
 
 export function listDuskSessionArtifacts(input: {
+  generatedOnly?: boolean;
   conversationId: string;
   cwd: string;
   imageRoot: string;
@@ -66,7 +67,7 @@ export function listDuskSessionArtifacts(input: {
       addGenerated(message.generatedImages ?? []);
     }
   }
-  for (const file of writtenBySession(messages, cwd)) paths.add(file);
+  if (!input.generatedOnly) for (const file of writtenBySession(messages, cwd)) paths.add(file);
   const result = [];
   for (const candidate of paths) {
     try {

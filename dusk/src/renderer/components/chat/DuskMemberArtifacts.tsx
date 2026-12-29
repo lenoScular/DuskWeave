@@ -7,6 +7,7 @@ import {
   duskFileName,
 } from '@/components/app/DuskFilePreview';
 import { useConversationFilePanel } from '../app/conversationFilePanel';
+import { GeneratedImageReference } from './GeneratedImageReference';
 import { MarkdownLinkContext } from './Markdown';
 
 export function DuskMemberArtifacts({
@@ -23,11 +24,10 @@ export function DuskMemberArtifacts({
   return (
     <section className="mt-2 flex flex-wrap gap-2" aria-label="成员交付物">
       {images.map((path) => (
-        <GeneratedImage
-          key={path}
-          path={path}
-          onOpen={() => setPreview({ kind: 'generated', path })}
-        />
+        <div key={path} className="min-w-0 max-w-full space-y-1">
+          <GeneratedImage path={path} onOpen={() => setPreview({ kind: 'generated', path })} />
+          <GeneratedImageReference path={path} batch={images} />
+        </div>
       ))}
       {scope &&
         files.map((rel) => (

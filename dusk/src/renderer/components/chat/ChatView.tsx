@@ -59,6 +59,7 @@ import { DuskMemberActivity } from './DuskMemberActivity';
 import { DuskTaskStrip } from './DuskTaskStrip';
 import { DuskWritingMode, type WritingChoice } from './DuskWritingMode';
 import { showDuskConversationCover } from './duskChatPresentation';
+import { GeneratedImageContext, type ReferenceTarget } from './GeneratedImageReference';
 import { GoalBar } from './GoalBar';
 import { MarkdownLinkContext } from './Markdown';
 import { MessageQueue } from './MessageQueue';
@@ -396,6 +397,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
   }, [t, skills, projectSkills, chromeCommands, pluginCommands, planAvailable]);
 
   const timelineRef = useRef<MessageTimelineHandle>(null);
+  const imageTarget = useRef<ReferenceTarget>(null);
   const planning =
     !chrome?.displayedParentId &&
     ['planning', 'awaiting_review'].includes(planPhase(chrome?.planState));
@@ -588,8 +590,24 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
       />
     );
 
+  const composerLocked =
+    (chrome.pendingApprovals ?? []).length > 0 ||
+    Boolean(chrome.rewinding || chrome.restoringFiles);
   const body = (
-    <>
+    <GeneratedImageContext.Provider
+      value={
+        project && !chrome.displayedParentId && !chrome.parentWorktreeMissing
+          ? {
+              conversationId: chrome.id,
+              projectId: chrome.projectId,
+              cwd: toolCwd,
+              kind: project.kind,
+              locked: composerLocked,
+              target: imageTarget,
+            }
+          : null
+      }
+    >
       <WorktreeMissingDialog conversationId={chrome.parentId} />
       {!dusk && (
         <CoworkerTabs
@@ -787,6 +805,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
           ) : (
             <Composer
               dusk={Boolean(dusk)}
+              referenceTarget={imageTarget}
               agentCandidates={dusk ? agentCandidates : undefined}
               onSubmitRequest={dusk ? submitDuskRequest : undefined}
               sendDisabled={Boolean(dusk && !chrome.displayedParentId && modelBlockMessage)}
@@ -795,10 +814,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               commands={slashCommands}
               running={running}
               busy={busy}
-              locked={
-                (chrome.pendingApprovals ?? []).length > 0 ||
-                Boolean(chrome.rewinding || chrome.restoringFiles)
-              }
+              locked={composerLocked}
               focusKey={chrome.id}
               pluginPresetId={pluginPresetId}
               planMode={planning}
@@ -994,7 +1010,7 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
           {!dusk && <StatsLine conversationId={chrome.id} cwd={toolCwd} />}
         </div>
       </div>
-    </>
+    </GeneratedImageContext.Provider>
   );
 
   if (dusk) {

@@ -30,6 +30,7 @@ import {
   useEffect,
   useEffectEvent,
   useId,
+  useImperativeHandle,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -75,6 +76,7 @@ import {
   registerComposerSubmitPayload,
 } from './composerMentionBridge';
 import { COMPOSER_DROP_ID } from './dragDrop';
+import type { ReferenceTarget } from './GeneratedImageReference';
 import { applyInjectedDraft } from './injectedDraft';
 import { MentionChip } from './MentionChip';
 import { MentionEditor, type MentionEditorHandle, type MentionEditorState } from './MentionEditor';
@@ -100,6 +102,7 @@ interface ComposerProps {
   running: boolean;
   busy: boolean;
   focusKey?: string;
+  referenceTarget?: React.RefObject<ReferenceTarget | null>;
   /** 当前会话生效的插件预设。侧栏和远程会话不传，挂点收到 null */
   pluginPresetId?: string | null;
   /** 挂载/切会话时是否自动聚焦。移动端/远程桌面（PWA）默认 false，否则一进会话就弹出键盘挡住内容 */
@@ -168,6 +171,7 @@ export function Composer({
   running,
   busy,
   focusKey,
+  referenceTarget,
   pluginPresetId = null,
   autoFocus = !window.electronAPI?.remote,
   enterToSend = !isTouchRemote(),
@@ -265,6 +269,19 @@ export function Composer({
     };
   }, [isolated, t]);
   const editorRef = useRef<MentionEditorHandle>(null);
+  // 绑定本次挂载与会话。A → B → A 后旧读取拿到的句柄也已失效。
+  useImperativeHandle(
+    isolated || !focusKey || locked || submittingRequest ? null : referenceTarget,
+    () => ({
+      conversationId: focusKey ?? '',
+      append(image: AttachedImage) {
+        if (prevFocusKeyRef.current !== focusKey || requestInFlight.current) return;
+        setImages((current) => [...current, image]);
+        editorRef.current?.focus();
+      },
+    }),
+    [focusKey]
+  );
   const composerRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const composingRef = useRef(false);
@@ -386,6 +403,7 @@ export function Composer({
           .map((segment) => (segment.type === 'ui-element' ? segment.imageId : ''))
       );
       setImages(draft?.images ?? []);
+      setImagePreview(null);
       setSlashes(draft?.slashes ?? []);
       setRecipient(draft?.recipient);
       prevFocusKeyRef.current = focusKey;
@@ -947,6 +965,7 @@ export function Composer({
                   <button
                     type="button"
                     onClick={() => setImages((current) => removeComposerImage(current, image))}
+                    aria-label={dusk ? '移除图片附件' : t('Remove')}
                     className="absolute -top-1.5 -right-1.5 rounded-full border bg-background p-0.5 text-muted-foreground shadow-sm transition-opacity hover:text-destructive"
                   >
                     <X className="h-3 w-3" />

@@ -242,6 +242,24 @@ it('临时会话产物只来自本场成功回执和真实磁盘文件，打开�
     await invoke(channel, { ...scratchRequest, operation: 'reveal', id: list.items[1].id })
   ).toMatchObject({ ok: true, kind: 'revealed' });
   expect(mocks.showItemInFolder).toHaveBeenCalledWith(outside);
+  const project = mocks.project;
+  mocks.project = { ...project, kind: 'local', canonicalPath: own };
+  mocks.duskHistory.mockResolvedValue({
+    messages: [{ role: 'toolResult', toolName: 'codemode', generatedImages: [image], content: [] }],
+    duskEntries: [],
+  });
+  const scoped = { ...scratchRequest, id: list.items[0].id };
+  expect(await invoke(channel, { ...scoped, operation: 'read-image' })).toMatchObject({
+    ok: true,
+    kind: 'image',
+  });
+  for (const operation of ['list', 'reveal'])
+    expect(await invoke(channel, { ...scoped, operation })).toMatchObject({ ok: false });
+  mocks.duskHistory.mockResolvedValue({ messages: [], duskEntries: [] });
+  expect(await invoke(channel, { ...scoped, operation: 'read-image' })).toMatchObject({
+    ok: false,
+  });
+  mocks.project = project;
   expect(
     await invoke(channel, { ...scratchRequest, operation: 'reveal', id: outside })
   ).toMatchObject({ ok: false });

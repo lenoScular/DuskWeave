@@ -162,6 +162,27 @@ function scratchWorkspace(conversationId: string, projectId: string) {
   }
 }
 
+function artifactScope(conversationId: string, projectId: string, imageOnly: boolean) {
+  const registry = getSourceAuthorityRegistry();
+  const project = registry?.project(projectId);
+  if (project?.kind === 'scratch') return scratchWorkspace(conversationId, projectId);
+  const conversation = registry?.conversation(conversationId);
+  if (
+    !imageOnly ||
+    !project ||
+    project.state !== 'active' ||
+    (project.kind && project.kind !== 'local') ||
+    !conversation ||
+    conversation.bot ||
+    conversation.lifecycle === 'ended' ||
+    conversation.projectId !== projectId ||
+    conversation.kind !== 'root'
+  )
+    return null;
+  const cwd = resolveLocalCwdForBrowser(conversationId);
+  return cwd ? { cwd, conversation } : null;
+}
+
 function resolveLocalCwd(conversationId: string, projectId: string): string | null {
   const project = getSourceAuthorityRegistry()?.project(projectId);
   if (project?.kind === 'ssh') return null;
@@ -327,7 +348,8 @@ export function registerFilesWorkspaceHandlers(): void {
       )
         return { ok: false, error: 'unavailable' };
       const { conversationId, projectId } = parsed;
-      const scratch = scratchWorkspace(conversationId, projectId);
+      const imageOnly = operation === 'read-image';
+      const scratch = artifactScope(conversationId, projectId, imageOnly);
       if (scratch?.conversation.kind !== 'root') return { ok: false, error: 'unavailable' };
       const { sessionFile } = scratch.conversation;
       const history = sessionFile
@@ -337,7 +359,7 @@ export function registerFilesWorkspaceHandlers(): void {
           )
         : null;
       // 读取历史期间可能删除、移动会话或替换会话文件，重新确认当前身份。
-      const current = scratchWorkspace(conversationId, projectId);
+      const current = artifactScope(conversationId, projectId, imageOnly);
       if (
         !current ||
         current.conversation.sessionFile !== sessionFile ||
@@ -349,6 +371,7 @@ export function registerFilesWorkspaceHandlers(): void {
             conversationId,
             cwd: current.cwd,
             imageRoot: path.join(realpathSync(os.homedir()), '.pi', 'scratch'),
+            generatedOnly: getSourceAuthorityRegistry()?.project(projectId)?.kind !== 'scratch',
             ...history,
           })
         : [];
