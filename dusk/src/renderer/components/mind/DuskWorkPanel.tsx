@@ -14,6 +14,7 @@ import { taskJobLabel } from '../chat/duskTaskRows';
 import { Markdown } from '../chat/Markdown';
 import { type ReadingActions, ReadingLinks } from './ManuscriptReader';
 import { readingList } from './manuscript';
+import { TeamMemoryPanel } from './TeamMemoryPanel';
 import { WorkState } from './WorkState';
 
 export function DuskWorkPanel({
@@ -31,15 +32,56 @@ export function DuskWorkPanel({
 }) {
   const flows = useMemo(() => latestFlows(entries ?? []), [entries]);
   const [selected, setSelected] = useState(memory.work);
+  const [team, setTeam] = useState(false);
   const current = flows.find((e) => e.flow.runId === selected?.run) ?? flows[0];
-  const notes = <WorkState id={id} onMemory={onMemory} />;
-  if (!current) return notes;
+  const goals = !current || selected?.notes;
+  const tabs = (
+    <div className="dm px-4 pt-4">
+      <div className="dm-tabs">
+        {current && (
+          <button
+            type="button"
+            aria-pressed={!goals && !team}
+            onClick={() => select(current.flow.runId, false, focus?.memberId)}
+          >
+            <GitFork />
+            分工进度
+          </button>
+        )}
+        <button
+          type="button"
+          aria-pressed={!!goals && !team}
+          onClick={() =>
+            current ? select(current.flow.runId, true, focus?.memberId) : setTeam(false)
+          }
+        >
+          目标与笔记
+        </button>
+        <button type="button" aria-pressed={team} onClick={() => setTeam(true)}>
+          协作记忆
+        </button>
+      </div>
+    </div>
+  );
+  const notes = goals && (
+    <div hidden={team}>
+      <WorkState id={id} onMemory={onMemory} />
+    </div>
+  );
+  const records = team && <TeamMemoryPanel key={id} id={id} run={current?.flow.runId} />;
+  if (!current)
+    return (
+      <>
+        {tabs}
+        {notes}
+        {records}
+      </>
+    );
   const { runId, phase, jobs } = current.flow;
   const waiting = jobs.filter((j) => !j.optional && ['waiting', 'running'].includes(j.status));
   const focus = jobs.find((j) => j.memberId === selected?.member) ?? waiting[0] ?? jobs[0];
   const chapters = readingList(entries ?? [], runId);
   const chapter = chapters.find((c) => c.member === focus?.memberId);
-  const goals = selected?.notes ?? false;
   const finished = current.stage === 'review' || current.stage === 'error';
   const evidence = (entries ?? []).flatMap((e) =>
     e.kind === 'dusk-cluster-note' && e.flow?.runId === runId && e.proof
@@ -50,34 +92,17 @@ export function DuskWorkPanel({
   const delivered =
     finished && phase === 'accepted' && (lead?.kind === 'lead_pass' || lead?.kind === 'manual');
   function select(run: string, notes: boolean, member?: string) {
+    setTeam(false);
     const next = { run, notes, member };
     memory.work = next;
     setSelected(next);
   }
   return (
     <>
-      <div className="dm px-4 pt-4">
-        <div className="dm-tabs">
-          <button
-            type="button"
-            aria-pressed={!goals}
-            onClick={() => select(runId, false, focus?.memberId)}
-          >
-            <GitFork />
-            分工进度
-          </button>
-          <button
-            type="button"
-            aria-pressed={goals}
-            onClick={() => select(runId, true, focus?.memberId)}
-          >
-            目标与笔记
-          </button>
-        </div>
-      </div>
-      {goals ? (
-        notes
-      ) : (
+      {tabs}
+      {notes}
+      {records}
+      {!team && !goals && (
         <section className="dm dm-work p-4" aria-label="分工进度">
           {flows.length > 1 && (
             <select
