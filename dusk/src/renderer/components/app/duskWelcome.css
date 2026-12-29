@@ -163,15 +163,11 @@
   padding: 16px 8px 0;
   border-top: 1px solid color-mix(in srgb, var(--dusk-line) 65%, transparent);
 }
-.dusk-start-footer > span {
-  display: grid;
+.dusk-start-footer > img {
+  flex: none;
   width: 32px;
   height: 32px;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--dusk-raised);
-  color: var(--dusk-muted);
-  font-size: 12px;
+  object-fit: contain;
 }
 
 /* 左下角一键更新：跟在「本地工作区」右侧，有新版本时用主题强调色点亮 */

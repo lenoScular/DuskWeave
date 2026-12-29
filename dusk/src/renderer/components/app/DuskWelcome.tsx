@@ -43,6 +43,7 @@ import {
   sessionOrderKey,
   writeSidebarOrder,
 } from '@/stores/settings/sidebarOrderStorage';
+import owl from '../../../../build/icons/64x64.png';
 import { DuskActivityToggle } from './DuskConversationActivity';
 import { type DuskConfigTab, DuskModels } from './DuskModels';
 import { DuskRecentBar } from './DuskRecentBar';
@@ -541,7 +542,7 @@ export function DuskWelcome({ chromeKind, ready = true }: DuskWelcomeProps) {
           </button>
         </div>
         <div className="dusk-start-footer">
-          <span aria-hidden="true">暮</span>
+          <img src={owl} width={32} height={32} alt="暮色夜枭" draggable={false} />
           <div className="min-w-0 truncate">本地工作区</div>
           <div className="dusk-footer-update">
             <UpdateButton className="dusk-history-tool" />
