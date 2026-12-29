@@ -39,6 +39,10 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
   const glassComposer = theme === 'light';
   const invited = session.party.map((id) => parties.find((party) => party.id === id)!).filter(Boolean);
   const [hideMentions, setHideMentions] = useState(false);
+  const {sessions,selectSession}=useWorkspace();
+  const [writing,setWriting]=useState('auto');
+  const [config,setConfig]=useState('');
+  const [choices,setChoices]=useState<Record<string,string>>({});
   const [params] = useSearchParams();
   const { state } = useLocation();
   const [activity, setActivity] = useState<{ sessionId: string; tab: ActivityTab } | null>(() => {
@@ -52,6 +56,7 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
     initialActivity === 'files' || initialActivity === 'design' ? 520 : undefined
   );
   const [designOpen, setDesignOpen] = useState(initialDesignOpen);
+  const [fileOpen, setFileOpen] = useState(0);
   const drag = useRef<{ x: number; width: number }>();
   const layout = useRef<HTMLDivElement>(null);
 
@@ -95,7 +100,8 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
   const direct = named;
   const partialMention = draft.match(/^[@＠]([^\s，：:,]*)$/u)?.[1];
   const suggestions = !hideMentions && partialMention !== undefined ? invited.filter((party) => party.name.includes(partialMention)) : [];
-  const recipient = direct ?? leader ?? (invited.length === 1 ? invited[0] : undefined);
+  const assigned=invited.find(p=>p.kind==='cluster'&&p.id===writing);
+  const recipient = direct ?? assigned ?? leader ?? (invited.length === 1 ? invited[0] : undefined);
   const content = mention && named ? draft.trim().replace(/^[@＠][^\s，：:,]+[\s，：:,]*/u, '') : draft.trim();
   const messages = showImageExample && session.id === 'bridge' ? [...imageExample, ...session.messages.filter((message) => !message.taskId)] : session.messages;
   const previousImage = messages.slice().reverse().find((message) => message.image || message.attachment);
@@ -112,6 +118,7 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
 
   useEffect(() => {
     setHideMentions(false);
+    setWriting('auto');setConfig('');
     setRemoving('');
     setImageNotice('');
     setAttachmentError('');
@@ -173,15 +180,15 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
       return;
     }
     pendingScroll.current = true;
-    if ((effectiveMode === 'task' || effectiveMode === 'design') && recipient) {
-      dispatch(content, recipient, effectiveMode, direct ? '直接指派' : leader ? '会话主控' : '唯一在场对象', draftImage);
+    if ((direct || writing!=='direct') && (effectiveMode === 'task' || effectiveMode === 'design'||assigned) && recipient) {
+      dispatch(content, recipient, effectiveMode==='design'?'design':'task', direct ? '直接指派' : assigned?'分工协作':leader ? '会话主控' : '唯一在场对象', draftImage);
       setDraft('');
       setDraftImage();
     } else if (send(content, recipient?.id ?? '', false, draftImage)) {
       setDraft('');
       setDraftImage();
     }
-    setAttachmentError('');
+    setAttachmentError('');setWriting('auto');
   }
 
   if (!hasSession) {
@@ -224,6 +231,10 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
             <span className="icon-[lucide--pencil] size-3.5 shrink-0 text-quiet" aria-hidden="true" />
           </button>
         </div>
+        <nav aria-label="最近打开" className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto text-xs">
+          {sessions.slice(0,6).map(s=><button className={`max-w-36 shrink-0 truncate rounded-lg px-3 py-1.5 ${s.id===session.id?'bg-raised text-primary':'text-muted hover:bg-raised'}`} aria-pressed={s.id===session.id} key={s.id} onClick={()=>selectSession(s.id)}>{s.name}</button>)}
+          <Link className="shrink-0 text-quiet" to="/writing-tab-list">全部标签</Link>
+        </nav>
         <ActivityToggle
           id={activityId}
           open={Boolean(activeTab)}
@@ -248,6 +259,16 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
                 <span className="h-px flex-1 bg-line/65" />
               </div>
               <div className="space-y-6">
+                {session.id === 'bridge' && !showImageExample && folder && (
+                  <div className="flex items-center gap-3">
+                    <PartyStamp party={parties.find((party) => party.id === 'yun')!} />
+                    <div><strong>云深</strong><span className="ml-2 text-xs text-muted">传奇 · 会话主控</span>
+                      <p className="mt-1 text-muted">上次约定的验收项已整理到 <button type="button" className="text-primary underline underline-offset-4" onClick={() => {
+                        setActivity({ sessionId: session.id, tab: 'files' }); setPaneWidth(520); setFileOpen((v) => v + 1);
+                      }}>docs/交付说明.md</button>。</p>
+                    </div>
+                  </div>
+                )}
                 {messages.map((message, index) => {
                   const removedAuthor = removedLegends[message.author];
                   const author = parties.find((party) => party.id === message.author) ?? removedAuthor;
@@ -377,6 +398,7 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
               </button>
               <input ref={attachmentPicker} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="选择图片文件" onChange={(event) => { void upload(event.target.files?.[0]); event.target.value = ''; }} />
               <div className="ml-auto flex min-w-0 items-center gap-1">
+                <select aria-label="协作方式" className="max-w-28 rounded-lg px-2 py-1 text-xs text-muted" value={writing} onChange={e=>setWriting(e.target.value)}><option value="auto">自动</option><option value="direct">直接写</option>{invited.filter(p=>p.kind==='cluster').map(p=><option key={p.id} value={p.id}>分工 · {p.name}</option>)}</select>
                 <ComposerModel key={session.id} startOpen={showModelMenu} options={chatOptions} selected={model} level={level} pick={chooseChatModel} setLevel={(value) => { if (model) chooseReasoning(model, value); }} />
                 <ComposerContext key={session.id} messageCount={messages.length} example={session.id === 'bridge'} />
               </div>
@@ -426,7 +448,7 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
           ) : activeTab === 'design' ? (
             <ConversationDesignTab onOpen={() => setDesignOpen(true)} />
           ) : activeTab === 'files' ? (
-            <ConversationFilesTab />
+            <ConversationFilesTab key={fileOpen} />
           ) : activeTab === 'browser' ? (
             <BrowserMock />
           ) : activeTab === 'emulator' ? (
@@ -461,10 +483,18 @@ export function Conversation({ showImageExample = false, showModelMenu = false, 
                             <div className="truncate font-medium">{party.name}</div>
                             <p className="mt-1 truncate text-xs text-quiet">{party.kind === 'legend' ? (party.id === leader?.id ? '传奇 · 会话主控' : '传奇 · 独立发言') : `集群 · ${party.members[0]?.name ?? '代表'}代为发言`}</p>
                           </div>
+                          <button type="button" aria-label={`${party.name} 独立用模`} className="shrink-0 rounded-md px-1 text-xs text-primary hover:bg-raised" onClick={()=>setConfig(config===party.id?'':party.id)}>模型</button>
                           <button type="button" aria-label={`移出${party.name}`} onClick={() => setRemoving(removing === party.id ? '' : party.id)} className="grid size-7 shrink-0 place-items-center rounded-control text-quiet hover:bg-raised hover:text-surface-foreground">
                             <span className="icon-[lucide--ellipsis] size-4" aria-hidden="true" />
                           </button>
                         </div>
+                        {config===party.id&&<section className="my-2 rounded-xl bg-raised p-3 text-xs"><b>独立用模 · 本会话</b>
+                        {(party.kind==='cluster'?['代表','成员默认',...party.members.slice(1).map(m=>m.name)]:['独立模型']).map(label=>{
+                          const key=`${session.id}/${party.id}/${label}`;
+                          return <div key={label} className="mt-2 flex items-center gap-2"><span className="w-14 shrink-0 truncate">{label}</span>
+                          <select className="min-w-0 flex-1" aria-label={`${label}模型`} value={choices[key]??''} onChange={e=>setChoices({...choices,[key]:e.target.value})}><option value="">沿用默认</option>{chatOptions.map(o=><option key={o.key} value={o.key}>{o.name}</option>)}</select>
+                          <select aria-label={`${label}思考`} value={choices[key+'level']??'默认'} onChange={e=>setChoices({...choices,[key+'level']:e.target.value})}>{['默认','低','中','高','极高'].map(l=><option key={l}>{l}</option>)}</select></div>;
+                        })}</section>}
                         {removing === party.id && (
                           <button type="button" onClick={() => { remove(party.id); setRemoving(''); }} className="ml-12 mt-1 rounded-control bg-raised px-2 py-1 text-xs text-rose hover:text-surface-foreground">移出当前会话</button>
                         )}

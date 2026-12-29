@@ -2,9 +2,9 @@
 	"version": 1,
 	"type": "vetta-design",
 	"canvas": {
-		"zoom": 0.05,
-		"x": 1328.8449061113433,
-		"y": 457.87688649408165
+		"zoom": 0.814050990089421,
+		"x": -5238.80781377241,
+		"y": -3307.903154758263
 	},
 	"frames": [
 		{
@@ -33,6 +33,34 @@
 				"width": 1440,
 				"height": 900,
 				"title": "基础配置 · 电脑操控"
+			}
+		},
+		{
+			"id": "context-fixed",
+			"file": "frames/context-fixed.tsx",
+			"x": 36360,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "现状 · 上下文分析 / 固定提示词",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "现状 · 上下文分析 / 固定提示词"
+			}
+		},
+		{
+			"id": "context-map",
+			"file": "frames/context-map.tsx",
+			"x": 34840,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "现状 · 上下文分析 / 窗口占用",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "现状 · 上下文分析 / 窗口占用"
 			}
 		},
 		{
@@ -190,6 +218,202 @@
 			}
 		},
 		{
+			"id": "mind-busy",
+			"file": "frames/mind-busy.tsx",
+			"x": 4560,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02D · 回复中 / 排队与取消",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02D · 回复中 / 排队与取消"
+			}
+		},
+		{
+			"id": "mind-changes",
+			"file": "frames/mind-changes.tsx",
+			"x": 3040,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 01B · 工作笔记 / 修改确认",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 01B · 工作笔记 / 修改确认"
+			}
+		},
+		{
+			"id": "mind-cold",
+			"file": "frames/mind-cold.tsx",
+			"x": 3040,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02C · 休眠 / 唤醒并压缩",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02C · 休眠 / 唤醒并压缩"
+			}
+		},
+		{
+			"id": "mind-dream",
+			"file": "frames/mind-dream.tsx",
+			"x": 7600,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 04A · 做梦与记忆整理",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 04A · 做梦与记忆整理"
+			}
+		},
+		{
+			"id": "mind-error",
+			"file": "frames/mind-error.tsx",
+			"x": 6080,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02E · 唤醒失败 / 保留原文",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02E · 唤醒失败 / 保留原文"
+			}
+		},
+		{
+			"id": "mind-library",
+			"file": "frames/mind-library.tsx",
+			"x": 7600,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 04C · 版本库 / 恢复副本",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 04C · 版本库 / 恢复副本"
+			}
+		},
+		{
+			"id": "mind-quote",
+			"file": "frames/mind-quote.tsx",
+			"x": 6080,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 03B · 引用待发送 / 移除",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 03B · 引用待发送 / 移除"
+			}
+		},
+		{
+			"id": "mind-recall",
+			"file": "frames/mind-recall.tsx",
+			"x": 6080,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 03A · 按编号召回原文",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 03A · 按编号召回原文"
+			}
+		},
+		{
+			"id": "mind-review",
+			"file": "frames/mind-review.tsx",
+			"x": 7600,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 04B · 记忆草稿 / 证据与冲突",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 04B · 记忆草稿 / 证据与冲突"
+			}
+		},
+		{
+			"id": "mind-segments",
+			"file": "frames/mind-segments.tsx",
+			"x": 4560,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02A · 自主分段压缩",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02A · 自主分段压缩"
+			}
+		},
+		{
+			"id": "mind-sources",
+			"file": "frames/mind-sources.tsx",
+			"x": 6080,
+			"y": 4080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02G · 来源图 / 项目历史",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02G · 来源图 / 项目历史"
+			}
+		},
+		{
+			"id": "mind-summary",
+			"file": "frames/mind-summary.tsx",
+			"x": 4560,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02B · 摘要 / 回查依据",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02B · 摘要 / 回查依据"
+			}
+		},
+		{
+			"id": "mind-trace",
+			"file": "frames/mind-trace.tsx",
+			"x": 4560,
+			"y": 4080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 02F · 来源图 / 摘要与原文",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 02F · 来源图 / 摘要与原文"
+			}
+		},
+		{
+			"id": "mind-work",
+			"file": "frames/mind-work.tsx",
+			"x": 3040,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "提案 01A · 独立工作状态",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "提案 01A · 独立工作状态"
+			}
+		},
+		{
 			"id": "models",
 			"file": "frames/models.tsx",
 			"x": 16720,
@@ -215,6 +439,34 @@
 				"width": 1440,
 				"height": 900,
 				"title": "名册 · 集群与传奇"
+			}
+		},
+		{
+			"id": "session-design",
+			"file": "frames/session-design.tsx",
+			"x": 33320,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "会话 · 设计画布分栏",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "会话 · 设计画布分栏"
+			}
+		},
+		{
+			"id": "session-files",
+			"file": "frames/session-files.tsx",
+			"x": 31840,
+			"y": 0,
+			"width": 1440,
+			"height": 900,
+			"title": "会话 · 文件与 Markdown 预览",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "会话 · 文件与 Markdown 预览"
 			}
 		},
 		{
@@ -302,31 +554,143 @@
 			}
 		},
 		{
-			"id": "session-files",
-			"file": "frames/session-files.tsx",
-			"x": 31840,
-			"y": 0,
+			"id": "writing-artwork",
+			"file": "frames/writing-artwork.tsx",
+			"x": 10640,
+			"y": 2080,
 			"width": 1440,
 			"height": 900,
-			"title": "会话 · 文件与 Markdown 预览",
+			"title": "02A · 另一个项目 / 画布缩放",
 			"meta": {
 				"width": 1440,
 				"height": 900,
-				"title": "会话 · 文件与 Markdown 预览"
+				"title": "02A · 另一个项目 / 画布缩放"
 			}
 		},
 		{
-			"id": "session-design",
-			"file": "frames/session-design.tsx",
-			"x": 33320,
-			"y": 0,
+			"id": "writing-compare",
+			"file": "frames/writing-compare.tsx",
+			"x": 10640,
+			"y": 4080,
 			"width": 1440,
 			"height": 900,
-			"title": "会话 · 设计画布分栏",
+			"title": "04 · 协作机制对照 / 谁必须等",
 			"meta": {
 				"width": 1440,
 				"height": 900,
-				"title": "会话 · 设计画布分栏"
+				"title": "04 · 协作机制对照 / 谁必须等"
+			}
+		},
+		{
+			"id": "writing-delivery",
+			"file": "frames/writing-delivery.tsx",
+			"x": 13680,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "03C · 验收与复核 / 整稿交付",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "03C · 验收与复核 / 整稿交付"
+			}
+		},
+		{
+			"id": "writing-direct",
+			"file": "frames/writing-direct.tsx",
+			"x": 12160,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "02B · 右栏收起 / 短文直写",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "02B · 右栏收起 / 短文直写"
+			}
+		},
+		{
+			"id": "writing-parallel",
+			"file": "frames/writing-parallel.tsx",
+			"x": 10640,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "03A · 长文分工 / 谁在等谁",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "03A · 长文分工 / 谁在等谁"
+			}
+		},
+		{
+			"id": "writing-read",
+			"file": "frames/writing-read.tsx",
+			"x": 10640,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "01A · 最近打开 / 读稿",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "01A · 最近打开 / 读稿"
+			}
+		},
+		{
+			"id": "writing-return",
+			"file": "frames/writing-return.tsx",
+			"x": 13680,
+			"y": 2080,
+			"width": 1440,
+			"height": 900,
+			"title": "02C · 切回原稿 / 深色与阅读位置",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "02C · 切回原稿 / 深色与阅读位置"
+			}
+		},
+		{
+			"id": "writing-revision",
+			"file": "frames/writing-revision.tsx",
+			"x": 12160,
+			"y": 3080,
+			"width": 1440,
+			"height": 900,
+			"title": "03B · 发现冲突 / 只改一句",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "03B · 发现冲突 / 只改一句"
+			}
+		},
+		{
+			"id": "writing-tab-list",
+			"file": "frames/writing-tab-list.tsx",
+			"x": 13680,
+			"y": 1080,
+			"width": 1100,
+			"height": 800,
+			"title": "01C · 窄窗口 / 跨项目查找",
+			"meta": {
+				"width": 1100,
+				"height": 800,
+				"title": "01C · 窄窗口 / 跨项目查找"
+			}
+		},
+		{
+			"id": "writing-tab-menu",
+			"file": "frames/writing-tab-menu.tsx",
+			"x": 12160,
+			"y": 1080,
+			"width": 1440,
+			"height": 900,
+			"title": "01B · 右键管理 / 不切会话",
+			"meta": {
+				"width": 1440,
+				"height": 900,
+				"title": "01B · 右键管理 / 不切会话"
 			}
 		}
 	],

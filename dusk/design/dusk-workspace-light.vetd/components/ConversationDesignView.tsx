@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CanvasViewport } from './CanvasViewport';
+import { Link } from 'react-router';
 
 const versions = ['当前 · 交付说明页', '版本 3 · 空状态', '版本 2 · 列表密度'];
 
@@ -14,6 +15,7 @@ export function ConversationDesignView({ onBack }: { onBack: () => void }) {
         <button type="button" className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-raised">重新载入</button>
         <button type="button" onClick={onBack} className="shrink-0 rounded-md px-2 py-1 text-xs text-muted hover:bg-raised">返回列表</button>
       </div>
+      <details className="border-b border-line px-4 py-2 text-xs"><summary className="cursor-pointer">设计验收 · 1 条定点批注</summary><p className="my-2 text-muted">交付说明 · 设计集群 · 拾径　/　空状态按钮</p><Link to="/design-preview" className="text-primary">打开批注、修订版和验收记录 →</Link></details>
       <div className="relative min-h-0 flex-1">
         {mode === 'design' ? (
           <CanvasViewport interactive={false}>

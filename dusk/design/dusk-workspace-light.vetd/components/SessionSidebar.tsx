@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router';
 import type { FolderSpace, Session } from './demo';
 import { SessionActions, type HistoryAction } from './SessionHistoryActions';
@@ -16,9 +17,45 @@ export function SessionSidebar({ folders, expanded, sessions, active, query, set
   returnTo: string;
 }) {
   const term = query.trim().toLocaleLowerCase();
+  // 仅在原型里预演同组拖放；不写入真实项目顺序。
+  const [orders, setOrders] = useState<Record<string, string[]>>({});
+  const [drag, setDrag] = useState<{ group: string; id: string; over?: string; after?: boolean }>();
+  function ordered<T extends { id: string }>(group: string, rows: T[]) {
+    const order = orders[group] ?? [];
+    return [...rows].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+  }
+  function sortable(group: string, rows: { id: string }[], id: string) {
+    if (term || rows.length < 2) return {};
+    const ids = rows.map((item) => item.id);
+    function move(from: string, at: number) {
+      const next = ids.filter((v) => v !== from);
+      next.splice(Math.max(0, at), 0, from);
+      setOrders({ ...orders, [group]: next });
+    }
+    return {
+      draggable: true, 'aria-keyshortcuts': 'Alt+ArrowUp Alt+ArrowDown',
+      style: { cursor: 'grab', opacity: drag?.id === id ? .45 : 1, boxShadow: drag?.over === id && drag.group === group ? `inset 0 ${drag.after ? -2 : 2}px var(--color-primary)` : '' },
+      onKeyDown: (e: React.KeyboardEvent) => {
+        if (!e.altKey || !['ArrowUp', 'ArrowDown'].includes(e.key)) return;
+        e.preventDefault(); move(id, ids.indexOf(id) + (e.key === 'ArrowUp' ? -1 : 1));
+      },
+      onDragStart: (e: React.DragEvent) => { e.dataTransfer.effectAllowed = 'move'; setDrag({ group, id }); },
+      onDragOver: (e: React.DragEvent) => {
+        if (drag?.group !== group || drag.id === id) return;
+        e.preventDefault(); const rect = e.currentTarget.getBoundingClientRect();
+        setDrag({ ...drag, over: id, after: e.clientY > rect.top + rect.height / 2 });
+      },
+      onDragEnd: () => setDrag(undefined),
+      onDrop: (e: React.DragEvent) => {
+        if (drag?.group !== group || drag.over !== id) return;
+        e.preventDefault(); move(drag.id, ids.filter((v) => v !== drag.id).indexOf(id) + Number(drag.after)); setDrag(undefined);
+      },
+    };
+  }
+  const projects = ordered('projects', folders);
   const matches = (session: Session) => !term || [session.name, ...session.messages.map((message) => message.text)].some((value) => value.toLocaleLowerCase().includes(term));
   const loose = sessions.filter((session) => session.folderId === null && matches(session));
-  const byProject = folders.map((folder) => {
+  const byProject = projects.map((folder) => {
     const entries = sessions.filter((session) => session.folderId === folder.id);
     const nameMatches = `${folder.name} ${folder.path}`.toLocaleLowerCase().includes(term);
     return { folder, entries: nameMatches ? entries : entries.filter(matches), total: entries.length, nameMatches };
@@ -26,9 +63,11 @@ export function SessionSidebar({ folders, expanded, sessions, active, query, set
   const utility = 'grid size-7 shrink-0 place-items-center rounded-control text-quiet hover:bg-raised hover:text-primary';
 
   function sessionRows(entries: Session[]) {
-    return entries.map((entry) => (
+    const group = entries[0]?.folderId ?? 'temporary';
+    const rows = ordered(group, entries);
+    return rows.map((entry) => (
       <li key={entry.id} className={`flex min-w-0 items-center rounded-control pr-0.5 ${active === entry.id ? 'bg-raised text-surface-foreground' : 'text-muted hover:bg-panel focus-within:bg-panel'}`}>
-        <button type="button" onClick={() => onSelect(entry.id)} aria-current={active === entry.id ? 'true' : undefined} className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-control py-1.5 pl-1.5 text-left">
+        <button type="button" {...sortable(group, rows, entry.id)} onClick={() => onSelect(entry.id)} aria-current={active === entry.id ? 'true' : undefined} className="flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-control py-1.5 pl-1.5 text-left">
           <span className="icon-[lucide--message-square] size-3.5 shrink-0 text-quiet" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate" title={entry.name}>{entry.name}</span>
           {entry.when && entry.when !== '当前' && <span className="shrink-0 text-xs text-quiet">{entry.when}</span>}
@@ -70,7 +109,7 @@ export function SessionSidebar({ folders, expanded, sessions, active, query, set
             return (
               <li key={folder.id}>
                 <div className="flex items-center gap-0.5">
-                  <button type="button" onClick={() => onToggle(folder.id)} disabled={Boolean(term)} aria-expanded={open} aria-controls={`project-sessions-${folder.id}`} title={folder.path} className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-control px-1.5 text-left hover:bg-panel">
+                  <button type="button" {...sortable('projects', projects, folder.id)} onClick={() => onToggle(folder.id)} disabled={Boolean(term)} aria-expanded={open} aria-controls={`project-sessions-${folder.id}`} title={folder.path} className="flex min-h-9 min-w-0 flex-1 items-center gap-1 rounded-control px-1.5 text-left hover:bg-panel">
                     <span className={`${open ? 'icon-[lucide--chevron-down]' : 'icon-[lucide--chevron-right]'} size-3.5 shrink-0 text-quiet`} aria-hidden="true" />
                     <span className={`${open ? 'icon-[lucide--folder-open]' : 'icon-[lucide--folder]'} size-4 shrink-0 text-primary`} aria-hidden="true" />
                     <span className="min-w-0 flex-1 truncate font-semibold">{folder.name}</span>

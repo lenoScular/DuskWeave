@@ -32,7 +32,7 @@ export const initialFolders: FolderSpace[] = [
   { id: 'dusk', name: 'LostInDeepCloud', path: '~/xc/LostInDeepCloud' },
   { id: 'forest', name: '林地视觉', path: '~/设计/林地视觉' },
 ];
-export type ModelConfig = { id: string; name: string; protocol: 'compatible' | 'local'; endpoint: string; identifier: string; verified: boolean; enabled: ChatModel[] };
+export type ModelConfig = { id: string; name: string; protocol: 'compatible' | 'local' | 'openai' | 'gemini'; endpoint: string; identifier: string; verified: boolean; enabled: ChatModel[]; active?: boolean; catalog?: ChatModel[] };
 
 export const initialModels: ModelConfig[] = [
   { id: 'daily', name: '日常对话', protocol: 'compatible', endpoint: 'https://api.example.com/v1', identifier: 'gpt-5-mini', verified: true, enabled: upstreamCatalog.slice(0, 2) },

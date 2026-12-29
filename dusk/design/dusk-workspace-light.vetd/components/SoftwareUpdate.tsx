@@ -1,13 +1,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import owl from '../assets/night-owl.png';
 
 type Stage = 'checking' | 'available' | 'downloading' | 'verifying' | 'ready' | 'latest' | 'error' | 'manual';
 
-const installed = '0.3.40';
-const nextVersion = '0.3.41';
-const packageSize = 190.5;
+const installed = '0.3.54';
+const nextVersion = '0.3.55';
+const packageSize = 191.6;
 const releaseNotes = [
-  ['更新留在应用内', '个人开发签名版本可尝试在暮色内下载更新，不再直接打开浏览器。'],
-  ['安装失败时给出下一步', '如果签名校验不通过，保留清晰的提示，让你决定是否手动安装。'],
+  ['模型目录分栏', '新获取的模型留在可选区，筛选后可以批量加入已选。'],
+  ['行内设置默认模型', '对话和生图服务都可在已选列表中直接设置默认模型。'],
 ];
 
 const stageCopy = {
@@ -102,7 +103,7 @@ export function SoftwareUpdate({ preview }: { preview?: string }) {
           </button>
           <div className="flex items-start gap-3.5 pr-7">
             <span className={`grid size-11 shrink-0 place-items-center rounded-control ${stage === 'error' || stage === 'manual' ? 'bg-clay text-rose' : stage === 'ready' || stage === 'latest' ? 'bg-pine text-cool' : 'bg-raised text-primary'}`} aria-hidden="true">
-              <span className={`${icon} size-5`} />
+              {stage === 'available' ? <img src={owl} alt="" className="size-11" /> : <span className={`${icon} size-5`} />}
             </span>
             <div>
               <p className="text-xs font-semibold tracking-wide text-quiet">软件更新</p>

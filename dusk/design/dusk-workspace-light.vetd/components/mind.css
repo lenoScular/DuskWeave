@@ -1,0 +1,67 @@
+/* 「桥边初会」的下一版画板。样式只在提案内生效，延用工作台深浅色令牌。 */
+.mind {
+  --rim: color-mix(in srgb,var(--color-line) 64%,transparent);
+  --sheet: color-mix(in srgb,var(--color-panel) 84%,transparent);
+  --faint: color-mix(in srgb,var(--color-raised) 58%,transparent);
+  --tint: color-mix(in srgb,var(--color-primary) 9%,var(--color-panel));
+  --ok: #137468;
+  --ink: var(--color-surface-foreground);
+  --sub: var(--color-muted);
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  line-height: 1.55;
+}
+[data-theme=dark] .mind { --ok: #92d8ca; }
+.mind svg { flex: none; stroke-width: 1.75; }
+.mind :where(button, a, select) { -webkit-tap-highlight-color: transparent; }
+.mind button:disabled { cursor: not-allowed; opacity: .56; }
+.mind button:focus-visible, .mind select:focus-visible { outline-offset: 1px; }
+.mind h2, .mind h3 { font-weight: 600; }
+.mind .caption { font-size: 12px; color: var(--sub); line-height: 1.65; }
+.mind .inline, .mind .btn, .mind .action, .mind .tag, .mind .ref, .mind .icon-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; white-space: nowrap;
+}
+.mind .btn, .mind .action {
+  min-height: 34px; padding: 0 13px; font-size: 13px; font-weight: 500;
+  border: 1px solid var(--rim); background: var(--sheet); color: var(--sub); border-radius: 10px;
+}
+.mind .action { background: var(--color-primary); color: var(--color-primary-foreground); border-color: transparent; font-weight: 600; }
+.mind .action:not(:disabled):hover { background: color-mix(in srgb,var(--color-primary) 88%,var(--ink)); }
+.mind .btn:not(:disabled):hover, .mind .btn[aria-pressed=true] { border-color: var(--color-primary); color: var(--color-primary); background: var(--tint); }
+.mind .inline { font-size: 12px; color: var(--color-primary); font-weight: 500; }
+.mind .inline:hover, .mind button.ref:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mind .icon-btn { width: 30px; height: 30px; flex: none; border-radius: 9px; color: var(--sub); }
+.mind .icon-btn:hover, .mind .icon-btn[aria-pressed=true] { color: var(--color-primary); background: var(--color-raised); }
+.mind .ref { font: 500 11px/1.6 ui-monospace, Menlo, monospace; color: var(--color-primary); background: var(--tint); border-radius: 5px; padding: 1px 5px; }
+.mind .tag { font-size: 11px; font-weight: 500; line-height: 1.8; padding: 1px 8px; border-radius: 6px; background: var(--color-raised); color: var(--color-primary); }
+.mind .tag.ready { background: color-mix(in srgb,var(--ok) 9%,var(--color-panel)); color: var(--ok); }
+.mind .tag.warn { background: var(--color-bark); color: var(--color-pollen); }
+.mind .tag.soft { background: var(--color-thicket); color: var(--color-iris); }
+.mind .tag.neutral { background: var(--faint); color: var(--sub); }
+.mind .paper { border: 1px solid var(--rim); border-radius: 15px; background: var(--sheet); }
+.mind .group-tabs { display: flex; gap: 3px; padding: 3px; border-radius: 11px; background: var(--color-raised); width: fit-content; }
+.mind .group-tabs button { color: var(--sub); padding: 6px 14px; font-size: 13px; font-weight: 500; border-radius: 9px; display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; }
+.mind .group-tabs button[aria-pressed=true] { background: var(--color-panel); color: var(--ink); box-shadow: 0 1px 4px #15265c16; font-weight: 600; }
+.mind .entry { border: 1px solid var(--rim); background: var(--color-panel); padding: 8px 11px; border-radius: 10px; font-size: 13px; min-width: 0; }
+.mind .entry:focus-within { border-color: var(--color-primary); outline: 2px solid var(--tint); outline-offset: 0; }
+.mind .entry input { outline: none; }
+.mind .choice { accent-color: var(--color-primary); width: 15px; height: 15px; cursor: pointer; flex-shrink: 0; }
+.mind .paper-row { width: 100%; padding: 12px 14px; border-radius: 11px; text-align: left; border: 1px solid transparent; }
+.mind .paper-row:hover { background: var(--faint); }
+.mind .paper-row[aria-pressed=true] { border-color: color-mix(in srgb,var(--color-primary) 52%,transparent); background: var(--tint); }
+.mind .checkline { display: flex; align-items: center; gap: 9px; font-size: 13px; cursor: pointer; }
+.mind .end-strip { flex-shrink: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 26px; border-top: 1px solid var(--rim); background: var(--sheet); }
+.mind .context-paper { width: min(960px,calc(100vw - 48px)); max-height: calc(100dvh - 48px); margin: auto; overflow: hidden; color: var(--ink); border: 1px solid var(--rim); border-radius: 20px; box-shadow: 0 22px 88px -18px #18245550; background: var(--color-panel); }
+.mind .context-paper[open] { display: flex; flex-direction: column; }
+.mind .context-paper::backdrop { background: color-mix(in srgb,var(--color-scrim) 29%,transparent); backdrop-filter: blur(5px); }
+.mind .context-paper .dialog-head { flex: none; display: flex; gap: 24px; align-items: center; padding: 21px 24px 18px 28px; border-bottom: 1px solid var(--rim); }
+.mind .scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.mind .split { display: grid; grid-template-columns: minmax(284px, .88fr) minmax(0,1.4fr); gap: 20px; }
+.mind .result-box { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; font-size: 13px; background: var(--faint); border-radius: 11px; color: var(--sub); }
+.mind .forest-rule { display: flex; align-items: center; gap: 12px; color: var(--sub); font-size: 12px; }
+.mind .forest-rule::before, .mind .forest-rule::after { content: ''; height: 1px; background: var(--rim); flex: 1; }
+@media (max-width: 860px) {
+  .mind .split { grid-template-columns: 1fr; }
+  .mind .context-paper .dialog-head { flex-wrap: wrap; gap: 12px; }
+}

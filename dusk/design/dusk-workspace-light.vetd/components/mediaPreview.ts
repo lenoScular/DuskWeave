@@ -3,7 +3,7 @@ import forest from '../assets/dusk-forest.svg';
 import portrait from '../assets/leaf-keeper.svg';
 
 export type ImageMode = 'text' | 'edit';
-export type ImageModel = { id: string; name: string; identifier: string; endpoint: string; modes: ImageMode[]; checked: boolean };
+export type ImageModel = { id: string; name: string; protocol?:'compatible'|'openai'|'gemini'|'local';identifier: string; endpoint: string; modes: ImageMode[]; checked: boolean; active?: boolean; choices?: string[]; catalog?: string[] };
 type ImageRatio = '1:1' | '4:5' | '16:9';
 export type ImageAsset = { src: string; name: string; ratio?: ImageRatio };
 export type ImageRequest = { mode: ImageMode; prompt: string; model: string; ratio: ImageRatio; reference?: ImageAsset; purpose?: 'avatar' | 'portrait' };
@@ -41,7 +41,7 @@ export function useImagePreview(withDemo = true) {
     setDefault: (mode: ImageMode, id: string) => {
       if (models.some((item) => item.id === id && item.checked && item.modes.includes(mode))) setDefaults((state) => ({ ...state, [mode]: id }));
     },
-    available: (mode: ImageMode) => models.filter((item) => item.checked && item.modes.includes(mode)),
+    available: (mode: ImageMode) => models.filter((item) => item.checked && item.active !== false && item.modes.includes(mode)),
     create: (request: ImageRequest): ImageOutput | undefined => {
       const model = models.find((item) => item.id === request.model && item.checked && item.modes.includes(request.mode));
       if (!model || !request.prompt.trim() || (request.mode === 'edit' && !request.reference)) return undefined;

@@ -1,180 +1,299 @@
-import { useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { Link,useLocation } from 'react-router';
+import { useWorkspace } from '../frames/_layout';
+import { primary } from './SettingsParts';
 
-const LIMIT = 128_000;
-const number = new Intl.NumberFormat('zh-CN');
-const parts = [
-  { label: '对话消息', icon: 'icon-[lucide--messages-square]', tone: 'text-primary bg-primary', before: 32_000, after: 10_000, items: ['用户消息', '助手回复'] },
-  { label: '工具结果', icon: 'icon-[lucide--terminal]', tone: 'text-cool bg-cool', before: 18_400, after: 4_800, items: ['项目目录检查', '构建与测试回执'] },
-  { label: '读入文件', icon: 'icon-[lucide--file-text]', tone: 'text-iris bg-iris', before: 11_600, after: 8_200, items: ['工程约定', '会话界面文件'] },
-  { label: '工具定义', icon: 'icon-[lucide--wrench]', tone: 'text-pollen bg-pollen', before: 8_400, after: 8_400, items: ['读取文件', '编辑文件', '运行命令'] },
-  { label: '系统提示', icon: 'icon-[lucide--shield]', tone: 'text-rose bg-rose', before: 5_200, after: 5_200, items: ['会话规则', '主控角色说明'] },
-  { label: '启用指令', icon: 'icon-[lucide--list-checks]', tone: 'text-quiet bg-quiet', before: 4_400, after: 4_400, items: ['工作区指令'] },
-  { label: '启用技能', icon: 'icon-[lucide--sparkles]', tone: 'text-muted bg-muted', before: 2_400, after: 2_400, items: ['项目知识', '桌面验证'] },
+const number = (n: number) => n.toLocaleString('zh-CN');
+const limit = 128000;
+const groups = [
+  ['系统提示', '#26b6ca', 2700, 2700, ['基础身份与环境', '会话主控', '工具使用约定', '交付与验收']],
+  ['工具定义', '#ae87fc', 3900, 3900, ['桌面操控', '浏览器', '文件读写', '其他工具']],
+  ['项目指令', '#dd75a9', 1480, 1480, ['AGENTS.md', '项目约定']],
+  ['技能目录', '#cb9d38', 704, 704, ['项目知识', '界面验证']],
+  ['对话消息', '#6094fa', 38216, 12816, ['第 38 轮', '第 37 轮', '第 36 轮', '更早 35 轮']],
+  ['工具结果', '#ff884a', 21400, 5400, ['bash', 'grep', '其他调用']],
+  ['读入文件', '#27ba90', 14000, 8000, ['模型目录', '配置页', '其他文件']],
 ] as const;
 
-const usage = [
-  { label: '累计输入', value: '287,400', unit: 'Token', icon: 'icon-[lucide--arrow-down-to-line]' },
-  { label: '累计输出', value: '23,560', unit: 'Token', icon: 'icon-[lucide--arrow-up-from-line]' },
-  { label: '缓存命中', value: '46%', unit: '', icon: 'icon-[lucide--database]' },
-] as const;
+/** 设计样例：按分类总量切块。切换固定视图时，展开分类内的系统段落。 */
+export function WindowMap({
+  fixed = false,
+  withMemory = false,
+  compacted = false,
+  saved = compacted ? 47400 : 0,
+}: {
+  fixed?: boolean;
+  withMemory?: boolean;
+  compacted?: boolean;
+  saved?: number;
+}) {
+  const [view, setView] = useState(fixed ? 2 : 0);
+  const [choice, setChoice] = useState(fixed ? 0 : 4);
+  const [highlight, setHighlight] = useState('');
+  const rows = groups.map(([name, color, before, after, parts], index) => {
+    const count =
+      saved === 47400
+        ? after
+        : before -
+          (saved === 30400
+            ? [0, 0, 0, 0, 16400, 10000, 4000][index]
+            : saved === 17000
+              ? [0, 0, 0, 0, 9000, 6000, 2000][index]
+              : 0);
+    if (withMemory && index === 2) {
+      return {
+        index,
+        name: '项目记忆',
+        color,
+        count,
+        details: [
+          { part: '集群发言规则', count: 840 },
+          { part: '文件打开方式', count: 640 },
+        ],
+      };
+    }
+    const portions = parts.length === 4 ? [0.42, 0.26, 0.19] : parts.length === 3 ? [0.55, 0.29] : [0.6];
+    const weights = portions.map((ratio) => Math.round(count * ratio));
+    weights.push(count - weights.reduce((a, b) => a + b, 0));
+    return {
+      index,
+      name,
+      color,
+      count,
+      details: parts.map((part, i) => ({ part: index === 4 && saved > 0 && i === 3 ? '压缩摘要' : part, count: weights[i] })),
+    };
+  });
+  const base = rows.slice(0, 4);
+  const chat = rows.slice(4);
+  const sum = (list: typeof rows) => list.reduce((total, row) => total + row.count, 0);
+  const total = sum(rows);
+  const chosen = rows[choice];
+  const pct = (n: number, of: number) => `${((n * 100) / of).toFixed(1)}%`;
+  function tile(row: typeof chosen, label = row.name as string, count = row.count, small = false) {
+    const title = `${row.name} · ${label === row.name ? '' : label + ' · '}${number(count)} Token`;
+    return (
+      <button
+        type="button"
+        key={label}
+        aria-label={title}
+        title={title}
+        className="sample-tile"
+        style={{ flex: count, '--tile': row.color } as React.CSSProperties}
+        onClick={() => {
+          setChoice(row.index);
+          setHighlight(label);
+        }}
+      >
+        {!small && (
+          <>
+            <strong className="truncate">{label}</strong>
+            <span>{number(count)}</span>
+          </>
+        )}
+      </button>
+    );
+  }
+  function list(title: string, items: typeof rows) {
+    return (
+      <div>
+        <h3 className="mb-1 font-semibold">{title}</h3>
+        {items.map((row) => (
+          <button
+            type="button"
+            key={row.name}
+            onClick={() => {
+              setChoice(row.index);
+              setHighlight('');
+            }}
+            aria-pressed={choice === row.index}
+            className="grid h-7 w-full grid-cols-[10px_58px_1fr_48px_44px_12px] items-center gap-2 rounded-md px-2 text-right hover:bg-raised/60 aria-pressed:bg-raised"
+          >
+            <span className="size-2.5 rounded-[3px]" style={{ background: row.color }} />
+            <span className="text-left">{row.name}</span>
+            <span className="h-1 overflow-hidden rounded bg-line/40">
+              <span className="block h-full" style={{ background: row.color, width: pct(row.count, sum(items)) }} />
+            </span>
+            <strong>{number(row.count)}</strong>
+            <span className="text-muted">{pct(row.count, view === 2 ? sum(base) : total)}</span>
+            <span className="icon-[lucide--chevron-right] size-3" />
+          </button>
+        ))}
+      </div>
+    );
+  }
+  return (
+    <div className="text-xs tabular-nums">
+      <div className="grid grid-cols-[1.55fr_1fr_1fr] items-center divide-x divide-line/70 py-3 text-muted">
+        <div>
+          上下文窗口 · 估算
+          <p className="mt-1">
+            <strong className="mr-2 text-[30px] leading-8 text-primary">{Math.round((total * 100) / limit)}%</strong>
+            {number(total)} / {number(limit)} Token
+          </p>
+        </div>
+        <div className="pl-5">
+          固定提示词 · 约占窗口 {pct(sum(base), limit)}
+          <p className="mt-1 text-[22px] leading-8 font-semibold text-surface-foreground">{number(sum(base))}</p>
+        </div>
+        <div className="pl-5">
+          剩余空间<p className="mt-1 text-[22px] leading-8 font-semibold text-surface-foreground">{number(limit - total)}</p>
+        </div>
+      </div>
+      <div className="flex h-1.5 overflow-hidden rounded-full bg-line/35">
+        {rows.map((row) => (
+          <span key={row.name} style={{ width: pct(row.count, limit), background: row.color }} />
+        ))}
+      </div>
+      <div className="my-3 flex items-center justify-between text-muted">
+        <p>{view === 2 ? '仅展示固定提示词' : '分类占比按估算合计计算'} · 悬停查看，点击定位明细</p>
+        <div className="flex rounded-lg bg-raised p-0.5">
+          {['整个窗口', '仅看已用', '固定提示词'].map((label, i) => (
+            <button
+              key={label}
+              type="button"
+              className="rounded-md px-2.5 py-1 aria-pressed:bg-panel aria-pressed:font-semibold aria-pressed:text-surface-foreground aria-pressed:shadow-sm"
+              aria-pressed={view === i}
+              onClick={() => {
+                setView(i);
+                setChoice(i === 2 ? 0 : 4);
+                setHighlight('');
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <section className="flex h-[clamp(152px,23vh,207px)] gap-1" aria-label="上下文占用矩形图">
+        {view === 2 ? (
+          base.map((row) => (
+            <div className="flex min-w-0 flex-col gap-1" key={row.name} style={{ flex: row.count }}>
+              {row.details.map(({ part, count }) => tile(row, part, count))}
+            </div>
+          ))
+        ) : (
+          <>
+            <div className="flex min-w-0 flex-col gap-1" style={{ flex: chat[0].count }}>
+              {chat[0].details.map(({ part, count }) => tile(chat[0], part, count))}
+            </div>
+            <div className="flex min-w-0 flex-col gap-1" style={{ flex: chat[1].count + chat[2].count }}>
+              {tile(chat[1])}
+              {tile(chat[2])}
+            </div>
+            <div className="flex min-w-0 flex-col gap-1" style={{ flex: sum(base) }}>
+              {base.map((row) => tile(row, row.name, row.count, row.count < 1600))}
+            </div>
+            {view === 0 && (
+              <div
+                style={{
+                  flex: limit - total,
+                  background:
+                    'repeating-linear-gradient(-45deg, transparent 0 6px, color-mix(in srgb, var(--color-line) 34%, transparent) 6px 7px)',
+                }}
+                className="rounded-lg border border-line/70 p-3 text-muted"
+              >
+                剩余空间
+                <br />
+                {number(limit - total)}
+              </div>
+            )}
+          </>
+        )}
+      </section>
+      <div className="mt-4 grid grid-cols-[.88fr_1.12fr] items-start gap-6">
+        <div className="space-y-3">
+          {list('固定提示词', base)}
+          {view !== 2 && list('会话内容', chat)}
+        </div>
+        <section className="rounded-control bg-raised/55 p-3.5">
+          <h3 className="flex justify-between font-semibold">
+            {chosen.name}明细<span>{number(chosen.count)} Token</span>
+          </h3>
+          <p className="mt-1 mb-3 text-muted">
+            {choice === 0 ? '按模型收到的系统段落拆分，不含项目指令和技能目录。' : '仅计算当前送入模型的内容。'}
+          </p>
+          {chosen.details.map((item) => (
+            <div
+              key={item.part}
+              className={`grid grid-cols-[1fr_auto_56px] gap-3 rounded-md px-2 py-1.5 ${highlight === item.part ? 'bg-panel text-primary' : ''}`}
+            >
+              <span>{item.part}</span>
+              <strong>{number(item.count)}</strong>
+              <span className="text-right text-muted">{pct(item.count, chosen.count)}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+      <div className="mt-4 flex items-center justify-between border-t border-line/65 pt-4 text-muted">
+        <strong className="text-surface-foreground">累计模型用量</strong>
+        <span>累计输入　287,400 Token</span>
+        <span>累计输出　23,560 Token</span>
+        <span>缓存命中　46%</span>
+      </div>
+    </div>
+  );
+}
 
-const initial = parts.reduce((sum, item) => sum + item.before, 0);
-
-export function ComposerContext({ messageCount, example }: { messageCount: number; example: boolean }) {
+export function ComposerContext({ example }: { messageCount: number; example: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
-  const [compressed, setCompressed] = useState(false);
-  const [selected, setSelected] = useState<string>();
-  const summary = `${title}-summary`;
-  const rows = parts.map((part) => ({ ...part, tokens: compressed ? part.after : part.before }));
-  const used = rows.reduce((sum, part) => sum + part.tokens, 0);
-  const percent = Math.round((used / LIMIT) * 100);
-
+  const { pathname } = useLocation();
+  const { session } = useWorkspace();
+  const [compacted, setCompacted] = useState(false);
+  useEffect(() => {
+    if (pathname === '/context-map' || pathname === '/context-fixed') dialog.current?.showModal();
+  }, [pathname]);
   return (
     <>
       <button
         type="button"
-        aria-haspopup="dialog"
         aria-label="上下文分析"
         title="上下文分析"
         onClick={() => dialog.current?.showModal()}
-        className="grid size-8 shrink-0 place-items-center rounded-control text-muted hover:bg-raised hover:text-primary"
+        className="grid size-8 place-items-center rounded-control text-muted hover:bg-raised"
       >
-        <span className="icon-[lucide--chart-pie] size-4" aria-hidden="true" />
+        <span className="icon-[lucide--chart-pie] size-4" />
       </button>
       <dialog
         ref={dialog}
-        aria-labelledby={title}
-        aria-describedby={summary}
-        className="m-auto max-h-[calc(100%-32px)] w-[calc(100%-32px)] max-w-[704px] overflow-hidden rounded-control border border-line/70 bg-panel p-0 text-surface-foreground shadow-xl open:flex open:flex-col backdrop:bg-scrim/60"
+        aria-label="上下文分析"
+        className="m-auto max-h-[calc(100%-32px)] w-[896px] overflow-hidden rounded-control border border-line/70 bg-panel text-surface-foreground shadow-xl open:flex open:flex-col backdrop:bg-scrim/55"
       >
-        <div className="flex shrink-0 items-start justify-between gap-4 px-6 pb-2 pt-5 sm:px-8">
-          <div className="min-w-0">
-            <h2 id={title} className="flex items-center gap-2 font-display text-2xl font-semibold">
-              <span className="icon-[lucide--chart-pie] size-5 text-primary" aria-hidden="true" />
+        <div className="flex items-center justify-between px-8 pt-5 pb-2">
+          <div>
+            <h2 className="flex items-center gap-2 font-display text-2xl font-semibold">
+              <span className="icon-[lucide--chart-pie] size-5 text-primary" />
               上下文分析
             </h2>
-            <p id={summary} className="mt-1 text-xs text-muted">
-              {example ? '当前会话 · 示例数据，不计入实际用量' : '当前会话 · 尚无上下文用量'}
-            </p>
+            <p className="mt-1 text-xs text-muted">当前会话 · {session.name}</p>
           </div>
           <button
             type="button"
             aria-label="关闭上下文分析"
-            autoFocus
             onClick={() => dialog.current?.close()}
-            className="grid size-8 shrink-0 place-items-center rounded-control text-quiet hover:bg-raised hover:text-surface-foreground"
+            className="grid size-8 place-items-center rounded-control hover:bg-raised"
           >
-            <span className="icon-[lucide--x] size-4" aria-hidden="true" />
+            <span className="icon-[lucide--x] size-4" />
           </button>
         </div>
-
-        <div className="min-h-0 overflow-y-auto px-6 pb-5 pt-2 sm:px-8">
+        <nav className="flex gap-5 border-b border-line/70 px-8 py-2 text-xs"><b className="text-primary">窗口占用</b><Link to="/mind-segments">分段压缩</Link><Link to="/mind-recall">原文召回</Link><Link className="ml-auto text-muted" to="/mind-error">查看失败与重试</Link></nav>
+        <div className="min-h-0 overflow-y-auto px-8 pt-2 pb-5">
           {example ? (
-            <>
-              <section aria-label="上下文窗口" className="rounded-control bg-raised/65 px-5 py-4">
-                <div className="flex flex-wrap items-end justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold">上下文窗口占用</h3>
-                    <p className="mt-1 flex flex-wrap items-baseline gap-x-3" aria-live="polite">
-                      <strong className="font-display text-5xl font-semibold leading-none tabular-nums text-primary" data-context-percent>{percent}%</strong>
-                      <span className="text-sm tabular-nums text-muted">{number.format(used)} / {number.format(LIMIT)} Token</span>
-                    </p>
-                  </div>
-                  <div className="pb-1 text-right">
-                    <div className="text-xs text-muted">剩余空间</div>
-                    <div className="mt-1 text-sm font-semibold tabular-nums">{number.format(LIMIT - used)} Token</div>
-                  </div>
-                </div>
-                <div role="meter" aria-label="上下文占用比例" aria-valuenow={used} aria-valuemax={LIMIT} aria-valuemin={0} className="mt-4 flex h-2 w-full overflow-hidden rounded-full bg-line/40">
-                  {rows.map((part) => (
-                    <span key={part.label} title={`${part.label}：${number.format(part.tokens)} Token`} className={part.tone.split(' ')[1]} style={{ width: `${100 * part.tokens / LIMIT}%` }} />
-                  ))}
-                </div>
-              </section>
-
-              <div className="mt-6 grid gap-6 sm:grid-cols-[minmax(0,1fr)_180px]">
-                <section aria-label="上下文组成">
-                  <h3 className="text-sm font-semibold">上下文组成</h3>
-                  <p className="mt-1 text-xs text-muted">各项 Token 为估算，比例按分类合计计算。</p>
-                  <ul className="mt-2 space-y-0.5">
-                    {rows.map((part) => {
-                      const expanded = selected === part.label;
-                      const [ink, fill] = part.tone.split(' ');
-                      return (
-                        <li key={part.label}>
-                          <button type="button" aria-expanded={expanded} onClick={() => setSelected(expanded ? undefined : part.label)} className="grid min-h-8 w-full grid-cols-[16px_72px_minmax(0,1fr)_54px_37px_12px] items-center gap-2 rounded-control px-1 text-left text-xs hover:bg-raised/65">
-                            <span className={`${part.icon} ${ink} size-4`} aria-hidden="true" />
-                            <span>{part.label}</span>
-                            <span className="h-1 overflow-hidden rounded-full bg-line/30" aria-hidden="true">
-                              <span className={`${fill} block h-full rounded-full`} style={{ width: `${100 * part.tokens / used}%` }} />
-                            </span>
-                            <span className="text-right font-semibold tabular-nums">{number.format(part.tokens)}</span>
-                            <span className="text-right tabular-nums text-muted">{Math.round(100 * part.tokens / used)}%</span>
-                            <span className={`${expanded ? 'icon-[lucide--chevron-down]' : 'icon-[lucide--chevron-right]'} size-3 text-quiet`} aria-hidden="true" />
-                          </button>
-                          {expanded && (
-                            <ul aria-label={`${part.label}明细`} className="mb-1 ml-7 space-y-1 px-1 pb-1 pt-1 text-xs text-muted">
-                              {(compressed && part.label === '对话消息' ? ['早期对话摘要', '最近消息'] : part.items).map((item) => (
-                                <li key={item}>{item}</li>
-                              ))}
-                            </ul>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </section>
-
-                <section aria-label="累计模型用量" className="sm:border-l sm:border-line/60 sm:pl-5">
-                  <h3 className="text-sm font-semibold">累计模型用量</h3>
-                  <p className="mt-1 text-xs text-muted">与窗口占用分开统计。</p>
-                  <dl className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-1 sm:gap-4">
-                    {usage.map((item) => (
-                      <div key={item.label}>
-                        <dt className="flex items-center gap-1.5 text-xs text-muted">
-                          <span className={`${item.icon} size-3.5`} aria-hidden="true" />
-                          {item.label}
-                        </dt>
-                        <dd className="mt-1 font-semibold tabular-nums">
-                          {item.value}
-                          {item.unit && <small className="ml-1 text-xs font-normal text-quiet">{item.unit}</small>}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </section>
-              </div>
-            </>
+            <WindowMap fixed={pathname === '/context-fixed'} compacted={compacted} />
           ) : (
-            <div className="py-8">
-              <span className="icon-[lucide--activity] size-5 text-quiet" aria-hidden="true" />
-              <h3 className="mt-2 text-sm font-semibold">暂无模型用量</h3>
-              <p className="mt-1 text-sm text-muted">当前记录 {number.format(messageCount)} 条消息。示例用量可在「桥边初会」中查看。</p>
-            </div>
+            <p className="py-8">暂无上下文统计</p>
           )}
         </div>
-
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-line/65 px-6 py-4 sm:px-8">
-          <div role="status" className="max-w-sm text-xs text-muted">
-            {example && compressed ? (
-              <div className="flex items-start gap-2">
-                <span className="icon-[lucide--circle-check] mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-                <div>
-                  <strong className="font-semibold text-surface-foreground">模拟压缩完成 · 释放 {number.format(initial - used)} Token</strong>
-                  <p className="mt-0.5">原聊天记录保留；累计模型用量不变。</p>
-                </div>
-              </div>
-            ) : example ? '压缩将用摘要替代较早的对话上下文，不删除聊天记录。' : '有可压缩的会话上下文后才能使用。'}
-          </div>
-          <button
-            type="button"
-            disabled={!example || compressed}
-            onClick={() => setCompressed(true)}
-            className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-control bg-primary px-3.5 text-sm font-semibold text-primary-foreground hover:bg-primary/90 disabled:bg-raised disabled:text-quiet"
-          >
-            <span className="icon-[lucide--minimize-2] size-4" aria-hidden="true" />
-            {compressed ? '本次已压缩' : '主动压缩'}
+        <div className="flex items-center justify-between border-t border-line/65 px-8 py-4 text-xs text-muted">
+          <p role="status">
+            {!example
+              ? '尚无可压缩的历史。休眠会话可唤醒后压缩，不发送新消息。'
+              : compacted
+                ? '压缩完成 · 估算减少 47,400 Token'
+                : '用摘要替代较早的对话上下文，不删除聊天记录。'}
+          </p>
+          <button type="button" disabled={!example || compacted} className={primary} onClick={() => setCompacted(true)}>
+            <span className="icon-[lucide--minimize-2] size-4" />
+            主动压缩
           </button>
         </div>
       </dialog>

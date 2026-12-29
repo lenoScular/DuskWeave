@@ -1,5 +1,7 @@
 import { createContext, useContext, useRef, useState } from 'react';
 import { Link, Outlet, useLocation, useNavigate } from 'react-router';
+import '../components/writing/theme.css';
+import owl from '../assets/night-owl.png';
 import { initialFolders, initialModels, initialParties, initialSessions, isBuiltInLegend } from '../components/demo';
 import type { FolderSpace, Member, ModelConfig, Party, Session } from '../components/demo';
 import { useReplyPreview } from '../components/replyPreview';
@@ -31,6 +33,7 @@ function readTheme(): WorkspaceTheme {
 type Workspace = {
   theme: WorkspaceTheme;
   session: Session;
+  sessions: Session[];
   hasSession: boolean;
   folder?: FolderSpace;
   folders: FolderSpace[];
@@ -85,6 +88,12 @@ export function useWorkspace() {
 }
 
 export default function Layout() {
+  // 写作场景自带侧栏和会话标签，不能再套一层主工作台。
+  const { pathname } = useLocation();
+  return pathname.startsWith('/writing-') ? <Outlet /> : <WorkspaceLayout />;
+}
+
+function WorkspaceLayout() {
   const { pathname, search, state } = useLocation();
   const [theme, setTheme] = useState(readTheme);
 
@@ -129,10 +138,11 @@ export default function Layout() {
   const invited = parties.filter((party) => session.party.includes(party.id));
   const leader = invited.find((party) => party.id === leaders[session.id] && party.kind === 'legend');
   const defaultLegend = parties.find((party) => party.id === defaultLegendId && party.kind === 'legend');
-  const chatOptions = models.flatMap((service) => service.enabled.map((entry) => ({ ...entry, service: service.id, serviceName: service.name, key: `${service.id}/${entry.identifier}` })));
-  const currentChat = ['/', '/session-preview', '/session-panel', '/session-model', '/invite', '/image-compose', '/workspace-picker', '/design', '/design-preview', '/software-update'].includes(pathname);
+  const chatOptions = models.filter((service) => service.active !== false).flatMap((service) => service.enabled.map((entry) => ({ ...entry, service: service.id, serviceName: service.name, key: `${service.id}/${entry.identifier}` })));
+  const memoryPage = ['/mind-dream', '/mind-review', '/mind-library'].includes(pathname);
+  const currentChat = (pathname.startsWith('/mind-') && !memoryPage) || pathname.startsWith('/session-') || pathname.startsWith('/context-') || ['/', '/invite', '/image-compose', '/workspace-picker', '/design', '/design-preview', '/software-update'].includes(pathname);
   const rosterPage = ['/roster', '/legends', '/agent-editor', '/member-card', '/design-cluster', '/design-role', '/crew-portraits'].includes(pathname);
-  const modelsPage = ['/models', '/image-models', '/computer-settings'].includes(pathname);
+  const modelsPage = memoryPage || ['/models', '/image-models', '/computer-settings'].includes(pathname);
 
   function updateSessionById(id: string, apply: (entry: Session) => Session) {
     setSessions((all) => all.map((entry) => entry.id === id ? apply(entry) : entry));
@@ -240,6 +250,7 @@ export default function Layout() {
 
   const workspace: Workspace = {
     theme,
+    sessions,
     openDemo,
     createTemporarySession: () => createSession(null),
     folder,
@@ -354,17 +365,17 @@ export default function Layout() {
               <span className="icon-[lucide--library-big] size-4" aria-hidden="true" />
               智能体名册
             </Link>
-            <Link to="/models" className={`flex h-10 items-center gap-3 rounded-control px-3 ${modelsPage ? 'bg-raised text-surface-foreground' : 'text-muted hover:bg-panel'}`} aria-current={modelsPage ? 'page' : undefined}>
+            <Link to={pathname.startsWith('/mind-') ? '/mind-dream' : '/models'} className={`flex h-10 items-center gap-3 rounded-control px-3 ${modelsPage ? 'bg-raised text-surface-foreground' : 'text-muted hover:bg-panel'}`} aria-current={modelsPage ? 'page' : undefined}>
               <span className="icon-[lucide--sliders-horizontal] size-4" aria-hidden="true" />
               基础配置
             </Link>
-            <Link to="/usage" className={`flex h-10 items-center gap-3 rounded-control px-3 ${pathname === '/usage' ? 'bg-raised font-semibold text-primary' : 'text-muted hover:bg-panel'}`} aria-current={pathname === '/usage' ? 'page' : undefined}>
+            <Link to="/usage" className={`flex h-10 items-center gap-3 rounded-control px-3 ${pathname==='/usage'?'bg-raised text-surface-foreground':'text-muted hover:bg-panel'}`} aria-current={pathname==='/usage'?'page':undefined}>
               <span className="icon-[lucide--chart-no-axes-combined] size-4" aria-hidden="true" />
               用量统计
             </Link>
           </nav>
           <SessionSidebar folders={folders} expanded={expandedFolders} sessions={sessions} active={currentChat ? session.id : ''} query={historyQuery} setQuery={setHistoryQuery} onToggle={(id) => setExpandedFolders((all) => all.includes(id) ? all.filter((item) => item !== id) : [...all, id])} onSelect={(id) => { selectSession(id); navigate('/'); }} onNew={createSession} onManage={workspace.manageSession} returnTo={`${pathname}${search}`} />
-          <div className="shrink-0 border-t border-line/65 pt-3">
+          <div className="shrink-0 border-b border-line/65 pb-3">
             <div role="group" aria-label="界面主题" className="grid grid-cols-2 gap-1 rounded-control bg-raised/70 p-1">
               {themeOptions.map(({ id, label, icon }) => (
                 <button
@@ -383,11 +394,8 @@ export default function Layout() {
             </div>
           </div>
           <div className="flex shrink-0 items-center gap-3 px-2 pt-3">
-            <span className="grid size-8 place-items-center rounded-full bg-raised text-xs text-muted" aria-hidden="true">{sessions.some((item) => item.id === 'bridge') ? '杨' : '暮'}</span>
-            <div className="min-w-0">
-              <div>{sessions.some((item) => item.id === 'bridge') ? '杨杨杨' : '本地工作区'}</div>
-              <div className="mt-1 text-xs text-quiet">桌面原型</div>
-            </div>
+            <img className="size-8 shrink-0 rounded-lg object-cover" src={owl} alt="暮色夜枭" draggable={false} />
+            <div className="min-w-0 truncate">本地工作区</div>
             <SoftwareUpdate preview={pathname === '/software-update' ? new URLSearchParams(search).get('state') ?? 'available' : undefined} />
           </div>
         </aside>

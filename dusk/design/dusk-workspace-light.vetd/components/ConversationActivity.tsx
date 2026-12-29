@@ -2,14 +2,15 @@ import { type KeyboardEvent, type ReactNode, useRef } from 'react';
 import { Link } from 'react-router';
 import { useWorkspace } from '../frames/_layout';
 
-const tabs = [
+const regularTabs = [
   { id: 'partners', label: '在场伙伴', icon: 'icon-[lucide--users-round]' },
   { id: 'files', label: '文件', icon: 'icon-[lucide--folder-open]' },
   { id: 'design', label: '设计画布', icon: 'icon-[lucide--panels-top-left]' },
   { id: 'browser', label: '浏览器', icon: 'icon-[lucide--globe]' },
   { id: 'emulator', label: '模拟器', icon: 'icon-[lucide--smartphone]' },
 ] as const;
-export type ActivityTab = (typeof tabs)[number]['id'];
+const workTab = { id: 'work', label: '工作状态', icon: 'icon-[lucide--list-checks]' } as const;
+export type ActivityTab = (typeof regularTabs)[number]['id'];
 
 const buttonStyle = 'grid size-8 shrink-0 place-items-center rounded-control text-muted hover:bg-raised hover:text-surface-foreground';
 
@@ -37,13 +38,15 @@ export function ActivityToggle({ id, open = false, onToggle, buttonRef }: {
   );
 }
 
-export function ConversationActivity({ id, tab, onChange, onClose, children }: {
+export function ConversationActivity<T extends ActivityTab | 'work' = ActivityTab>({ id, tab, onChange, onClose, children, withWork }: {
   id: string;
-  tab: ActivityTab;
-  onChange: (value: ActivityTab) => void;
+  tab: T;
+  withWork?: boolean;
+  onChange: (value: T) => void;
   onClose: () => void;
   children: ReactNode;
 }) {
+  const tabs = withWork ? [workTab, ...regularTabs] : regularTabs;
   const tabButtons = useRef<Array<HTMLButtonElement | null>>([]);
 
   function moveTab(event: KeyboardEvent<HTMLButtonElement>, index: number) {
@@ -53,7 +56,7 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
       : event.key === 'Home' ? 0 : event.key === 'End' ? count - 1 : -1;
     if (next === -1) return;
     event.preventDefault();
-    onChange(tabs[next].id);
+    onChange(tabs[next].id as T);
     tabButtons.current[next]?.focus();
   }
 
@@ -77,15 +80,16 @@ export function ConversationActivity({ id, tab, onChange, onClose, children }: {
               ref={(node) => { tabButtons.current[index] = node; }}
               type="button"
               role="tab"
+              title={label}
               aria-selected={tab === value}
               aria-controls={tab === value ? `${id}-content` : undefined}
               tabIndex={tab === value ? 0 : -1}
               className={`relative -mb-px flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border px-2.5 text-xs ${tab === value ? 'border-line/65 border-b-panel bg-panel font-semibold' : 'border-transparent text-muted hover:bg-raised'}`}
-              onClick={() => onChange(value)}
+              onClick={() => onChange(value as T)}
               onKeyDown={(event) => moveTab(event, index)}
             >
               <span className={`${icon} size-4`} aria-hidden="true" />
-              {label}
+              <span className={withWork && tab !== value ? 'sr-only' : undefined}>{label}</span>
             </button>
           ))}
         </div>

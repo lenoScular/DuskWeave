@@ -9,6 +9,10 @@ export function ComposerModel({ options, selected, level, pick, setLevel, startO
   options: ChatChoice[]; selected?: ChatChoice; level?: Reasoning; pick: (key: string) => void; setLevel: (key: Reasoning) => void; startOpen?: boolean;
 }) {
   const [open, setOpen] = useState(startOpen);
+  const [priority, setPriority] = useState('');
+  const supports = !!selected && /^(gpt-[45]|o[34])/.test(selected.identifier);
+  const fast = supports && priority === selected?.key;
+  useEffect(()=>setPriority(''),[selected?.key]);
   const [query, setQuery] = useState('');
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -33,6 +37,7 @@ export function ComposerModel({ options, selected, level, pick, setLevel, startO
     <div ref={host} className="relative min-w-0">
       <button ref={trigger} type="button" aria-label="模型与推理强度" aria-expanded={open} aria-controls="composer-model-menu" onClick={() => { setQuery(''); setOpen(!open); }} className="flex h-8 max-w-full items-center gap-2 rounded-control px-2 text-xs text-muted hover:bg-raised hover:text-surface-foreground">
         <span className="max-w-40 truncate font-semibold text-surface-foreground">{selected.name}</span>
+        {fast && <span className="flex items-center gap-1 text-primary"><span className="icon-[lucide--zap] size-3.5"/> Fast</span>}
         {level && <span className="shrink-0 text-quiet">· {level === 'off' ? '不推理' : `${reasoningLabels[level]}推理`}</span>}
         <span className="icon-[lucide--chevron-down] size-3.5 shrink-0" aria-hidden="true" />
       </button>
@@ -66,6 +71,7 @@ export function ComposerModel({ options, selected, level, pick, setLevel, startO
               </div>
             ) : <p className="mt-1.5 text-xs text-quiet">此模型没有可调的推理强度。</p>}
             <p className="mt-2 text-xs text-quiet">仅影响本会话之后发送的消息。</p>
+            <label className="mt-3 flex items-center gap-3 border-t border-line pt-3 text-xs"><span className="min-w-0 flex-1"><b>⚡ Fast 模式</b><span className="mt-1 block text-quiet">{supports?'请求 OpenAI 优先通道，可能额外计费。思考档位不变。':'当前模型不可用'}</span></span><input role="switch" type="checkbox" aria-label="Fast 模式" checked={fast} disabled={!supports} onChange={e=>setPriority(e.target.checked?selected.key:'')}/></label>
           </div>
         </section>
       )}
