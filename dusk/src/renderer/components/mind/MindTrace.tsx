@@ -554,9 +554,9 @@ function SegmentDetail({
 }
 
 function Policy({ data, waiting, run }: Pick<Props, 'data' | 'waiting' | 'run'>) {
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<'auto' | 'adaptive'>();
   function set(policy: MindState['policy']) {
-    setConfirm(false);
+    setConfirm(undefined);
     void run({ op: 'policy', policy });
   }
   return (
@@ -567,21 +567,26 @@ function Policy({ data, waiting, run }: Pick<Props, 'data' | 'waiting' | 'run'>)
         disabled={waiting || data.pending}
         value={data.state.policy}
         onChange={(e) => {
-          if (e.target.value === 'auto') setConfirm(true);
+          if (e.target.value === 'auto' || e.target.value === 'adaptive')
+            setConfirm(e.target.value);
           else set(e.target.value === 'manual' ? 'manual' : 'review');
         }}
       >
         <option value="review">建议后确认</option>
         <option value="manual">仅手动</option>
         <option value="auto">自动压缩已收尾片段</option>
+        <option value="adaptive">按窗口压力自动压缩</option>
       </select>
       {confirm && (
         <div className="sg-callout dm-row" role="alert">
-          每轮结束后，向会话模型发送一个旧段的脱敏对话正文，由模型判断是否收尾并自动压缩。会消耗额度，原始历史不变。
-          <button type="button" onClick={() => setConfirm(false)}>
+          {confirm === 'adaptive'
+            ? '每轮结束后，窗口达到 65% / 80% / 90% 时分别最多尝试 1 / 2 / 3 段。预计降至 60% 即停，缺少用量时不执行。'
+            : '每轮结束后，最多尝试一个旧段。'}
+          逐段向会话模型发送脱敏对话正文，判断收尾并压缩。每段消耗一次模型额度，原始历史不变。
+          <button type="button" onClick={() => setConfirm(undefined)}>
             取消
           </button>
-          <button className="dm-main" type="button" onClick={() => set('auto')}>
+          <button className="dm-main" type="button" onClick={() => set(confirm)}>
             同意开启
           </button>
         </div>

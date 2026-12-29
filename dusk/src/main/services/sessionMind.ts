@@ -237,7 +237,11 @@ export class SessionMind {
       this.jobs.delete(scope);
     }
   }
-  private async summarize(s: MindSource, key: string, mode: 'preview' | 'queue' | 'auto') {
+  private async summarize(
+    s: MindSource,
+    key: string,
+    mode: 'preview' | 'queue' | 'auto' | 'adaptive'
+  ) {
     const state = this.state(s);
     const { rows, groups } = this.plan(s, state);
     const item = groups.find((g) => g.key === key);
@@ -266,8 +270,11 @@ export class SessionMind {
         this.plan(s, latest).groups.some((g) => g.key === key && g.kind === 'eligible'),
       stale
     );
-    if (mode === 'auto') {
-      check(latest.policy === 'auto', stale);
+    if (mode === 'auto' || mode === 'adaptive') {
+      check(
+        latest.policy === mode && !latest.queued && !latest.folds.some((f) => f.key === key),
+        stale
+      );
       if (v.closed !== true) {
         latest.deferred = [...(latest.deferred ?? []), key];
         latest.error = '该段尚未确认收尾，保留原文供手动处理。';
@@ -286,35 +293,63 @@ export class SessionMind {
     delete latest.error;
     this.save(s, latest);
   }
-  /** Main 只在用户轮次终态后尝试一次。队列绑定原始片段，不在新的叶子上猜索引。 */
-  async settled(id: string) {
+  /** 只在本轮终态使用同代窗口读数。原有 auto 授权每轮最多一段，多段需要另行同意。 */
+  async settled(id: string, window?: { used: number; contextWindow?: number }) {
     const state = loadMind(this.deps.root, id);
     if (
       !state ||
-      (!state.queued && state.policy !== 'auto') ||
+      (!state.queued && state.policy !== 'auto' && state.policy !== 'adaptive') ||
       this.deps.busy(id) ||
       this.jobs.has(id)
     )
       return;
     const s = this.source(id);
     if (state.project !== s.project) return;
-    const target =
-      state.queued ??
-      this.plan(s, state)
-        .groups.filter(
-          (g) =>
-            g.kind === 'eligible' &&
-            !g.summary &&
-            g.tokens >= 600 &&
-            !state.deferred?.includes(g.key)
-        )
-        .sort((a, b) => b.tokens - a.tokens)[0]?.key;
-    if (!target) return;
+    const mode = state.queued ? 'queue' : state.policy;
+    if (mode === 'review' || mode === 'manual') return;
+    const capacity = window?.contextWindow ?? 0;
+    const used = window?.used ?? 0;
+    const ratio = capacity > 0 && Number.isFinite(used) ? used / capacity : 0;
+    const limit =
+      mode !== 'adaptive' ? 1 : ratio >= 0.9 ? 3 : ratio >= 0.8 ? 2 : ratio >= 0.65 ? 1 : 0;
+    let saved = 0;
     try {
-      await this.summarize(s, target, state.queued ? 'queue' : 'auto');
+      if (mode === 'queue') return await this.summarize(s, state.queued!, 'queue');
+      for (let i = 0; i < limit; i++) {
+        if (
+          this.deps.busy(id) ||
+          this.jobs.has(id) ||
+          (mode === 'adaptive' && used - saved <= capacity * 0.6)
+        )
+          break;
+        const current = this.state(s);
+        if (current.policy !== mode || current.queued) break;
+        const { groups, rows } = this.plan(s, current);
+        const target = groups
+          .filter(
+            (g) =>
+              g.kind === 'eligible' &&
+              !g.summary &&
+              g.tokens >= 600 &&
+              !current.deferred?.includes(g.key)
+          )
+          .sort((a, b) => b.tokens - a.tokens)
+          .find((g) => {
+            try {
+              evidence(rows.filter((r) => r.group === g.key));
+              return true;
+            } catch {
+              return false;
+            }
+          });
+        if (!target) break;
+        await this.summarize(s, target.key, mode);
+        const applied = this.plan(s, this.state(s)).groups.find((g) => g.key === target.key);
+        if (applied?.kind === 'summary') saved += Math.max(0, target.tokens - applied.after);
+      }
     } catch (e) {
       const latest = this.state(s);
-      if (state.queued && latest.queued !== target) return;
+      if (latest.queued !== state.queued || latest.policy !== state.policy) return;
       if (state.queued) delete latest.queued;
       latest.error = e instanceof MindError ? e.message : modelFailure;
       this.save(s, latest);

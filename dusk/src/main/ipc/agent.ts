@@ -2455,12 +2455,39 @@ export function registerAgentHandlers(): void {
     botWorkerObserver?.(workerEvent);
     humanTimeouts.observe(workerEvent);
     if (
+      workerEvent.type === 'session-meta' &&
+      !('parent' in workerEvent.identity) &&
+      agentSessionIndex.isReady(workerEvent.identity)
+    ) {
+      mind?.window(
+        workerEvent.identity.sessionId,
+        workerEvent.identity.generation,
+        workerEvent.seq,
+        workerEvent.occupancy
+      );
+    }
+    if (
+      workerEvent.type === 'parent-ended' ||
+      workerEvent.type === 'turn-failed' ||
+      (workerEvent.type === 'turn-completed' && workerEvent.aborted)
+    ) {
+      mind?.window(
+        workerEvent.identity.sessionId,
+        workerEvent.identity.generation,
+        Number.MAX_SAFE_INTEGER
+      );
+    }
+    if (
       workerEvent.type === 'turn-completed' &&
       !workerEvent.aborted &&
       !workerEvent.awaitingTasks &&
       !('parent' in workerEvent.identity)
     ) {
-      mind?.settled(workerEvent.identity.sessionId);
+      mind?.settled(
+        workerEvent.identity.sessionId,
+        workerEvent.identity.generation,
+        workerEvent.seq
+      );
     }
     if (workerEvent.type === 'turn-completed' || workerEvent.type === 'turn-failed') {
       const file = agentSessionIndex.sessionFile(workerEvent.identity);

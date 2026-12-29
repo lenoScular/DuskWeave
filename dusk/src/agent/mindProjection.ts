@@ -53,6 +53,7 @@ export function planMind(manager: Source, state: MindState) {
   for (const e of manager.getEntries()) if (body(e)) numbers.set(e.id, numbers.size + 1);
   const rows: MindRow[] = [];
   const recalled = new Map<number, Set<number>>();
+  const receipts = new Map<number, NonNullable<MindRow['recalls']>>();
   const groups: MindGroup[] = [];
   const projection = manager.buildSessionProjection();
   // Pi 的 context 事件不含 system；工具和提示词增量由 Pi 自己复原。段键、偏移和替换长度必须同口径。
@@ -139,6 +140,20 @@ export function planMind(manager: Source, state: MindState) {
               const at = recalled.get(no) ?? new Set<number>();
               at.add(request);
               recalled.set(no, at);
+              const calls = receipts.get(no) ?? [];
+              const tokens =
+                'estimatedTokens' in meta &&
+                typeof meta.estimatedTokens === 'number' &&
+                Number.isSafeInteger(meta.estimatedTokens) &&
+                meta.estimatedTokens > 0
+                  ? meta.estimatedTokens
+                  : undefined;
+              const purpose =
+                'purpose' in meta && typeof meta.purpose === 'string'
+                  ? meta.purpose.trim().slice(0, 160)
+                  : undefined;
+              calls.push({ id: e.id, request, range: meta.range, tokens, purpose });
+              receipts.set(no, calls);
             }
           }
         }
@@ -229,6 +244,7 @@ export function planMind(manager: Source, state: MindState) {
   for (const row of rows) {
     const calls = recalled.get(row.no);
     if (calls) row.recalledAt = [...calls];
+    if (receipts.has(row.no)) row.recalls = receipts.get(row.no);
   }
   return { rows, groups, spans, visible };
 }

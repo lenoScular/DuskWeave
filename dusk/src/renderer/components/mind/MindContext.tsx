@@ -104,6 +104,15 @@ export function RecallPanel({
               </button>
             </div>
             <p className="dm-content">{row.text}</p>
+            {row.recalls?.map((call) => (
+              <div key={call.id} className="dm-note mt-2 border-t pt-2">
+                模型在 {mindNo(call.request)} 召回 {call.range} · {call.purpose || '未注明核对事项'}{' '}
+                ·{' '}
+                {call.tokens
+                  ? `本次整组返回约 ${fmt(call.tokens)} Token（非计费值）`
+                  : '无用量记录'}
+              </div>
+            ))}
           </article>
         ))}
         {!visible.length && (

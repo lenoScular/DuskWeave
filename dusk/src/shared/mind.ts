@@ -6,7 +6,12 @@ const id = T.String({ minLength: 1, maxLength: 256, pattern: '^[^\\s/\\\\\\x00-\
 const text = T.String({ maxLength: 2400 });
 const ref = T.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
 const refs = T.Array(ref, { maxItems: 50 });
-const policy = T.Union([T.Literal('review'), T.Literal('auto'), T.Literal('manual')]);
+const policy = T.Union([
+  T.Literal('review'),
+  T.Literal('auto'),
+  T.Literal('adaptive'),
+  T.Literal('manual'),
+]);
 const work = T.Object(
   {
     goal: T.String({ maxLength: 400 }),
@@ -155,6 +160,7 @@ export interface MindRow {
   /** 当前分支上下文编辑的结果；摘要覆盖由所属分段单独表示。 */
   visibility?: 'omitted' | 'edited';
   recalledAt?: number[];
+  recalls?: { id: string; request: number; range: string; tokens?: number; purpose?: string }[];
   id: string;
   no: number;
   role: 'user' | 'assistant';

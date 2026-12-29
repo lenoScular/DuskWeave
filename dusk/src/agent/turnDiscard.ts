@@ -261,6 +261,16 @@ export function createTurnDiscardTools(
               ? 'Discard trace ID or a #number from a segmented summary'
               : 'Id shown in the discard trace',
           },
+          ...(mind
+            ? {
+                purpose: {
+                  type: 'string',
+                  maxLength: 160,
+                  description:
+                    'Optional short public label naming the fact to verify, e.g. 核对交稿日期. No internal reasoning or sensitive information.',
+                },
+              }
+            : {}),
         },
         required: ['id'],
       } as unknown as ToolDefinition['parameters'],
@@ -270,9 +280,18 @@ export function createTurnDiscardTools(
           const stored = loadMind(mind.root, mind.id);
           if (!stored) throw new Error('该会话尚无可回查的分段摘要。');
           const original = recallMind(ctx.sessionManager, stored, id);
+          const raw: unknown = params;
+          const purpose =
+            raw && typeof raw === 'object' && 'purpose' in raw && typeof raw.purpose === 'string'
+              ? raw.purpose.trim().slice(0, 160)
+              : '';
           return {
             content: text(original),
-            details: { range: id, estimatedTokens: Math.ceil(original.length / 4) },
+            details: {
+              range: id,
+              estimatedTokens: Math.ceil(original.length / 4),
+              ...(purpose ? { purpose } : {}),
+            },
           };
         }
         const branch = ctx.sessionManager.getBranch() as unknown as BranchEntry[];

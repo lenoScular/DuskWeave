@@ -51,7 +51,7 @@ it.each(['openai', 'anthropic'] as const)(
                   type: 'toolCall',
                   id: 'recall_1',
                   name: 'turn_recall',
-                  arguments: { id: '#0001' },
+                  arguments: { id: '#0001', purpose: '核对原文中确定的时间' },
                 }
               : { type: 'text', text: `reply-${requests.length}` },
           ],
@@ -117,6 +117,15 @@ it.each(['openai', 'anthropic'] as const)(
       expect(requests[3].match(/原文甲/g)).toHaveLength(1);
       const original = planMind(manager, state).rows.find((row) => row.no === 1);
       expect(original?.recalledAt).toEqual([5]);
+      expect(original?.recalls).toEqual([
+        {
+          id: expect.any(String),
+          request: 5,
+          range: '#0001',
+          purpose: '核对原文中确定的时间',
+          tokens: expect.any(Number),
+        },
+      ]);
       expect(planMind(manager, state).rows.find((row) => row.no === 2)?.recalledAt).toBeUndefined();
       expect(JSON.stringify(manager.getBranch())).not.toContain('我的目标');
       expect(JSON.stringify(manager.getBranch())).toContain('原文甲');

@@ -41,6 +41,10 @@ export function registerSessionMind(options: {
     });
   }
   const mind = new SessionMind({ ...options, sources });
+  const windows = new Map<
+    string,
+    { generation: string; seq: number; used: number; contextWindow?: number }
+  >();
   ipcMain.handle(IPC_CHANNELS.AGENT_MIND, async (event, raw: unknown): Promise<MindResult> => {
     try {
       const request = parseMindRequest(raw);
@@ -69,7 +73,22 @@ export function registerSessionMind(options: {
   timer.unref();
   return {
     reconcile,
-    dispose: () => clearInterval(timer),
+    dispose: () => {
+      windows.clear();
+      clearInterval(timer);
+    },
+    window(
+      id: string,
+      generation: string,
+      seq: number,
+      value?: { used: number; contextWindow?: number }
+    ) {
+      const last = windows.get(id);
+      if (last?.generation === generation && last.seq >= seq) return;
+      if (value)
+        windows.set(id, { generation, seq, used: value.used, contextWindow: value.contextWindow });
+      else windows.delete(id);
+    },
     ready(id: string) {
       try {
         mind.ready(id);
@@ -77,9 +96,12 @@ export function registerSessionMind(options: {
         warn();
       }
     },
-    settled(id: string) {
+    settled(id: string, generation: string, seq: number) {
+      const reading = windows.get(id);
+      const valid = reading?.generation === generation && reading.seq < seq;
+      if (valid) windows.delete(id);
       queueMicrotask(() => {
-        void mind.settled(id).catch(warn);
+        void mind.settled(id, valid ? reading : undefined).catch(warn);
       });
     },
   };

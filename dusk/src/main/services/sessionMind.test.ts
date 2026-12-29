@@ -18,6 +18,39 @@ const work: MindWork = {
   note: '错误不要包含密钥 token=abcdefg123456789',
 };
 
+it.each([
+  [20, 0],
+  [64, 0],
+  [65, 1],
+  [79, 1],
+  [80, 2],
+  [90, 3],
+  [100, 3],
+])('按压力调度百分之 %i 最多 %i 段，未知窗口不压，绝不动 JSONL', async (percent, count) => {
+  const { complete, run, service, file } = setup(4);
+  const before = readFileSync(file);
+  await run({ op: 'policy', policy: 'adaptive' });
+  await service.settled('a');
+  await service.settled('a', { used: 5000, contextWindow: 0 });
+  expect(complete).not.toHaveBeenCalled();
+  await service.settled('a', { used: percent * 1000, contextWindow: 100000 });
+  expect(complete).toHaveBeenCalledTimes(count);
+  expect((await run({ op: 'read' })).groups.filter((g) => g.kind === 'summary')).toHaveLength(
+    count
+  );
+  expect(readFileSync(file)).toEqual(before);
+});
+
+it('压力回落提前停止；原有单段授权不扩为多次调用', async () => {
+  const { complete, run, service } = setup(4);
+  await run({ op: 'policy', policy: 'adaptive' });
+  await service.settled('a', { used: 900, contextWindow: 1000 });
+  expect(complete).toHaveBeenCalledOnce();
+  await run({ op: 'policy', policy: 'auto' });
+  await service.settled('a', { used: 99999, contextWindow: 100000 });
+  expect(complete).toHaveBeenCalledTimes(2);
+});
+
 it('查看空文件不触发 SDK 初始化，拒绝被污染的长期规则与摘要', async () => {
   const { file, run, complete } = setup();
   const group = (await run({ op: 'read' })).groups[0];
@@ -30,12 +63,21 @@ it('查看空文件不触发 SDK 初始化，拒绝被污染的长期规则与�
   expect(empty.rows).toHaveLength(0);
   expect(readFileSync(file, 'utf8')).toBe('');
 });
-function setup() {
+function setup(extra = 0) {
   const root = mkdtempSync(path.join(tmpdir(), 'dusk-mind-'));
   dirs.push(root);
   const dir = path.join(root, 'sessions');
   mkdirSync(dir);
   const m = SessionManager.create(root, dir);
+  for (let i = 0; i < extra; i++) {
+    m.appendMessage({ role: 'user', content: `第${i}段${'内容'.repeat(1550)}`, timestamp: 1 });
+    m.appendMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: '完成' }],
+      stopReason: 'stop',
+      timestamp: 2,
+    } as never);
+  }
   m.appendMessage({ role: 'user', content: '重复内容'.repeat(900), timestamp: 1 });
   m.appendMessage({
     role: 'assistant',
