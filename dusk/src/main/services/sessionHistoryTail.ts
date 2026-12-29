@@ -108,7 +108,7 @@ export function findHistoryMessage(
   return message ? { index, message } : null;
 }
 
-function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string) {
+function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string, strict: boolean) {
   const observed = new Map<string, { name: string; file: string; content?: string }>();
   const drafts = new Map<string, string>();
   const files = new Set<string>();
@@ -148,13 +148,13 @@ function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string) {
       for (const change of message.fileChanges ?? [])
         update(
           change.path,
-          change.type === 'delete',
+          change.type === 'delete' || (strict && message.isError === true),
           !message.isError && change.type === 'add' ? change.newText : undefined
         );
     }
     const call = message.toolCallId ? observed.get(message.toolCallId) : undefined;
-    if (call && call.name === message.toolName && message.isError !== true)
-      update(call.file, false, call.content);
+    if (call && call.name === message.toolName && (strict || message.isError !== true))
+      update(call.file, message.isError === true, call.content);
   }
   const confirmed = [...files].slice(0, DUSK_RECEIPT_FILE_LIMIT);
   return {
@@ -170,7 +170,8 @@ function duskWrittenFiles(turn: readonly ProjectedMessage[], cwd: string) {
 export function projectDuskMemberReply(
   messages: readonly ProjectedMessage[],
   scratchRoot: string,
-  cwd?: string
+  cwd?: string,
+  strict = false
 ) {
   const start = messages.findLastIndex((message) => message.role === 'user');
   const turn = start >= 0 ? messages.slice(start + 1) : [];
@@ -199,7 +200,7 @@ export function projectDuskMemberReply(
       })
     ),
   ].slice(0, 10);
-  return { text, images, ...(cwd ? duskWrittenFiles(turn, cwd) : {}) };
+  return { text, images, ...(cwd ? duskWrittenFiles(turn, cwd, strict) : {}) };
 }
 
 /** 暮色协作记录是主会话的普通 custom 条目，冷启动也应恢复。 */

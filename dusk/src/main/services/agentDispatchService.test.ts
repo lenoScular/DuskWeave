@@ -373,6 +373,54 @@ it('直接点名受邀集群走独立任务，不把任务送给主控或虚构 
 });
 
 describe('暮色受邀对象手工执行', () => {
+  it('父会话只读权限绑定已投递的 child generation，取消或换代后失效', async () => {
+    const f = await setup(undefined, { duskInvite: true });
+    const parent = { sessionId: f.conversationId, generation: crypto.randomUUID() };
+    f.index.prepareParent(parent);
+    const model = { providerId: 'provider', modelId: 'model' };
+    f.service.observe({
+      type: 'parent-ready',
+      identity: parent,
+      seq: 1,
+      sessionFile: path.join(f.root, 'parent.jsonl'),
+      model,
+    });
+    const abort = new AbortController();
+    const recall = vi.fn(() => '授权的原话');
+    let invited = true;
+    const run = f.service
+      .runDuskMember({
+        parent,
+        source: { parentConversationId: f.conversationId, parentProjectPath: f.projectPath },
+        config: f.config,
+        model,
+        tools: f.toolIds,
+        task: '调查',
+        signal: abort.signal,
+        current: () => invited,
+        recall,
+        readReply: async () => undefined,
+      })
+      .catch(() => {});
+    try {
+      await vi.waitFor(() => expect(f.promptedChildren).toHaveLength(1));
+      const child = f.promptedChildren[0].identity;
+      expect(
+        f.service.recallParent({ ...child, generation: crypto.randomUUID() }, '#0001')
+      ).toBeUndefined();
+      expect(f.service.recallParent(child, '#0001')).toBe('授权的原话');
+      invited = false;
+      expect(f.service.recallParent(child, '#0001')).toBeUndefined();
+      invited = true;
+      abort.abort();
+      await run;
+      expect(f.service.recallParent(child, '#0001')).toBeUndefined();
+      expect(recall).toHaveBeenCalledOnce();
+    } finally {
+      abort.abort();
+      await run;
+    }
+  });
   it('十位集群成员均持有授权名额，全部收到任务才开始回报', async () => {
     const fixture = await setup(undefined, { duskInvite: true });
     const parent = { sessionId: fixture.conversationId, generation: crypto.randomUUID() };

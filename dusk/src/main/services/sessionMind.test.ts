@@ -8,6 +8,65 @@ import { loadMind } from '../../agent/mindFiles';
 import { SessionMind } from './sessionMind';
 
 const dirs: string[] = [];
+it('召回按发起时同一摘要实例授权，撤销后换摘要或切换模型也不继承上次授权', async () => {
+  const { run, sources, service, complete } = setup();
+  const s = await run({ op: 'read' });
+  const key = s.groups[0].key;
+  await run({ op: 'preview', key });
+  await run({ op: 'apply', key });
+  const brief = service.clusterBrief('a', 'p', 'fake', 'check', s.rows.at(-1)!.id)!;
+  expect(brief.recall?.('#0001')).toContain('重复内容');
+  sources[0].model!.modelId = 'different';
+  expect(() => brief.recall?.('#0001')).toThrow();
+  sources[0].model!.modelId = 'one';
+  await run({ op: 'expand', key });
+  await run({ op: 'unpin', key });
+  complete.mockResolvedValueOnce('{"summary":"更正后的摘要","refs":[2]}');
+  await run({ op: 'preview', key });
+  await run({ op: 'apply', key });
+  expect(() => brief.recall?.('#0001')).toThrow();
+});
+it('继承用当前分支原话和已生效资料，不传草稿或全文，撤销压缩和切换项目后不能召回', async () => {
+  const { service, run, sources, complete, file } = setup();
+  const start = readFileSync(file);
+  const s = await run({ op: 'read' });
+  const origin = s.rows.at(-1)!.id,
+    key = s.groups[0].key;
+  await run({
+    op: 'work',
+    work: { ...work, goal: '只读校验', note: '不得覆盖用户文件。token=abcdef123456' },
+  });
+  await run({ op: 'preview', key });
+  const first = service.clusterBrief('a', 'p', 'fake', '测一下', origin);
+  expect(first?.text).toContain('最新');
+  expect(first?.text).toContain('不得覆盖用户文件');
+  expect(first?.text).not.toMatch(/abcdef123456|重要决策|重复内容/);
+  expect(first?.recall).toBeUndefined();
+  for (const [p, provider, o] of [
+    ['q', 'fake', origin],
+    ['p', 'other', origin],
+    ['p', 'fake', 'stale'],
+  ])
+    expect(service.clusterBrief('a', p, provider, '测一下', o)).toBeUndefined();
+  await run({ op: 'apply', key });
+  const applied = service.clusterBrief('a', 'p', 'fake', '测一下', origin)!;
+  expect(applied.text).toContain('重要决策');
+  expect(applied.text).not.toContain('重复内容');
+  expect(applied.text).toContain('#0001');
+  expect(applied.recall?.('#0001')).toContain('重复内容');
+  expect(() => applied.recall?.('#0003')).toThrow();
+  expect(complete).toHaveBeenCalledOnce();
+  await run({ op: 'expand', key });
+  expect(() => applied.recall?.('#0001')).toThrow();
+  sources[0].project = 'q';
+  expect(() => applied.recall?.('#0001')).toThrow();
+  expect(readFileSync(file)).toEqual(start);
+});
+it('点名任务用实际提交的委托原文，不误把上一句当作当前用户要求', async () => {
+  const { service } = setup();
+  const brief = service.clusterBrief('a', 'p', 'fake', '用户点名的当前任务');
+  expect(brief?.text ?? '').not.toContain('最新');
+});
 afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });

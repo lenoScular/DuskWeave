@@ -8,6 +8,7 @@ import { type ChildSessionIdentity, isUuid, type SessionIdentity } from '@shared
 import { conversationCwd } from '@shared/conversationCwd';
 import type { ReviewInstruction } from '@shared/designReview';
 import { type DuskFlow, type DuskProof, latestFlows } from '@shared/duskFlow';
+import { type DuskOrder, jobToolNames } from '@shared/duskJobs';
 import { duskActor } from '@shared/duskRoster';
 import type { DuskWriting } from '@shared/duskWriting';
 import type { InterruptedTurn } from '@shared/exitInterrupt';
@@ -72,6 +73,7 @@ import {
   parseParentSourceBindingRequest,
 } from '@shared/types/mentions';
 import type { SecretaryProfile, SecretaryToolDescriptor } from '@shared/types/secretary';
+import { VIRTUAL_PROVIDER_ID } from '@shared/virtualModels';
 import { EnsoSafeJournal } from '../../agent/ensoSafeJournal';
 import { isSecretFilePath, isUnderSecretDirectory } from '../../agent/protectedActions';
 import { titleSummaryTimeoutMs } from '../../agent/titleSummary';
@@ -152,6 +154,7 @@ import { reloadConversation } from '../services/conversationReload';
 import { spawnCwdFromAuthority } from '../services/conversationSpawnCwd';
 import { reviewTransition } from '../services/designReview';
 import { notifyDesktop, sessionDesktop } from '../services/desktopHooks';
+import type { DuskBrief } from '../services/duskBrief';
 import {
   fitDuskClusterInputImage,
   loadDuskClusterReviewImage,
@@ -1812,12 +1815,15 @@ async function runDuskClusterControl(
   clusterId: string,
   task: string,
   signal: AbortSignal,
-  writing?: DuskWriting
+  writing?: DuskWriting,
+  jobs?: DuskOrder[],
+  origin?: string,
+  runId?: string
 ): Promise<AgentControlToolResponse> {
   const start = startDuskClusterControl(
     identity,
     clusterId,
-    { text: task, images: [], writing },
+    { text: task, images: [], writing, jobs, origin, runId },
     signal
   );
   return start.ok ? start.outcome : { ...start, code: 'runtime-unavailable' };
@@ -1826,7 +1832,15 @@ async function runDuskClusterControl(
 function startDuskClusterControl(
   identity: SessionIdentity,
   clusterId: string,
-  input: { text: string; images: AttachedImage[]; writing?: DuskWriting; returnTo?: string },
+  input: {
+    text: string;
+    images: AttachedImage[];
+    writing?: DuskWriting;
+    returnTo?: string;
+    jobs?: DuskOrder[];
+    origin?: string;
+    runId?: string;
+  },
   callerSignal?: AbortSignal
 ): { ok: true; outcome: Promise<AgentControlToolResponse> } | { ok: false; error: string } {
   const id = identity.sessionId;
@@ -1876,12 +1890,18 @@ async function executeDuskCluster(
     manual,
     writing,
     returnTo,
+    jobs,
+    origin,
+    runId,
   }: {
     text: string;
     images: AttachedImage[];
     manual: boolean;
     writing?: DuskWriting;
     returnTo?: string;
+    jobs?: DuskOrder[];
+    origin?: string;
+    runId?: string;
   },
   active: () => boolean,
   signal: AbortSignal
@@ -1894,7 +1914,7 @@ async function executeDuskCluster(
   const id = identity.sessionId;
   const { party: cluster, actor: representative, partnerModel } = target;
   const clusterId = cluster.id;
-  let flow: DuskFlow = { runId: randomUUID(), jobs: [], phase: 'planning' };
+  let flow: DuskFlow = { runId: runId ?? randomUUID(), jobs: [], phase: 'planning' };
   const record = (stage: DuskClusterStage, speaker: string, text: string, proof?: DuskProof) => {
     if (
       !appendSessionCustomEntry(identity, {
@@ -1962,6 +1982,19 @@ async function executeDuskCluster(
         tools: resolved.expectedToolIds ?? [],
       };
     };
+    // 不同网关/虚拟路由不自动共享主会话历史；验收和交接会转发材料，必须整条链一致。
+    const provider = source.selectedModel.providerId;
+    let packet: DuskBrief | undefined;
+    const checkedProviders = new Map<string, string>();
+    const canRecall = () => {
+      const state = readSettingsState() ?? {};
+      return !resolveDisabledBuiltinTools(state.disabledBuiltinTools, {
+        disabledBuiltinTools: projectDisabledBuiltinTools(state.projects, source.parentProjectId),
+      }).includes('turn_discard');
+    };
+    const sameSource = () =>
+      agentSessionIndex.model(identity)?.providerId === provider &&
+      sourceAuthority?.conversation(id)?.projectId === source.parentProjectId;
     const leader = duskRootPrompt(id);
     const meter =
       (actor?: { id: string; name: string }) =>
@@ -1981,6 +2014,25 @@ async function executeDuskCluster(
       {
         writing,
         returnTo,
+        jobs,
+        brief: (ids) => {
+          if (
+            !mind ||
+            returnTo ||
+            (!manual && !origin) ||
+            !sameSource() ||
+            provider === VIRTUAL_PROVIDER_ID ||
+            representativeModel.providerId !== provider
+          )
+            return;
+          try {
+            if (!ids.every((member) => checkedProviders.get(member) === provider)) return;
+            packet = mind.clusterBrief(id, source.parentProjectId, provider, task, origin);
+            return packet?.text;
+          } catch {
+            return;
+          }
+        },
         capacity: () => agentSessionIndex.duskCapacity(identity),
         runId: flow.runId,
         proof: (item) => {
@@ -2034,7 +2086,16 @@ async function executeDuskCluster(
                 maxTokens: 2000,
               });
             },
-        validate: memberConfig,
+        validate: (member) => {
+          const { model, tools } = memberConfig(member);
+          const writes = jobs?.find((j) => j.memberId === member)?.writes;
+          if (
+            writes?.length &&
+            !jobToolNames(tools, writes).some((n) => ['write', 'edit', 'apply_patch'].includes(n))
+          )
+            throw new DuskClusterError('该工单没有可用的文件编辑权限。');
+          checkedProviders.set(member, model.providerId);
+        },
         complete: (systemPrompt, userText, maxTokens, abort, reviewImages, stage) =>
           completeText({
             systemPrompt,
@@ -2085,12 +2146,40 @@ async function executeDuskCluster(
             reasoning: config.thinkingLevel,
           });
         },
-        runMember: async (member, memberTask, abort, draft) => {
+        runMember: async (member, memberTask, abort, draft, writes) => {
           if (!current() || abort.aborted) throw new Error('集群协作已停止。');
+          const resolved = memberConfig(member.id);
+          if (packet && (!sameSource() || resolved.model.providerId !== provider))
+            throw new DuskClusterError('协作模型或项目已变化，未共享背景。');
+          const reader = packet?.recall;
+          const recall =
+            reader && resolved.tools.includes('read') && canRecall()
+              ? (range: string) => {
+                  if (
+                    !sameSource() ||
+                    !canRecall() ||
+                    !duskInvitedClusters(id)
+                      .find((c) => c.id === clusterId)
+                      ?.members.some((m) => m.id === member.id)
+                  )
+                    throw Error('授权已失效');
+                  return reader(range);
+                }
+              : undefined;
+          const eligible = recall ? [...resolved.tools, 'turn_recall'] : resolved.tools;
+          const tools = writes ? jobToolNames(eligible, writes) : eligible;
           return dispatchService!.runDuskMember({
             parent: identity,
             source,
-            ...memberConfig(member.id),
+            ...resolved,
+            tools,
+            recall,
+            config: {
+              ...resolved.config,
+              ...(writes ? { duskWrites: writes } : {}),
+              ...(recall ? { duskRecall: true } : {}),
+              allowedToolIds: tools,
+            },
             task: memberTask,
             images,
             current,
@@ -2099,7 +2188,7 @@ async function executeDuskCluster(
               const messages = await readFullSessionHistory(file);
               if (!messages.length) return;
               const scratch = path.join(realpathSync(homedir()), '.pi', 'scratch');
-              const reply = projectDuskMemberReply(messages, scratch, cwd);
+              const reply = projectDuskMemberReply(messages, scratch, cwd, writes !== undefined);
               return {
                 ...reply,
                 // 仅比较本轮成功写入的文稿与磁盘是否一致，绝不把磁盘读取内容作为新输入。
@@ -2172,6 +2261,17 @@ async function runAgentControl(
 ): Promise<AgentControlToolResponse> {
   const root = 'parent' in identity ? identity.parent : identity;
   const dusk = isDuskRosterSession(root.sessionId);
+  if (request.operation === 'dusk-parent-recall') {
+    if (dusk && 'parent' in identity && identity.typeKey.startsWith('dusk:') && !signal.aborted) {
+      try {
+        const text = dispatchService?.recallParent(identity, request.range);
+        if (text) return { ok: true, value: text };
+      } catch {
+        /* 不公开会话文件和授权细节 */
+      }
+    }
+    return { ok: false, code: 'forbidden', error: '该编号不在当前工单的授权范围内。' };
+  }
   if (request.operation === 'dusk-cluster-list' || request.operation === 'dusk-cluster-delegate') {
     if (!dusk || 'parent' in identity || !agentSessionIndex.isReady(identity)) {
       return {
@@ -2202,7 +2302,10 @@ async function runAgentControl(
       request.clusterId,
       request.task,
       signal,
-      request.writing
+      request.writing,
+      request.jobs,
+      request.origin,
+      request.runId
     );
   }
   if (dusk)

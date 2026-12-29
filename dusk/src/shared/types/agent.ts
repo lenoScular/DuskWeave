@@ -29,6 +29,7 @@ import {
 import { type CompactStrategy, parseCompactStrategy } from '../compactStrategy';
 import type { DefaultModelRef } from '../defaultModel';
 import { type DuskFlow, type DuskProof, isDuskFlow, isDuskProof } from '../duskFlow';
+import { type DuskOrder, isJobFiles, parseDuskJobs } from '../duskJobs';
 import { isDuskReceiptFiles } from '../duskReceiptFiles';
 import { parseDuskReviewImages } from '../duskReviewImages';
 import { type DuskWriting, parseDuskWriting } from '../duskWriting';
@@ -728,7 +729,17 @@ export type AgentServiceResult<T> =
 
 export type AgentControlToolRequest =
   | { operation: 'dusk-cluster-list' }
-  | { operation: 'dusk-cluster-delegate'; clusterId: string; task: string; writing?: DuskWriting }
+  | {
+      operation: 'dusk-cluster-delegate';
+      clusterId: string;
+      task: string;
+      writing?: DuskWriting;
+      jobs?: DuskOrder[];
+      background?: boolean;
+      origin?: string;
+      runId?: string;
+    }
+  | { operation: 'dusk-parent-recall'; range: string }
   | {
       operation: 'spawn';
       mode: AgentMode;
@@ -825,10 +836,33 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
   const parsers = {
     'dusk-cluster-list': (value: Record<string, unknown>): AgentControlToolRequest | null =>
       hasExactKeys(value, ['operation']) ? { operation: 'dusk-cluster-list' } : null,
+    'dusk-parent-recall': (value: Record<string, unknown>): AgentControlToolRequest | null =>
+      hasExactKeys(value, ['operation', 'range']) &&
+      typeof value.range === 'string' &&
+      /^#\d{1,10}(?:[-–]#?\d{1,10})?$/.test(value.range)
+        ? { operation: 'dusk-parent-recall', range: value.range }
+        : null,
     'dusk-cluster-delegate': (value: Record<string, unknown>): AgentControlToolRequest | null => {
       const writing = value.writing === undefined ? undefined : parseDuskWriting(value.writing);
+      const jobs = value.jobs === undefined ? undefined : parseDuskJobs(value.jobs);
       return writing !== null &&
-        hasOnlyKeys(value, ['operation', 'clusterId', 'task', 'writing']) &&
+        jobs !== null &&
+        !(jobs && writing) &&
+        (value.background === undefined ||
+          (typeof value.background === 'boolean' && (!value.background || !!jobs))) &&
+        (value.origin === undefined ||
+          (typeof value.origin === 'string' && /^[\w-]{1,96}$/.test(value.origin))) &&
+        (value.runId === undefined || (value.background === true && isUuid(value.runId))) &&
+        hasOnlyKeys(value, [
+          'operation',
+          'clusterId',
+          'task',
+          'writing',
+          'jobs',
+          'background',
+          'origin',
+          'runId',
+        ]) &&
         isUuid(value.clusterId) &&
         typeof value.task === 'string' &&
         value.task.trim().length > 0 &&
@@ -838,6 +872,10 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
             clusterId: value.clusterId,
             task: value.task.trim(),
             ...(writing ? { writing } : {}),
+            ...(jobs ? { jobs } : {}),
+            ...(value.background ? { background: true } : {}),
+            ...(value.origin ? { origin: value.origin } : {}),
+            ...(value.runId ? { runId: value.runId } : {}),
           }
         : null;
     },
@@ -1181,6 +1219,9 @@ export interface ResolvedAgentTypeSpawnConfig {
   thinkingLevel?: ModelThinkingLevelOverride;
   /** 仅 Main 的集群派发路径可标记，用于独立的集群容量上限。 */
   duskClusterMember?: true;
+  /** 明确工单的强制文件边界；空数组代表只读。 */
+  duskWrites?: readonly string[];
+  duskRecall?: true;
   /** Main 授权的 node/profile 精确交集；缺省时沿用 profile 的工具集。 */
   allowedToolIds?: readonly string[];
   skillPaths: readonly string[];
@@ -3970,6 +4011,8 @@ function parseResolvedAgentTypeSpawnConfig(value: unknown): ResolvedAgentTypeSpa
       'reasoning',
       'thinkingLevel',
       'duskClusterMember',
+      'duskWrites',
+      'duskRecall',
       'allowedToolIds',
       'skillPaths',
       'skillBindingIds',
@@ -4000,6 +4043,10 @@ function parseResolvedAgentTypeSpawnConfig(value: unknown): ResolvedAgentTypeSpa
       (value.duskClusterMember !== true ||
         value.tools !== 'all' ||
         !typeKey.startsWith('dusk:'))) ||
+    (value.duskWrites !== undefined &&
+      (value.duskClusterMember !== true || !isJobFiles(value.duskWrites))) ||
+    (value.duskRecall !== undefined &&
+      (value.duskRecall !== true || value.duskClusterMember !== true)) ||
     (value.allowedToolIds !== undefined &&
       (!Array.isArray(value.allowedToolIds) || !value.allowedToolIds.every(isNonEmptyString))) ||
     !skillPaths ||

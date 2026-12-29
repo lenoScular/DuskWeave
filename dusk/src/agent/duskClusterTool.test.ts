@@ -7,6 +7,43 @@ import { createDuskClusterTool } from './duskClusterTool';
 const clusterId = '80ed2689-a9b3-4a73-9000-d02010000004';
 
 describe('暮色集群工具', () => {
+  it('部分兼容模型把开关和嵌套数组字符串化，schema 前恢复，非法串和越权仍不接收', () => {
+    const tool = createDuskClusterTool(vi.fn());
+    const job = { memberId: clusterId, task: '只读核对' };
+    expect(
+      tool.prepareArguments?.({ background: 'true', jobs: [{ ...job, writes: '[]', after: [] }] })
+    ).toEqual({ background: true, jobs: [{ ...job, writes: [] }] });
+    expect(tool.prepareArguments?.({ background: 'false' })).toEqual({ background: false });
+    expect(tool.prepareArguments?.({ background: 'sometimes' })).toEqual({
+      background: 'sometimes',
+    });
+  });
+  it('主控只能由 worker 附加当前用户记录标识，模型不能伪造原始请求', async () => {
+    const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const tool = createDuskClusterTool(invoke);
+    const row = { type: 'message', id: 'abc123', message: { role: 'user', content: '只改渲染层' } };
+    const ctx = { sessionManager: { getBranch: () => [row] } } as never;
+    const request = { operation: 'delegate', task: '优化显示', clusterId };
+    await tool.execute('id', request, undefined, undefined, ctx);
+    expect(invoke).toHaveBeenCalledWith(expect.objectContaining({ origin: 'abc123' }), undefined);
+    await expect(
+      tool.execute('id', { ...request, origin: 'other' }, undefined, undefined, ctx)
+    ).rejects.toThrow();
+    expect(invoke).toHaveBeenCalledOnce();
+  });
+  it('通用工单先还原字符串数组，不混用分章协议，主控可直接交付单人辅助任务', async () => {
+    const invoke = vi.fn(async () => ({ ok: true as const, value: {} }));
+    const tool = createDuskClusterTool(invoke);
+    const jobs = [{ memberId: clusterId, task: '核对接口', writes: ['src/api.ts'] }];
+    const request = { operation: 'delegate', clusterId, task: '核对', jobs: JSON.stringify(jobs) };
+    expect(tool.prepareArguments?.(request)).toEqual({ ...request, jobs });
+    expect(portableSchemaIssues(tool.parameters, tool.name)).toEqual([]);
+    await tool.execute('id', request, undefined, undefined, {} as never);
+    expect(invoke).toHaveBeenCalledWith(
+      { ...request, operation: 'dusk-cluster-delegate', jobs },
+      undefined
+    );
+  });
   it('委托失败后本轮不能静默代写、执行命令或反复委托，仍可查证；新用户消息解除限制', async () => {
     const handlers = new Map<string, (e: unknown, ctx: unknown) => unknown>();
     const branch = [{ type: 'message', id: 'one', message: { role: 'user' } }];

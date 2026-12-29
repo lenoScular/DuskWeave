@@ -712,6 +712,17 @@ describe('parent/child commands', () => {
     };
     const command = { type: 'spawn-child', identity: { ...child, typeKey }, cwd: '/repo', config };
     expect(parseAgentCommand(command)).toEqual(command);
+    const scoped = { ...command, config: { ...config, duskWrites: ['lib/a.ts'] } };
+    expect(parseAgentCommand(scoped)).toEqual(scoped);
+    expect(
+      parseAgentCommand({ ...command, config: { ...config, duskWrites: ['../a.ts'] } })
+    ).toBeNull();
+    expect(
+      parseAgentCommand({
+        ...command,
+        config: { ...config, duskClusterMember: undefined, duskWrites: [] },
+      })
+    ).toBeNull();
     for (const invalid of [false, 'true', 10]) {
       expect(
         parseAgentCommand({ ...command, config: { ...config, duskClusterMember: invalid } })

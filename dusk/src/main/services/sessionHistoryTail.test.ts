@@ -129,6 +129,22 @@ it('文稿仅来自本轮成功写入的全文，后续编辑让旧稿失效', (
   ).toEqual([]);
 });
 
+it('明确工单不能用失败的补丁、部分写入或上一次成功的同文件调用通过验收', () => {
+  const patch = (isError: boolean) => ({
+    role: 'toolResult',
+    toolCallId: 'patch',
+    toolName: 'apply_patch',
+    isError,
+    content: [],
+    fileChanges: [{ path: 'a.ts', type: 'add' as const, oldText: '', newText: 'a' }],
+  });
+  const rows = [{ role: 'user', content: [] }, patch(false), patch(true)];
+  expect(projectDuskMemberReply(rows, 'scratch', path.resolve('work'), true).files).toEqual([]);
+  expect(
+    projectDuskMemberReply([...rows, patch(false)], 'scratch', path.resolve('work'), true).files
+  ).toEqual(['a.ts']);
+});
+
 it('成员交付仅收集成功调用确认的工作区文件，不采信模型自述或越界路径', () => {
   const tool = (id: string, name: string, file: string) => ({
     type: 'toolCall' as const,

@@ -72,6 +72,7 @@ export function registerSessionMind(options: {
   }, 60000);
   timer.unref();
   return {
+    clusterBrief: mind.clusterBrief.bind(mind),
     designReviews: mind.designReviews.bind(mind),
     reconcile,
     dispose: () => {

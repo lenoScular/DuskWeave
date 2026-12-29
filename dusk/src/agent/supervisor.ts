@@ -241,7 +241,9 @@ import {
   writeDetachedTasksManifest,
 } from './detachedTasksManifest';
 import { omitNamedTools } from './disallowedTools';
-import { createDuskClusterTool, duskDelegationGuard } from './duskClusterTool';
+import { createDuskClusterTool, createParentRecall, makeDelegationGuard } from './duskClusterTool';
+import { memberBoundary } from './duskFileBoundary';
+import { DuskParallel } from './duskParallel';
 import { createNormalizedEditTool } from './editTool';
 import { type CompactCancel, formatCompactCancel, takeCompactCancel } from './ensoCompact/cancel';
 import type { EnsoCompactOptions } from './ensoCompact/types';
@@ -504,6 +506,7 @@ interface ManagedSession {
   delegation?: MemoryInvoker<DelegationOp>;
   secretary?: MemoryInvoker<SecretaryInvokeOp>;
   agentControl?: AgentControlInvoker;
+  duskParallel?: DuskParallel;
   /** 已因不支持 adaptive 降级过的模型（虚拟模型下每个成员各降一次） */
   adaptiveDowngraded: Set<string>;
   computer?: ComputerInvoker;
@@ -1428,6 +1431,7 @@ export class SessionSupervisor {
   /** 释放父会话：中断 + 销毁 worker 侧会话树，jsonl 留盘。下游靠 parent-ended 把 started
    *  清回 false，之后可携新 cwd + resumeFile 重新 spawn（Move to worktree / 闲置回收后再点开）。 */
   private async releaseParent(managed: ManagedSession, reason: string): Promise<void> {
+    managed.duskParallel?.abort();
     const parentId = managed.identity.sessionId;
     this.workspaceClaims.forget(parentId);
     // 先收掉整棵子会话（coworker/child 都以 `${parentId}::` 为键前缀）
@@ -2410,6 +2414,7 @@ export class SessionSupervisor {
       }
       case 'append-session-custom-entry': {
         const managed = this.must(command.identity);
+        managed.duskParallel?.observe(command.entry);
         managed.session.sessionManager.appendCustomEntry('enso-agent-session', command.entry);
         materializeSessionFile(managed.session);
         managed.customEntries.push(command.entry);
@@ -2576,6 +2581,7 @@ export class SessionSupervisor {
       }
       case 'abort': {
         const managed = this.must(command.identity);
+        managed.duskParallel?.abort();
         // 重试倒计时中 pi 只发 auto_retry_end、不再有 agent_end：须按取消重试同口径收口，
         // 否则 renderer 的中断标记吞掉下一轮收束（队列不再泵），排队压缩永远停在 queued
         const retrying = managed.session.isRetrying;
@@ -2797,11 +2803,11 @@ export class SessionSupervisor {
     const persona: PersonaHolder | undefined = systemPrompt ? { current: systemPrompt } : undefined;
     const fastRequest: FastRequestState | undefined =
       !botMode && !secretaryMode && !remote ? { model: settingsModelRef(model) } : undefined;
+    const parallel =
+      duskClusterTools && !botMode && !secretaryMode && !remote ? new DuskParallel() : undefined;
     const resourceLoader = createSessionResourceLoader({
       fastRequest,
-      ...(duskClusterTools && !botMode && !secretaryMode && !remote
-        ? { duskGuard: duskDelegationGuard }
-        : {}),
+      ...(parallel ? { duskGuard: makeDelegationGuard(parallel) } : {}),
       branchContext: this.branchContextExtension(() => managedRef),
       ...(!botMode && !secretaryMode && !remote
         ? { mind: mindExtension(this.restartDataDir(), sessionId) }
@@ -3194,7 +3200,7 @@ export class SessionSupervisor {
         const childExploreFold = exploreFoldEnabled ? createExploreFoldState() : undefined;
         const typed = Boolean(resolved || agentType);
         const childCodemode = new CodemodeHost({
-          codemode: toolEnabled('isolated_sandbox'),
+          codemode: !resolved?.duskWrites && toolEnabled('isolated_sandbox'),
           deferredServers: typed ? [] : deferredMcp,
         });
         const selectedSkillPaths = resolved?.skillPaths ?? agentType?.skillPaths ?? [];
@@ -3219,6 +3225,7 @@ export class SessionSupervisor {
           });
         }
         const subLoader = createSessionResourceLoader({
+          ...(resolved?.duskWrites ? { duskGuard: memberBoundary(cwd, resolved.duskWrites) } : {}),
           branchContext,
           silentTurnRecovery,
           oauthPoolRecovery: this.oauthPoolRecovery(),
@@ -3296,7 +3303,14 @@ export class SessionSupervisor {
             childIdentity?.sessionId ?? `${sessionId}-child`
           ),
         });
-        const rawSubTools = childTools;
+        const rawSubTools = resolved?.duskWrites
+          ? childTools.filter(
+              (tool) =>
+                resolved.allowedToolIds?.includes(tool.name) &&
+                !childPluginTools.includes(tool) &&
+                !typeMcpTools.includes(tool)
+            )
+          : childTools;
         const decorateChild = (tools: Def[]) =>
           decorateSessionTools(tools, {
             runaway: childRunaway,
@@ -3329,7 +3343,7 @@ export class SessionSupervisor {
               cwd
             )
           : undefined;
-        if (childIdentity) {
+        if (childIdentity && !resolved?.duskWrites) {
           const childServers = typed
             ? selectedMcp
             : directMcp.filter((server) => !isDeferredMcp(server));
@@ -3603,7 +3617,12 @@ export class SessionSupervisor {
         : []),
       ...builtin('ask_user', [createAskTool(askManager)]),
       ...(duskClusterTools
-        ? [createDuskClusterTool((request, signal) => agentControl.invoke(request, signal))]
+        ? [
+            createDuskClusterTool(
+              (request, signal) => agentControl.invoke(request, signal),
+              parallel
+            ),
+          ]
         : builtin('subagent', [unifiedSubagentTool])),
       ...(duskClusterTools
         ? []
@@ -3763,6 +3782,7 @@ export class SessionSupervisor {
     );
     if (instanceId) managedRef.instanceId = instanceId;
     managedRef.agentControl = agentControl;
+    managedRef.duskParallel = parallel;
     managedRef.duskThinkingLevel = duskThinkingLevel;
     managedRef.fastRequest = fastRequest;
     managedRef.workflowRuns = workflowRuns;
@@ -4185,6 +4205,7 @@ export class SessionSupervisor {
    * 挂起的 tool_call 检查由子会话 invoker 按拦下结束：不等本地兜底，也不让没检查完的工具在关闭后执行。
    */
   private closeChildPlugins(managed: ManagedSession, reason: string): void {
+    managed.agentControl?.close('Child session closed');
     const events = managed.pluginEvents;
     if (events?.plan.observe.includes('session_end')) events.notify('session_end', { reason });
     managed.pluginTools?.cancelAll('Child session closed');
@@ -4259,12 +4280,27 @@ export class SessionSupervisor {
       parent.gate.floorOptions
     );
     const askManager = this.createAskManager(identity, gate.humanTimeoutMs);
+    const recallControl =
+      config.duskRecall && !resumeFile
+        ? new AgentControlInvoker(
+            identity,
+            (event) => this.options.emit(event),
+            randomUUID,
+            () => {
+              if (!managedRef) throw Error('成员未就绪');
+              return ++managedRef.seq;
+            }
+          )
+        : undefined;
     const result = await factory.createChildSession({
       resolved: config,
       identity,
       gate,
       resumeFile,
       extraTools: [
+        ...(recallControl
+          ? [createParentRecall((request, signal) => recallControl.invoke(request, signal))]
+          : []),
         createMessageMainTool(
           (text, urgent) => this.notifier.notify(identity.parent.sessionId, text, { urgent }),
           identity.instanceName
@@ -4315,6 +4351,7 @@ export class SessionSupervisor {
       ...(result.runawayGuard ? { runawayGuard: result.runawayGuard } : {}),
       ...(result.requestBudget ? { requestBudget: result.requestBudget } : {}),
     });
+    if (recallControl) managedRef.agentControl = recallControl;
     this.attachChildPlugins(managedRef, result, Boolean(resumeFile));
     if (!resumeFile && identity.typeKey.startsWith('dusk:')) {
       const marker = parseAgentSessionCustomEntry({
@@ -5876,6 +5913,7 @@ export class SessionSupervisor {
   }
 
   private failTurn(managed: ManagedSession, error: string, retryExhausted = false): void {
+    managed.duskParallel?.abort();
     if (managed.fastRequest) managed.fastRequest.requested = undefined;
     const turnId = managed.currentTurnId ?? managed.abortedTurnId ?? randomUUID();
     const aborted = managed.turnAborted === true;
@@ -6464,6 +6502,7 @@ export class SessionSupervisor {
       managed.memory?.cancelAll('Enso worker shutdown');
       managed.delegation?.cancelAll('Enso worker shutdown');
       managed.secretary?.cancelAll('Enso worker shutdown');
+      managed.duskParallel?.abort();
       managed.agentControl?.close('Enso worker shutdown');
       managed.currentTurnId = undefined;
       managed.computer?.cancelAll('Enso worker shutdown');

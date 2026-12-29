@@ -48,6 +48,136 @@ function harness(
 }
 
 describe('受邀集群真实协作', () => {
+  it('相近时间到达的独立工单共用一次代表验收；少量工作不放大调用量', async () => {
+    const jobs = [
+      { memberId: one.id, task: '核对 A' },
+      { memberId: two.id, task: '核对 B' },
+    ];
+    const ports = {
+      ...harness([]),
+      jobs,
+      lead: vi.fn(async () => '{"status":"accepted","summary":"两项通过"}'),
+    };
+    ports.complete.mockReset().mockImplementation(async (_s: string, input: string) =>
+      JSON.stringify({
+        status: 'accepted',
+        summary: '已核对',
+        reviews: JSON.parse(input).replies.map((r: { memberId: string }) => ({
+          memberId: r.memberId,
+          status: 'accepted',
+          text: '已核实',
+        })),
+      })
+    );
+    ports.runMember.mockImplementation(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(() => resolve({ status: 'ready_for_review', images: [], text: '测试' }), 10)
+        )
+    );
+    const result = await runDuskCluster(design, '核对两个模块', '', ports, signal);
+    expect(result.acceptance.status).toBe('accepted');
+    expect(ports.complete).toHaveBeenCalledOnce();
+    expect(ports.lead).toHaveBeenCalledOnce();
+  });
+  it('每批只生成一次上下文，前置只交给依赖成员，代表、成员和主控不重复规划', async () => {
+    const ports = {
+      ...harness([]),
+      brief: vi.fn(() => '原文：只调研，不发布'),
+      jobs: [
+        { memberId: one.id, task: '读配置' },
+        { memberId: two.id, task: '查证', after: [one.id] },
+      ],
+    };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '验收材料', images: [] });
+    await runDuskCluster(design, '需求', '', ports, signal);
+    expect(ports.brief).toHaveBeenCalledOnce();
+    expect(ports.brief).toHaveBeenCalledWith([one.id, two.id]);
+    for (const call of ports.runMember.mock.calls)
+      expect(call[1].match(/只调研，不发布/g)).toHaveLength(1);
+    expect(ports.runMember.mock.calls[0][1]).not.toContain('验收材料');
+    expect(ports.runMember.mock.calls[1][1]).toContain('验收材料');
+    expect(ports.complete.mock.calls[0][1]).toContain('只调研，不发布');
+  });
+  it('主控明确分工时零规划，快单先验且不触发整批重复验收；慢单结束后主控仍复核全部', async () => {
+    const slow = Promise.withResolvers<DuskMemberReport>();
+    const jobs = [
+      { memberId: one.id, task: '核对排版' },
+      { memberId: two.id, task: '核对用词' },
+    ];
+    const lead = vi.fn(async () => JSON.stringify({ status: 'accepted', summary: '两条已核实' }));
+    const ports = { ...harness([]), jobs, lead, proof: vi.fn() };
+    ports.runMember.mockImplementation(async (m: typeof one) =>
+      m.id === one.id ? { status: 'ready_for_review', text: '快单证据', images: [] } : slow.promise
+    );
+    ports.complete.mockReset().mockImplementation(async (_s: string, input: string) =>
+      JSON.stringify({
+        status: 'accepted',
+        summary: '核实',
+        reviews: JSON.parse(input).replies.map((r: { memberId: string }) => ({
+          memberId: r.memberId,
+          status: 'accepted',
+          text: '已检查',
+        })),
+      })
+    );
+    const result = runDuskCluster(design, '两人检查正文', '', ports, signal);
+    try {
+      await vi.waitFor(() =>
+        expect(ports.proof).toHaveBeenCalledWith(
+          expect.objectContaining({ kind: 'accepted', memberId: one.id })
+        )
+      );
+      expect(lead).not.toHaveBeenCalled();
+    } finally {
+      slow.resolve({ status: 'ready_for_review', text: '慢单证据', images: [] });
+    }
+    const done = await result;
+    expect(done.acceptance.status).toBe('accepted');
+    expect(done.assigned.map((r) => r.text)).toEqual(['快单证据', '慢单证据']);
+    expect(ports.complete.mock.calls.map((c) => c[5])).toEqual(['review', 'review']);
+    expect(lead).toHaveBeenCalledOnce();
+    expect(lead.mock.calls[0]).toEqual([expect.stringMatching(/快单证据.*慢单证据/)]);
+  });
+  it('受邀范围、授权和依赖在启动前校验，非法工单不回落重规划', async () => {
+    for (const jobs of [
+      [{ memberId: design.representativeId!, task: '不合法' }],
+      [{ memberId: one.id, task: '不合法', after: [two.id] }],
+    ]) {
+      const ports = { ...harness([]), jobs };
+      await expect(runDuskCluster(design, '执行', '', ports, signal)).rejects.toThrow();
+      expect(ports.runMember).not.toHaveBeenCalled();
+      expect(ports.complete).not.toHaveBeenCalled();
+    }
+  });
+  it('验收不通过不放行下游，不允许后续汇总改写结论', async () => {
+    const jobs = [
+      { memberId: one.id, task: '读配置' },
+      { memberId: two.id, task: '读前置证据', after: [one.id] },
+    ];
+    const ports = { ...harness([]), jobs, lead: vi.fn() };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '材料', images: [] });
+    ports.complete.mockReset().mockResolvedValue(
+      JSON.stringify({
+        status: 'needs_revision',
+        summary: '缺证据',
+        reviews: [{ memberId: one.id, status: 'needs_revision', text: '缺少文件' }],
+      })
+    );
+    const result = await runDuskCluster(design, '检查配置', '', ports, signal);
+    expect(result.acceptance.status).toBe('needs_revision');
+    expect(result.assigned[1].status).toBe('blocked');
+    expect(ports.runMember).toHaveBeenCalledOnce();
+    expect(ports.lead).not.toHaveBeenCalled();
+  });
+  it('声明写文件的成员只回报成功但缺写入证据，不能当作完成', async () => {
+    const jobs = [{ memberId: one.id, task: '修改文件', writes: ['a.ts'] }];
+    const ports = { ...harness([]), jobs, lead: vi.fn() };
+    ports.runMember.mockResolvedValue({ status: 'ready_for_review', text: '已修改', images: [] });
+    const result = await runDuskCluster(design, '修改文件', '', ports, signal);
+    expect(result.assigned[0].status).toBe('unverified');
+    expect(result.acceptance.status).not.toBe('accepted');
+  });
   it('非正文的成功回执可以打开真实依据文件，但不将文件名冒充已读内容', async () => {
     const ports = { ...harness([{ memberId: one.id, task: '校验关联资料' }]), proof: vi.fn() };
     ports.runMember.mockResolvedValue({

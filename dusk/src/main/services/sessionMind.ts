@@ -18,8 +18,9 @@ import {
 import type { ModelRef } from '@shared/types/agent';
 import { Value } from 'typebox/value';
 import { loadMind, mindFile } from '../../agent/mindFiles';
-import { planMind } from '../../agent/mindProjection';
+import { planMind, recallProjection } from '../../agent/mindProjection';
 import { writeJsonAtomic } from './bots/files';
+import { briefMaterial, type DuskBrief } from './duskBrief';
 import { redactSecrets } from './memory/distill';
 import { scanMemoryInjection } from './memory/injectionScan';
 
@@ -206,6 +207,50 @@ export class SessionMind {
     return this.deps
       .sources()
       .filter((p) => p.project === s.project && (!s.temporary || p.id === s.id));
+  }
+  /** 不导出原始消息表给子会话；每次读取时复查文件、当前分支和授权段。 */
+  clusterBrief(
+    id: string,
+    project: string,
+    provider: string,
+    task: string,
+    origin?: string
+  ): DuskBrief | undefined {
+    const source = this.source(id);
+    if (source.project !== project || source.model?.providerId !== provider) return;
+    const modelId = source.model.modelId;
+    const file = source.file;
+    const state = this.state(source);
+    const material = briefMaterial(this.plan(source, state), state, task, origin);
+    if (!material) return;
+    const { text, allow } = material;
+    if (!allow.size) return { text };
+    return {
+      text,
+      recall: (range) => {
+        const next = this.source(id);
+        check(
+          next.file === file &&
+            next.project === project &&
+            next.model?.providerId === provider &&
+            next.model.modelId === modelId
+        );
+        const snapshot = this.plan(next, this.state(next));
+        const summaries = new Map(
+          snapshot.groups.filter((g) => g.kind === 'summary').map((g) => [g.key, g.summary])
+        );
+        const rows = snapshot.rows.filter((r) => {
+          const original = allow.get(r.no);
+          return (
+            original?.id === r.id &&
+            !r.visibility &&
+            original.group === r.group &&
+            original.summary === summaries.get(r.group)
+          );
+        });
+        return redactSecrets(recallProjection({ rows, groups: snapshot.groups }, range));
+      },
+    };
   }
   private snapshot(s: MindSource): MindSnapshot {
     const state = this.state(s);

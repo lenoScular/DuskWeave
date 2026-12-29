@@ -31,12 +31,18 @@ function historical(summary: string, batch: MindRow[]) {
 
 /** 限定在用户已授权压缩的本会话片段，不扩大 turn_discard 和历史分支的原有读取边界。 */
 export function recallMind(manager: Source, state: MindState, id: string) {
+  return recallProjection(planMind(manager, state), id);
+}
+
+export function recallProjection(
+  { rows, groups }: { rows: MindRow[]; groups: MindGroup[] },
+  id: string
+) {
   const match = id.match(/^#(\d{1,10})(?:[-–]#?(\d{1,10}))?$/);
   const first = Number(match?.[1]),
     last = Number(match?.[2] ?? first);
   if (!match || first < 1 || last < first || last - first >= 12)
     throw new Error('使用 #0001 或 #0001-#0003，一次最多 12 条。');
-  const { rows, groups } = planMind(manager, state);
   const allowed = new Set(groups.filter((g) => g.kind === 'summary').map((g) => g.key));
   const selected = rows.filter((r) => r.no >= first && r.no <= last && allowed.has(r.group));
   if (selected.length !== last - first + 1) throw new Error('编号不在当前分支已确认的分段摘要内。');

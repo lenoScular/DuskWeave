@@ -192,6 +192,14 @@ function isSameGeneration(left: SessionIdentity, right: SessionIdentity): boolea
 const MAX_FILE_MENTION_TOTAL_BYTES = 512 * 1024;
 
 export class AgentDispatchService {
+  private readonly parentReaders = new Map<
+    string,
+    { child: ChildSessionIdentity; read: (range: string) => string | undefined }
+  >();
+  recallParent(child: ChildSessionIdentity, range: string) {
+    const grant = this.parentReaders.get(child.sessionId);
+    if (grant && isSameChildSessionIdentity(child, grant.child)) return grant.read(range);
+  }
   private readonly waiters = new Set<EventWaiter>();
   private readonly active = new Map<string, ActiveDispatch>();
   private readonly recent = new Map<string, AgentDispatchResult>();
@@ -237,6 +245,7 @@ export class AgentDispatchService {
 
   /** Main 已校验集群、代表和实名成员；调用方不能从 renderer 构造执行配置。 */
   async runDuskMember(input: {
+    recall?: (range: string) => string;
     parent: SessionIdentity;
     source: { parentConversationId: string; parentProjectPath: string };
     config: ResolvedAgentTypeSpawnConfig;
@@ -304,6 +313,20 @@ export class AgentDispatchService {
       this.verifyChildReady(reservation, ready, config, input.model, input.tools);
       check();
       readyForTask = true;
+      if (input.recall)
+        this.parentReaders.set(child.sessionId, {
+          child,
+          read: (range) => {
+            if (
+              signal.aborted ||
+              !input.current() ||
+              !this.options.sessionIndex.isReady(parent) ||
+              !this.options.sessionIndex.isReady(child)
+            )
+              return;
+            return input.recall?.(range);
+          },
+        });
       const posted = this.options.host.promptChild(child, turnId, {
         text: task,
         images: input.images ?? [],
@@ -376,6 +399,8 @@ export class AgentDispatchService {
       }
       throw new DuskClusterError(reason);
     } finally {
+      if (this.parentReaders.get(child.sessionId)?.child === child)
+        this.parentReaders.delete(child.sessionId);
       if (spawned) this.options.host.dismissChild(parent, child, false);
       else this.options.sessionIndex.releaseChild(child);
     }
