@@ -2,13 +2,21 @@ import type { BotUsageRow } from '@shared/usage/botUsage';
 import { formatCost, formatDelta, formatDurationMs, formatTokens } from '@shared/usage/format';
 import {
   USAGE_RANGE_DAYS,
+  type UsageProject,
   type UsageRangeDays,
   type UsageSummary,
   type UsageTotals,
 } from '@shared/usage/types';
-import { RefreshCw } from 'lucide-react';
+import { FolderOpen, RefreshCw } from 'lucide-react';
 import * as React from 'react';
 import { Button } from '@/components/ui/button';
+import {
+  Select,
+  SelectItem,
+  SelectPopup,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 import { useSettingsStore } from '@/stores/settings';
@@ -28,41 +36,50 @@ const RANGE_LABEL_KEYS: Record<UsageRangeDays, string> = {
 /** 用量：本机 pi 会话的 token 统计与按 catalog 估算的费用。只读，不联网。 */
 export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {}) {
   const { t } = useI18n();
-  const [days, setDays] = React.useState<UsageRangeDays>(7);
-  const [summary, setSummary] = React.useState<UsageSummary | null>(null);
+  const [days, setDays] = React.useState<UsageRangeDays>(dashboard ? 1 : 7);
+  const [projectKey, setProjectKey] = React.useState<string>();
+  const [result, setResult] = React.useState<UsageSummary | null>(null);
   const botMode = useSettingsStore((s) => s.botModeEnabled);
   const [botRows, setBotRows] = React.useState<BotUsageRow[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
-  // latest-wins：快速切换周期时，慢响应不得覆盖新周期的结果
+  // 只沿用上一次的项目选项，切换项目 / 周期时绝不把旧结果贴到新条件下。
+  const summary =
+    !error && result?.days === days && result.projectKey === projectKey ? result : null;
   const requestId = React.useRef(0);
 
   const load = React.useCallback(
     async (range: UsageRangeDays) => {
       const id = ++requestId.current;
       setLoading(true);
-      const [result, bots] = await Promise.all([
-        window.electronAPI.usage
-          .summary(range)
-          .catch(() => ({ ok: false as const, error: '暂时无法读取本地用量，请重试。' })),
-        botMode ? window.electronAPI.bots.usageSummary(range).catch(() => null) : null,
+      const api = window.electronAPI.usage;
+      const [usage, bots] = await Promise.all([
+        (projectKey === undefined ? api.summary(range) : api.summary(range, projectKey)).catch(
+          () => ({ ok: false as const, error: '暂时无法读取本地用量，请重试。' })
+        ),
+        // Bot 独立账本只支持按日全局汇总，不可混入项目明细。
+        botMode && projectKey === undefined
+          ? window.electronAPI.bots.usageSummary(range).catch(() => null)
+          : null,
       ]);
       if (id !== requestId.current) return;
       setLoading(false);
       setBotRows(bots?.ok ? bots.rows : null);
-      if (result.ok) {
-        setSummary(result.summary);
+      if (usage.ok) {
+        setResult(usage.summary);
         setError(null);
       } else {
-        setSummary(null);
-        setError(result.error);
+        setError(usage.error);
       }
     },
-    [botMode]
+    [botMode, projectKey]
   );
 
   React.useEffect(() => {
     void load(days);
+    return () => {
+      requestId.current++;
+    };
   }, [days, load]);
 
   return (
@@ -87,7 +104,14 @@ export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {
         </Button>
       </div>
 
-      <RangePills value={days} onChange={setDays} />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ProjectFilter
+          projects={result?.projects ?? []}
+          value={projectKey}
+          onChange={setProjectKey}
+        />
+        <RangePills value={days} onChange={setDays} />
+      </div>
       {loading && (
         <p role="status" className="text-sm text-muted-foreground">
           正在汇总本地记录…
@@ -96,72 +120,17 @@ export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      {summary && summary.days === days && (
+      {summary && (
         <>
           {!summary.totals.messages && (
             <p className="text-sm text-muted-foreground">本周期暂无用量记录。</p>
           )}
+          <p className="text-xs text-muted-foreground">
+            {days === 1 ? '今日 · 较昨日' : `近 ${days} 天 · 较前 ${days} 天`}，按本地自然日统计
+          </p>
           <StatGrid totals={summary.totals} previous={summary.previous} />
-          <DailyTrendChart daily={summary.daily} />
-          <HourlyHeatmap heatmap={summary.heatmap} />
-          <div className="grid gap-4 xl:grid-cols-2">
-            <RankingTable
-              title={t('By model')}
-              countLabel={t('Messages')}
-              emptyLabel={t('No usage in this period')}
-              rows={summary.byModel.map((row) => ({
-                key: row.model,
-                name: row.model,
-                cost: row.cost,
-                tokens: row.tokens,
-                count: row.messages,
-              }))}
-            />
-            <RankingTable
-              title={t('By project')}
-              countLabel={t('Sessions')}
-              emptyLabel={t('No usage in this period')}
-              rows={summary.byProject.map((row) => ({
-                key: row.project || '#',
-                name: row.project,
-                cost: row.cost,
-                tokens: row.tokens,
-                count: row.sessions,
-              }))}
-            />
-            <RankingTable
-              title="按服务商"
-              countLabel="请求"
-              emptyLabel={t('No usage in this period')}
-              rows={summary.byProvider.map((r) => ({ ...r, count: r.messages }))}
-            />
-            <RankingTable
-              title="按智能体"
-              countLabel="请求"
-              emptyLabel={t('No usage in this period')}
-              rows={summary.byAgent.map((r) => ({
-                ...r,
-                count: r.messages,
-                name: summary.byAgent.some((o) => o.key !== r.key && o.name === r.name)
-                  ? `${r.name} · ${r.key.slice(-6)}`
-                  : r.name,
-              }))}
-            />
-          </div>
-          {botMode && botRows && (
-            <RankingTable
-              title={t('By member')}
-              countLabel={t('Sessions')}
-              emptyLabel={t('No usage in this period')}
-              rows={botRows.map((row) => ({
-                key: row.botId,
-                name: row.name || t('Deleted member'),
-                cost: row.cost,
-                tokens: row.tokens,
-                count: row.sessions,
-              }))}
-            />
-          )}
+          <DailyTrendChart days={days} trend={summary.trend} />
+          <RankingTable summary={summary} bots={botMode && !projectKey ? botRows : null} />
           {summary.unpricedModels.length > 0 && (
             <p className="text-xs text-muted-foreground">
               {t('No catalog price for: {{models}}. Their cost is not included.', {
@@ -169,6 +138,7 @@ export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {
               })}
             </p>
           )}
+          <HourlyHeatmap heatmap={summary.heatmap} />
         </>
       )}
       <UsagePricingEditor
@@ -177,6 +147,51 @@ export function UsageSettings({ dashboard = false }: { dashboard?: boolean } = {
         onChanged={() => void load(days)}
       />
     </div>
+  );
+}
+
+function ProjectFilter({
+  projects,
+  value,
+  onChange,
+}: {
+  projects: UsageProject[];
+  value?: string;
+  onChange: (value?: string) => void;
+}) {
+  const counts = new Map<string, number>();
+  for (const { name } of projects) counts.set(name, (counts.get(name) ?? 0) + 1);
+  const items = [{ value: 'all', label: '全部项目' }];
+  for (const { key, name } of projects) {
+    const label = name || '未绑定项目';
+    items.push({
+      value: key,
+      label: counts.get(name) === 1 ? label : `${label} · ${key.slice(-6)}`,
+    });
+  }
+  if (value && !projects.some((p) => p.key === value)) {
+    items.push({ value, label: '已选项目（暂无记录）' });
+  }
+  return (
+    <Select
+      items={items}
+      value={value ?? 'all'}
+      onValueChange={(key) => {
+        if (key !== null) onChange(key === 'all' ? undefined : key);
+      }}
+    >
+      <SelectTrigger size="sm" className="w-56 max-w-full" aria-label="按项目筛选">
+        <FolderOpen />
+        <SelectValue />
+      </SelectTrigger>
+      <SelectPopup className="max-w-sm">
+        {items.map((item) => (
+          <SelectItem key={item.value} value={item.value}>
+            {item.label}
+          </SelectItem>
+        ))}
+      </SelectPopup>
+    </Select>
   );
 }
 
@@ -255,7 +270,7 @@ function StatGrid({ totals, previous }: { totals: UsageTotals; previous: UsageTo
         delta={formatDelta(previous.sessions, totals.sessions)}
       />
       <StatCard
-        label={t('Messages')}
+        label="请求次数"
         value={totals.messages.toLocaleString()}
         delta={formatDelta(previous.messages, totals.messages)}
       />

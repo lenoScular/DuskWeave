@@ -713,8 +713,10 @@ const electronAPI = {
   },
 
   usage: {
-    summary: (days: UsageRangeDays): Promise<UsageSummaryResult> =>
-      ipcRenderer.invoke(IPC_CHANNELS.USAGE_SUMMARY, days),
+    summary: (days: UsageRangeDays, projectKey?: string): Promise<UsageSummaryResult> =>
+      projectKey === undefined
+        ? ipcRenderer.invoke(IPC_CHANNELS.USAGE_SUMMARY, days)
+        : ipcRenderer.invoke(IPC_CHANNELS.USAGE_SUMMARY, days, projectKey),
   },
 
   privacyMask: {

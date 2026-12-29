@@ -1,17 +1,17 @@
-import { formatCost, formatTokens } from '@shared/usage/format';
-import type { UsageDailyPoint } from '@shared/usage/types';
+import { formatCost, formatDelta, formatTokens } from '@shared/usage/format';
+import type { UsageSummary, UsageTrendPoint } from '@shared/usage/types';
 import * as React from 'react';
+import { Checkbox } from '@/components/ui/checkbox';
 import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
-type Metric = 'tokens' | 'cost';
+type Metric = 'tokens' | 'messages' | 'cost';
 type SeriesId = 'output' | 'input' | 'cache';
 
 const W = 640;
 const H = 180;
 const PAD_TOP = 8;
-const PAD_BOTTOM = 18;
-const GAP_RATIO = 0.3;
+const BASE = H - 4;
 /** 非零段至少 2px，避免输出相对缓存小两个数量级时被线性坐标压没 */
 const MIN_SEG_PX = 2;
 
@@ -20,17 +20,24 @@ function dayLabel(day: string): string {
   return `${Number(m)}/${Number(d)}`;
 }
 
-const TOKEN_SERIES: Array<{ id: SeriesId; cls: string; swatch: string }> = [
-  { id: 'cache', cls: 'fill-foreground/15', swatch: 'bg-foreground/15' },
-  { id: 'input', cls: 'fill-foreground/45', swatch: 'bg-foreground/45' },
-  { id: 'output', cls: 'fill-foreground', swatch: 'bg-foreground' },
+function label(p: UsageTrendPoint): string {
+  if (p.hour !== undefined) return `${String(p.hour).padStart(2, '0')}:00`;
+  return p.day === p.until ? dayLabel(p.day) : `${dayLabel(p.day)}–${dayLabel(p.until)}`;
+}
+
+const TOKEN_SERIES: Array<{ id: SeriesId; cls: string }> = [
+  { id: 'cache', cls: 'fill-foreground/15' },
+  { id: 'input', cls: 'fill-foreground/45' },
+  { id: 'output', cls: 'fill-foreground' },
 ];
 
-/** 每日趋势：Token 模式堆叠 输出/输入/缓存；费用模式单柱。图例可点选系列。 */
-export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
+/** 两期共用一条纵轴，虚线只连接有值的相邻时段；未定价不是零费用。 */
+export function DailyTrendChart({ trend, days }: Pick<UsageSummary, 'trend' | 'days'>) {
   const { t } = useI18n();
+  const { current, previous } = trend;
+  const [compare, setCompare] = React.useState(true);
   const [metric, setMetric] = React.useState<Metric>('tokens');
-  const [hover, setHover] = React.useState<number | null>(null);
+  const [selected, setSelected] = React.useState<number>();
   const [on, setOn] = React.useState<Record<SeriesId, boolean>>({
     output: true,
     input: true,
@@ -45,25 +52,49 @@ export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
     });
   };
 
-  const values = daily.map((p) => {
-    if (metric === 'cost') return p.cost ?? 0;
-    return (on.output ? p.output : 0) + (on.input ? p.input : 0) + (on.cache ? p.cache : 0);
-  });
-  const max = Math.max(0, ...values);
-  const n = Math.max(1, daily.length);
+  const segments = (p: UsageTrendPoint) => {
+    if (metric !== 'tokens') return [{ v: p[metric], cls: 'fill-foreground' }];
+    return TOKEN_SERIES.filter((s) => on[s.id]).map((s) => ({
+      v: s.id === 'cache' ? p.cacheRead + p.cacheWrite : p[s.id],
+      cls: s.cls,
+    }));
+  };
+  const visibleTokens = (p: UsageTrendPoint) =>
+    metric === 'tokens' ? segments(p).reduce((sum, s) => sum + (s.v ?? 0), 0) : p.tokens;
+  const value = (p: UsageTrendPoint) => (metric === 'tokens' ? visibleTokens(p) : p[metric]);
+  const values = current.map(value);
+  const prior = compare ? previous.map(value) : [];
+  const known = [...values, ...prior].filter((v) => v !== null);
+  const max = Math.max(0, ...known);
+  const n = current.length;
   const slot = W / n;
-  const barW = Math.min(slot * (1 - GAP_RATIO), 64);
-  const plotH = H - PAD_TOP - PAD_BOTTOM;
+  const barW = Math.min(slot * 0.7, 64);
+  const plotH = BASE - PAD_TOP;
   const scale = (v: number) => (max > 0 ? (v / max) * plotH : 0);
-
-  const labelEvery = Math.max(1, Math.ceil(n / 12));
-  const hovered = hover !== null ? daily[hover] : null;
+  const active =
+    selected !== undefined && selected < n
+      ? selected
+      : Math.max(
+          0,
+          current.findLastIndex((p) => p.messages > 0)
+        );
+  const delta = compare ? formatDelta(prior[active], values[active]) : null;
+  const inspect = (p: UsageTrendPoint) =>
+    `${label(p)} · ${visibleTokens(p).toLocaleString()} Token · ${p.messages.toLocaleString()} 次请求 · ${formatCost(p.cost)}`;
+  const currentLabel = days === 1 ? '今日' : '本期';
+  const previousLabel = days === 1 ? '昨日' : '上期';
+  const grid = { gridTemplateColumns: `repeat(${n}, minmax(0, 1fr))` };
 
   return (
     <div className="rounded-lg border bg-card p-4">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <span className="text-sm font-medium">{t('Daily trend')}</span>
-        <div className="flex items-center gap-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm font-medium">
+          用量趋势{' '}
+          <span className="text-xs text-muted-foreground">
+            · {days === 1 ? '按小时汇总' : days === 90 ? '每 3 天汇总' : '每日汇总'}
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-3">
           {metric === 'tokens' && (
             <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
               <Legend
@@ -89,52 +120,34 @@ export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
           <MetricToggle value={metric} onChange={setMetric} />
         </div>
       </div>
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+        <span>
+          {metric === 'cost'
+            ? formatCost(known.length ? max : null)
+            : metric === 'messages'
+              ? `${max} 次`
+              : `${formatTokens(max)} Token`}
+        </span>
+        <label className="flex items-center gap-2">
+          <Checkbox checked={compare} onCheckedChange={setCompare} />
+          <span className="w-5 border-t-2 border-dashed border-info" />
+          {days === 1 ? '对比昨日' : '对比上期'}
+        </label>
+      </div>
       <div className="relative">
-        <div className="pointer-events-none absolute left-0 top-0 font-mono text-[10px] text-muted-foreground">
-          {metric === 'tokens' ? formatTokens(max) : formatCost(max > 0 ? max : null)}
-        </div>
-        {hovered && (
-          <div className="pointer-events-none absolute right-0 top-0 rounded bg-popover px-2 py-1 font-mono text-[11px] text-popover-foreground shadow-sm ring-1 ring-border">
-            {hovered.day}
-            {metric === 'tokens' ? (
-              <>
-                <div>
-                  {t('Output')} {formatTokens(hovered.output)}
-                </div>
-                <div>
-                  {t('Input')} {formatTokens(hovered.input)}
-                </div>
-                <div>
-                  {t('Cache')} {formatTokens(hovered.cache)}
-                </div>
-              </>
-            ) : (
-              <> · {formatCost(hovered.cost)}</>
-            )}
-          </div>
-        )}
         <svg
           viewBox={`0 0 ${W} ${H}`}
-          className="mt-4 block h-[180px] w-full"
-          role="img"
-          aria-label={t('Daily trend')}
-          onMouseLeave={() => setHover(null)}
+          preserveAspectRatio="none"
+          className="block h-[180px] w-full"
+          aria-hidden="true"
         >
-          {daily.map((p, i) => {
+          {current.map((p, i) => {
             const x = i * slot + (slot - barW) / 2;
-            const base = H - PAD_BOTTOM;
-            const segments =
-              metric === 'tokens'
-                ? TOKEN_SERIES.filter((s) => on[s.id]).map((s) => ({
-                    v: p[s.id],
-                    cls: s.cls,
-                  }))
-                : [{ v: p.cost ?? 0, cls: 'fill-emerald-600 dark:fill-emerald-500' }];
-            let y = base;
+            let y = BASE;
             return (
-              <g key={p.day} onMouseEnter={() => setHover(i)}>
-                <rect x={x} y={PAD_TOP} width={barW} height={plotH} className="fill-transparent" />
-                {segments.map((s) => {
+              <g key={label(p)}>
+                {segments(p).map((s) => {
+                  if (s.v === null) return null;
                   const h = s.v > 0 ? Math.max(MIN_SEG_PX, scale(s.v)) : 0;
                   y -= h;
                   return (
@@ -145,24 +158,90 @@ export function DailyTrendChart({ daily }: { daily: UsageDailyPoint[] }) {
                       width={barW}
                       height={h}
                       rx={1}
-                      className={cn(s.cls, hover === i && 'opacity-80')}
+                      className={s.cls}
                     />
                   );
                 })}
-                {i % labelEvery === 0 && (
-                  <text
-                    x={x + barW / 2}
-                    y={H - 4}
-                    textAnchor="middle"
-                    className="fill-muted-foreground font-mono text-[10px]"
-                  >
-                    {dayLabel(p.day)}
-                  </text>
+              </g>
+            );
+          })}
+          {prior.map((v, i) => {
+            if (v === null) return null;
+            const before = prior[i - 1];
+            const x = (i + 0.5) * slot;
+            const y = BASE - scale(v);
+            return (
+              <g key={label(previous[i])}>
+                {before != null && (
+                  <line
+                    x1={x - slot}
+                    y1={BASE - scale(before)}
+                    x2={x}
+                    y2={y}
+                    strokeDasharray="4 3"
+                    strokeWidth={1.5}
+                    className="stroke-info"
+                  />
                 )}
+                <circle cx={x} cy={y} r={2.5} className="fill-info" />
               </g>
             );
           })}
         </svg>
+        <div className="absolute inset-0 grid" style={grid}>
+          {current.map((p, i) => (
+            <button
+              type="button"
+              key={label(p)}
+              aria-pressed={active === i}
+              tabIndex={active === i ? 0 : -1}
+              className="aria-pressed:bg-foreground/5 focus-visible:outline-ring"
+              aria-label={`${currentLabel} ${inspect(p)}${compare ? `，${previousLabel} ${inspect(previous[i])}` : ''}`}
+              onMouseEnter={() => setSelected(i)}
+              onClick={() => setSelected(i)}
+              onFocus={() => setSelected(i)}
+              onKeyDown={(event) => {
+                const next =
+                  event.key === 'ArrowLeft'
+                    ? i - 1
+                    : event.key === 'ArrowRight'
+                      ? i + 1
+                      : event.key === 'Home'
+                        ? 0
+                        : event.key === 'End'
+                          ? n - 1
+                          : null;
+                if (next === null) return;
+                event.preventDefault();
+                const button = event.currentTarget.parentElement?.children[next];
+                if (button instanceof HTMLButtonElement) button.focus();
+              }}
+            />
+          ))}
+        </div>
+      </div>
+      <div
+        className="grid text-center font-mono text-[10px] text-muted-foreground"
+        style={grid}
+        aria-hidden="true"
+      >
+        {current.map((p, i) => (
+          <span key={label(p)}>
+            {i % Math.ceil(n / 7) === 0 ? (p.hour ?? dayLabel(p.day)) : ''}
+          </span>
+        ))}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+        <span>
+          {currentLabel} {inspect(current[active])}
+        </span>
+        {compare && (
+          <span className="text-muted-foreground">
+            {previousLabel} {inspect(previous[active])}{' '}
+            {delta &&
+              `· ${metric === 'tokens' ? 'Token' : metric === 'cost' ? '费用' : '请求'} ${delta}`}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -205,6 +284,7 @@ export function MetricToggle({
   const { t } = useI18n();
   const items: Array<{ id: Metric; label: string }> = [
     { id: 'tokens', label: t('Token') },
+    { id: 'messages', label: '请求' },
     { id: 'cost', label: t('Cost') },
   ];
   return (
@@ -213,6 +293,7 @@ export function MetricToggle({
         <button
           key={item.id}
           type="button"
+          aria-pressed={value === item.id}
           onClick={() => onChange(item.id)}
           className={cn(
             'rounded px-2 py-0.5 text-[11px] transition-colors',

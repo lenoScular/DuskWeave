@@ -4,14 +4,14 @@ import { app } from '@platform';
 import { aggregateUsage } from '@shared/usage/aggregate';
 import { mergeUsageSources } from '@shared/usage/ledger';
 import { type ModelPricing, mergePricingTable, type PricingTable } from '@shared/usage/pricing';
-import type { UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
+import type { UsageProject, UsageRangeDays, UsageSummaryResult } from '@shared/usage/types';
 import { getModelsDevModels } from '../modelsDevCatalog';
 import { getRuntime } from '../oauthProviders';
 import { loadUsageModelPricing, loadUsageProjectAliases, loadUsageProviders } from './aliases';
 import { loadLedger } from './ledgerStore';
 import { loadParsedSession, pruneParseCache, usageCacheDir } from './parseCache';
 import type { ParsedSession } from './parseSession';
-import { applyUsageProjectAliases } from './projectLabel';
+import { usageProject } from './projectLabel';
 
 function sessionDir(): string {
   return path.join(app.getPath('userData'), 'agent', 'sessions');
@@ -141,7 +141,10 @@ function loadSessionsOnce(): Promise<ParsedSession[]> {
   return sessionsInflight;
 }
 
-export async function getUsageSummary(days: UsageRangeDays): Promise<UsageSummaryResult> {
+export async function getUsageSummary(
+  days: UsageRangeDays,
+  projectKey?: string
+): Promise<UsageSummaryResult> {
   const now = Date.now();
   try {
     const dir = sessionDir();
@@ -151,17 +154,19 @@ export async function getUsageSummary(days: UsageRangeDays): Promise<UsageSummar
       getPricingTable(now),
     ]);
     const aliases = loadUsageProjectAliases();
-    const { records, activity } = mergeUsageSources(
-      sessions.map((session) => applyUsageProjectAliases(session, aliases)),
-      ledger.map((session) => applyUsageProjectAliases(session, aliases))
-    );
+    // 和 mergeUsageSources 一样，live 身份优先，先全局去重再筛选项目，避免 fork 复计。
+    const projectBySession = new Map<string, UsageProject>();
+    for (const session of [...ledger, ...sessions]) {
+      projectBySession.set(session.sessionId, usageProject(session.project, session.cwd, aliases));
+    }
+    const { records, activity } = mergeUsageSources(sessions, ledger);
     return {
       ok: true,
       summary: aggregateUsage(
         records,
         activity,
         mergePricingTable(pricing, loadUsageModelPricing()),
-        { days, now, provider: loadUsageProviders() }
+        { days, now, projectKey, projectBySession, provider: loadUsageProviders() }
       ),
     };
   } catch (error) {

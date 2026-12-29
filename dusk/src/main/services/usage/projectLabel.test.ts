@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   applyUsageProjectAliases,
   buildUsageProjectAliases,
+  usageProject,
   usageProjectLabel,
 } from './projectLabel';
 
@@ -15,6 +16,21 @@ const worktrees = [
 ];
 
 describe('usageProjectLabel', () => {
+  it('同一临时会话根的 UUID 子目录归组，普通目录和同路径的两台 SSH 不猜归属', () => {
+    const projects = [
+      { id: 's', path: '/tmp/test', kind: 'scratch', name: '临时会话' },
+      { id: 'a', kind: 'ssh', path: '/repo', name: 'A' },
+      { id: 'b', kind: 'ssh', path: '/repo', name: 'B' },
+    ];
+    for (const list of [projects, [...projects].reverse()]) {
+      const aliases = buildUsageProjectAliases({ projects: list });
+      expect(
+        usageProject('uuid', '/tmp/test/abe86bb9-4731-485a-a1af-a360c833551f', aliases)
+      ).toEqual(aliases.byProjectId.get('s'));
+      expect(usageProjectLabel('folder', '/tmp/test/folder', aliases)).toBe('folder');
+      expect(usageProjectLabel('repo', '/repo', aliases)).not.toMatch(/^[AB]$/);
+    }
+  });
   it('项目设置了别名时统计标签用别名', () => {
     const aliased = buildUsageProjectAliases({
       projects: [{ ...projects[0], alias: '线上' }],

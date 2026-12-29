@@ -6,7 +6,7 @@ export const USAGE_RANGE_DAYS = [1, 7, 30, 90] as const;
 export type UsageRangeDays = (typeof USAGE_RANGE_DAYS)[number];
 
 export function isUsageRangeDays(value: unknown): value is UsageRangeDays {
-  return (USAGE_RANGE_DAYS as readonly number[]).includes(value as number);
+  return USAGE_RANGE_DAYS.some((days) => days === value);
 }
 
 export interface UsageRecord {
@@ -29,7 +29,7 @@ export interface UsageRecord {
   reasoning: number;
 }
 
-export interface UsageTotals {
+export interface UsageMetrics {
   /** 有定价模型的费用之和；一条也定价不到时为 null */
   cost: number | null;
   input: number;
@@ -38,9 +38,12 @@ export interface UsageTotals {
   cacheWrite: number;
   /** input + output + cacheRead + cacheWrite */
   tokens: number;
-  sessions: number;
-  /** assistant 消息数 */
+  /** 每条去重后的模型请求计一次，含独立记账的辅助调用 */
   messages: number;
+}
+
+export interface UsageTotals extends UsageMetrics {
+  sessions: number;
   activeMs: number;
 }
 
@@ -54,32 +57,43 @@ export interface UsageDailyPoint {
   cost: number | null;
 }
 
-export interface UsageModelRow {
+export interface UsageTrendPoint extends UsageMetrics {
+  /** 本地日期，首尾均包含；按小时展示时为同一天 */
+  day: string;
+  until: string;
+  hour?: number;
+}
+
+export interface UsageModelRow extends UsageMetrics {
   model: string;
-  cost: number | null;
-  tokens: number;
-  messages: number;
+  /** 已经 Main 归一的服务商显示名，不能使用原始运行时身份 */
+  providers: string[];
   /** tokens 占比 0..1 */
   share: number;
   /** 有效单价 $/M；无价为 null */
   pricing: ModelPricing | null;
 }
 
-export interface UsageProjectRow {
+export interface UsageProject {
+  /** Main 下发的不透明标识。筛选时只回传此键，不传显示名或路径。 */
+  key: string;
+  name: string;
+}
+
+export interface UsageProjectRow extends UsageMetrics {
+  key: string;
   project: string;
-  cost: number | null;
-  tokens: number;
   sessions: number;
 }
 
-export interface UsageBreakdown {
+export interface UsageBreakdown extends UsageMetrics {
   key: string;
   name: string;
-  cost: number | null;
-  tokens: number;
-  messages: number;
 }
 export interface UsageSummary {
+  /** 以所有去重记录建立选项，切换时段或筛选到空集仍可切回。 */
+  projects: UsageProject[];
+  projectKey?: string;
   byProvider: UsageBreakdown[];
   byAgent: UsageBreakdown[];
   days: UsageRangeDays;
@@ -91,6 +105,8 @@ export interface UsageSummary {
   previous: UsageTotals;
   /** 恰好 days 个点，升序，无数据日补零 */
   daily: UsageDailyPoint[];
+  /** 1 天按当地钟点，7 / 30 天按日，90 天按连续三日，两期逐项对齐。 */
+  trend: { current: UsageTrendPoint[]; previous: UsageTrendPoint[] };
   /** 7×24，[weekday(0=周日)][hour]，值为 tokens */
   heatmap: number[][];
   byModel: UsageModelRow[];

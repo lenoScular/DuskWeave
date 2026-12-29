@@ -28,6 +28,7 @@ function readSettingsProjects(): UsageProjectRef[] {
     if (typeof project.path !== 'string' || !project.path) continue;
     out.push({
       id: project.id,
+      ...(typeof project.kind === 'string' ? { kind: project.kind } : {}),
       name: typeof project.name === 'string' ? project.name : '',
       path: project.path,
       ...(typeof project.alias === 'string' ? { alias: project.alias } : {}),

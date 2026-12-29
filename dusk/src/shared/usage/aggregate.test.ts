@@ -45,8 +45,19 @@ it('对话和无工具审校请求使用同一服务商，成员名不携带一�
   );
   expect(summary.byAgent[0].name).toBe('回枝（设计集群）');
   expect(summary.byProvider).toEqual([
-    { key: 'p1', name: '本地模型', messages: 2, cost: null, tokens: 17 },
+    {
+      key: 'p1',
+      name: '本地模型',
+      messages: 2,
+      cost: null,
+      tokens: 17,
+      input: 17,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
   ]);
+  expect(summary.byModel[0].providers).toEqual(['本地模型']);
 });
 it('跨服务商同名模型分开计数，同名角色不能合并；未署名、未定价均有明确归属', () => {
   const result = aggregateUsage(
@@ -70,6 +81,131 @@ it('跨服务商同名模型分开计数，同名角色不能合并；未署名�
   ]);
   expect(result.byAgent[2].cost).toBeNull();
   expect(result.byProvider[0].cost).toBe(15);
+});
+
+describe('aggregateUsage — 项目和对比趋势', () => {
+  it('项目隔离覆盖两期、活跃时长、热力图、未定价及四个维度，项目请求数不等于会话数', () => {
+    const ts = dayStart(0);
+    const records = [
+      record({ ts, input: 11, output: 2, cacheRead: 3, cacheWrite: 4 }),
+      record({ ts: ts + 1, input: 5 }),
+      record({ ts: ts - 1, output: 8 }),
+      ...[ts, ts - 1].map((time) =>
+        record({
+          ts: time,
+          input: 200,
+          model: 'other',
+          provider: 'other',
+          project: '',
+          sessionId: 's2',
+        })
+      ),
+    ];
+    const spans = [
+      { sessionId: 's1', spans: [{ start: ts - 10, end: ts + 20 }] },
+      { sessionId: 's2', spans: [{ start: ts - 50, end: ts + 60 }] },
+    ];
+    const summary = aggregateUsage(records, spans, PRICING, {
+      days: 1,
+      now: NOW,
+      projectKey: 'demo',
+    });
+    const stats = { messages: 2, tokens: 25, input: 16, output: 2, cacheRead: 3, cacheWrite: 4 };
+    expect(summary.totals).toMatchObject({ ...stats, sessions: 1, activeMs: 20 });
+    expect(summary.previous).toMatchObject({ messages: 1, tokens: 8, sessions: 1, activeMs: 10 });
+    expect(summary.unpricedModels).toEqual([]);
+    expect(summary.daily[0]).toMatchObject({ input: 16, output: 2, cache: 7 });
+    expect(summary.heatmap.flat().reduce((a, b) => a + b)).toBe(25);
+    for (const rows of [summary.byAgent, summary.byProvider, summary.byProject, summary.byModel]) {
+      expect(rows).toMatchObject([{ ...stats, cost: summary.totals.cost }]);
+    }
+    expect(summary.trend.current[0]).toMatchObject(stats);
+    expect(summary.trend.previous[23]).toMatchObject({ tokens: 8 });
+    const unbound = aggregateUsage(records, spans, PRICING, { days: 1, now: NOW, projectKey: '' });
+    expect(unbound.totals).toMatchObject({ tokens: 200, cost: null, activeMs: 60 });
+    expect(unbound.unpricedModels).toEqual(['other']);
+    expect(unbound.projects).toEqual(summary.projects);
+    expect(unbound.projects).toHaveLength(2);
+  });
+
+  it('今天和昨天按当地钟点分桶，边界左闭右开，免费与无单价不混淆', () => {
+    const h = 3_600_000;
+    const ts = dayStart(0);
+    const summary = aggregateUsage(
+      [
+        record({ ts: dayStart(1) - 1, input: 777 }),
+        record({ ts: dayStart(1), input: 1_000_000 }),
+        record({ ts: ts - 1, output: 9, model: 'unpriced' }),
+        record({ ts, input: 4, model: 'free' }),
+        record({ ts: ts + h - 1, input: 50, model: 'unpriced' }),
+        record({ ts: ts + h, cacheWrite: 1_000_000 }),
+        record({ ts: ts + DAY_MS - 1, cacheRead: 2_000_000 }),
+        record({ ts: ts + DAY_MS, input: 777 }),
+      ],
+      [],
+      { ...PRICING, free: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } },
+      { days: 1, now: NOW }
+    );
+    expect(summary.trend?.current).toHaveLength(24);
+    const { current, previous } = summary.trend;
+    expect(previous).toHaveLength(24);
+    expect(current[0]).toMatchObject({
+      day: '2026-09-03',
+      hour: 0,
+      tokens: 54,
+      messages: 2,
+      cost: 0,
+    });
+    expect(current[1]).toMatchObject({ hour: 1, tokens: 1_000_000, messages: 1, cost: 18.75 });
+    expect(current[2]).toMatchObject({ hour: 2, tokens: 0, messages: 0, cost: null });
+    expect(current[23]).toMatchObject({ hour: 23, tokens: 2_000_000, messages: 1, cost: 3 });
+    expect(previous[0]).toMatchObject({ day: '2026-09-02', hour: 0, tokens: 1_000_000, cost: 15 });
+    expect(previous[23]).toMatchObject({ tokens: 9, cost: null });
+    expect(summary.daily).toHaveLength(1);
+    expect(summary.unpricedModels).toEqual(['unpriced']);
+  });
+
+  it.each([7, 30, 90] as const)('%i 天与紧邻前期按相同粒度对齐，90 天每三天合并', (days) => {
+    const date = (offset: number) => new Date(2026, 8, 3 + offset).getTime();
+    const width = days === 90 ? 3 : 1;
+    const start = 1 - days;
+    const prior = start - days;
+    const summary = aggregateUsage(
+      [
+        record({ ts: date(prior) - 1, input: 999 }),
+        record({ ts: date(prior), input: 1_000_000 }),
+        record({ ts: date(start) - 1, output: 7 }),
+        record({ ts: date(start), input: 1 }),
+        record({ ts: date(start + width) - 1, input: 3 }),
+        record({ ts: date(start + width), output: 5 }),
+        record({ ts: date(1) - 1, cacheRead: 8 }),
+        record({ ts: date(1), input: 999 }),
+      ],
+      [],
+      PRICING,
+      { days, now: NOW }
+    );
+    expect(summary.trend?.current).toHaveLength(days / width);
+    const { current, previous } = summary.trend;
+    expect(previous).toHaveLength(current.length);
+    expect(current[0]).toMatchObject({ tokens: 4, messages: 2 });
+    expect(current[1]).toMatchObject({ tokens: 5, messages: 1 });
+    expect(current.at(-1)).toMatchObject({ tokens: 8, until: '2026-09-03' });
+    expect(previous[0]).toMatchObject({ tokens: 1_000_000, cost: 15 });
+    expect(previous.at(-1)).toMatchObject({ tokens: 7, messages: 1 });
+    expect(summary.daily).toHaveLength(days);
+    expect(summary.totals.tokens).toBe(17);
+    expect(summary.previous.tokens).toBe(1_000_007);
+  });
+
+  it('空周期仍返回完整的两期空桶，费用为空，不伪造请求', () => {
+    const summary = aggregateUsage([], [], PRICING, { days: 1, now: NOW });
+    expect(summary.projects).toEqual([]);
+    for (const points of [summary.trend.current, summary.trend.previous]) {
+      expect(points).toHaveLength(24);
+      expect(points.every((p) => p.cost === null && !p.messages && !p.tokens)).toBe(true);
+    }
+  });
 });
 
 describe('aggregateUsage — 区间边界', () => {

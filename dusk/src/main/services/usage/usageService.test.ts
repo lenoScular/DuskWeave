@@ -8,6 +8,10 @@ vi.mock('../oauthProviders', () => ({ getRuntime: vi.fn() }));
 import { costOf, type PricingTable } from '@shared/usage/pricing';
 import { app } from 'electron';
 import { getRuntime } from '../oauthProviders';
+import * as aliases from './aliases';
+import { writeLedgerSnapshot } from './ledgerStore';
+import { parseSessionJsonl } from './parseSession';
+import { buildUsageProjectAliases } from './projectLabel';
 import {
   buildPricingTable,
   getUsageSummary,
@@ -182,6 +186,71 @@ describe('getUsageSummary — 时间一致性快照', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  it('按项目身份而不是显示名筛选，主目录与隔离工作树合并，先去重再筛选', async () => {
+    const dir = path.join(tmp, 'agent', 'sessions');
+    fs.mkdirSync(dir, { recursive: true });
+    const ts = new Date(2026, 10, 12, 12).getTime();
+    vi.spyOn(Date, 'now').mockReturnValue(ts);
+    vi.spyOn(aliases, 'loadUsageProjectAliases').mockReturnValue(
+      buildUsageProjectAliases({
+        projects: [
+          { id: 'one', name: 'same', path: '/private/one/same' },
+          { id: 'two', name: 'same', path: '/private/two/same' },
+        ],
+      })
+    );
+    const session = (id: string, cwd: string, input: number, entryId = id) =>
+      [
+        { type: 'session', id, cwd },
+        {
+          type: 'message',
+          id: entryId,
+          message: {
+            role: 'assistant',
+            provider: 'secret-fingerprint',
+            timestamp: ts,
+            usage: { input },
+          },
+        },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join('\n');
+    fs.writeFileSync(path.join(dir, 'a.jsonl'), session('a', '/private/one/same', 10));
+    fs.writeFileSync(path.join(dir, 'b.jsonl'), session('b', '/private/two/same', 20));
+    await writeLedgerSnapshot(
+      dir,
+      parseSessionJsonl(session('w', '/private/worktrees/one/12345678', 3))!
+    );
+    await writeLedgerSnapshot(
+      dir,
+      parseSessionJsonl(session('old', '/private/two/same', 999, 'a'))!
+    );
+
+    const all = await getUsageSummary(7);
+    if (!all.ok) throw new Error(all.error);
+    expect(all.summary.totals).toMatchObject({ messages: 3, tokens: 33 });
+    expect(JSON.stringify(all.summary)).not.toMatch(/private|secret-fingerprint/);
+    expect(all.summary.byProject.map((r) => r.tokens)).toEqual([20, 13]);
+    expect(all.summary.projects).toHaveLength(2);
+    for (const row of all.summary.byProject) {
+      expect(row.key).toMatch(/^[a-f0-9]{32}$/);
+      const only = await getUsageSummary(1, row.key);
+      expect(only).toMatchObject({
+        ok: true,
+        summary: {
+          projectKey: row.key,
+          projects: all.summary.projects,
+          totals: { tokens: row.tokens, messages: row.sessions },
+          byProject: [row],
+        },
+      });
+    }
+    expect(await getUsageSummary(1, '0'.repeat(32))).toMatchObject({
+      ok: true,
+      summary: { totals: { messages: 0, cost: null }, byProject: [] },
+    });
   });
 
   it('单次调用只使用一个时间快照，不因执行期间时间流逝产生 pricing 与聚合区间撕裂', async () => {

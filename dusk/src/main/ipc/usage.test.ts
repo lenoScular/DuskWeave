@@ -46,4 +46,19 @@ describe('usage:summary 参数校验', () => {
     expect(mocks.getUsageSummary).toHaveBeenCalledWith(7);
     expect(result).toEqual({ ok: true, summary: {} });
   });
+
+  it('专用通道可带 Main 下发的项目标识；省略仍按旧签名查询全部', async () => {
+    const key = 'abc123ef'.repeat(4);
+    await summaryHandler()({}, 1, key);
+    await summaryHandler()({}, 1, undefined);
+    expect(mocks.getUsageSummary.mock.calls).toEqual([[1, key], [1]]);
+  });
+
+  it.each([[null], [1], [{}], [[]], [''], ['/private/path'], ['a'.repeat(33)], ['g'.repeat(32)]])(
+    '项目标识非法时拒绝查询，不能降级为全部项目：%j',
+    async (input) => {
+      expect(await summaryHandler()({}, 7, input)).toMatchObject({ ok: false });
+      expect(mocks.getUsageSummary).not.toHaveBeenCalled();
+    }
+  );
 });
