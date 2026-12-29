@@ -849,7 +849,7 @@ export function parseAgentControlToolRequest(value: unknown): AgentControlToolRe
         jobs !== null &&
         !(jobs && writing) &&
         (value.background === undefined ||
-          (typeof value.background === 'boolean' && (!value.background || !!jobs))) &&
+          (typeof value.background === 'boolean' && (!value.background || !!jobs || !!writing))) &&
         (value.origin === undefined ||
           (typeof value.origin === 'string' && /^[\w-]{1,96}$/.test(value.origin))) &&
         (value.runId === undefined || (value.background === true && isUuid(value.runId))) &&

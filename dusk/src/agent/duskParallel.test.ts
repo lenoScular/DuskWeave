@@ -41,6 +41,130 @@ function setup() {
   return { state, root, execute, deferred, invoke, call, fire, tool };
 }
 
+const writing = {
+  operation: 'delegate',
+  clusterId: id,
+  task: '写两章，各交一个独立文件',
+  writing: { chapters: ['第一章', '第二章'], review: '复核人物' },
+};
+
+it('多章默认后台执行：主控可以查证，但不能与主笔抢写，汇合只交付一次', async () => {
+  const { execute, invoke, deferred, call, fire } = setup();
+  const start = execute(writing);
+  expect(invoke).toHaveBeenCalledWith(
+    expect.objectContaining({
+      background: true,
+      origin: 'user1',
+      runId: expect.any(String),
+      writing: writing.writing,
+    }),
+    expect.any(AbortSignal)
+  );
+  expect((await start).details).toMatchObject({ status: 'pending' });
+  for (const name of ['read', 'ls', 'grep', 'find', 'turn_recall', 'todo'])
+    expect(call(name)).toBeUndefined();
+  for (const name of [
+    'write',
+    'edit',
+    'apply_patch',
+    'bash',
+    'codemode',
+    'ImageGen',
+    'dusk_cluster',
+  ])
+    expect(
+      call(name, {
+        path: 'other.md',
+        input: '*** Begin Patch\n*** Add File: a.md\n+a\n*** End Patch',
+      })
+    ).toMatchObject({ block: true });
+  expect(call('dusk_cluster', { operation: 'wait' })).toBeUndefined();
+  expect(await fire('turn_end')).toBeUndefined();
+  const end = fire('agent_before_settle');
+  deferred.resolve(receipt);
+  expect(await end).toMatchObject({
+    continue: true,
+    entries: [{ content: expect.stringContaining('真实成员证据') }],
+  });
+  expect(await fire('agent_before_settle')).toBeUndefined();
+  expect(call('write', { path: 'other.md' })).toBeUndefined();
+  expect(invoke).toHaveBeenCalledOnce();
+});
+
+it('显式同步分章仍直接返回最终回执，不创建待决委托', async () => {
+  const { execute, deferred, invoke, fire } = setup();
+  const pending = execute({ ...writing, background: 'false' });
+  deferred.resolve(receipt);
+  expect((await pending).details).toMatchObject({ acceptance: { status: 'accepted' } });
+  expect(invoke.mock.calls[0][0]).not.toHaveProperty('runId');
+  expect(await fire('agent_before_settle')).toBeUndefined();
+});
+
+it('分章显式 wait 收到拒绝后本条不能代写或重派，取消后的迟到结果不交付', async () => {
+  const { execute, deferred, call, fire, root } = setup();
+  const req = { ...writing, background: true };
+  await execute(req);
+  const done = execute({ operation: 'wait' });
+  deferred.resolve({ ok: true, value: { acceptance: { status: 'needs_revision' } } });
+  expect((await done).details).toMatchObject({ acceptance: { status: 'needs_revision' } });
+  expect(call('write', { path: 'extra.md' })).toMatchObject({ block: true });
+  expect(call('dusk_cluster', req)).toMatchObject({ block: true });
+  expect(await fire('turn_end')).toBeUndefined();
+  root.id = 'user2';
+  expect(call('write', { path: 'extra.md' })).toBeUndefined();
+  const next = setup();
+  await next.execute(req);
+  const waiting = next.fire('agent_before_settle');
+  next.state.abort();
+  next.deferred.resolve(receipt);
+  expect(next.invoke.mock.calls[0][1]?.aborted).toBe(true);
+  expect(await waiting).toBeUndefined();
+});
+
+it('后台统稿收到修订要求后由原主笔通过复验，最终通过才解除临时保护', async () => {
+  const { execute, deferred, state, call } = setup();
+  const ack = await execute({ ...writing, background: true });
+  const { runId } = ack.details as { runId: string };
+  state.observe({
+    kind: 'dusk-cluster-note',
+    id: 'note',
+    stage: 'progress',
+    at: 1,
+    cluster: '组',
+    speaker: '代表',
+    text: '待返修',
+    flow: { runId, jobs: [], phase: 'checking' },
+    proof: { kind: 'needs_revision', memberId: request.jobs[0].memberId, body: '局部修改' },
+  });
+  // 返修期间查阅资料不能把临时否决缓存成本轮永久拒绝。
+  expect(call('read', { path: '人物表.md' })).toBeUndefined();
+  expect(call('write', { path: 'a.md' })).toMatchObject({ block: true });
+  deferred.resolve(receipt);
+  await execute({ operation: 'wait' });
+  expect(call('write', { path: 'a.md' })).toBeUndefined();
+});
+
+it.each(['wait', 'auto'])(
+  '后台回执 %s 的附图按图片交付，不能把 Base64 写进正文或工具详情',
+  async (mode) => {
+    const { execute, deferred, fire } = setup();
+    await execute(request);
+    const image = { mimeType: 'image/png', data: 'AQID' };
+    deferred.resolve({ ok: true, value: { ...receipt.value, reviewImages: [image] } });
+    const expected = [
+      { type: 'text', text: expect.not.stringContaining(image.data) },
+      { type: 'image', ...image },
+    ];
+    if (mode === 'wait') {
+      const result = await execute({ operation: 'wait' });
+      expect(result.content).toEqual(expected);
+      expect(result.details).not.toHaveProperty('reviewImages');
+    } else {
+      expect(await fire('agent_before_settle')).toMatchObject({ entries: [{ content: expected }] });
+    }
+  }
+);
+
 it('异步委托先给待验收凭证，主控可独立工作，终态前只注入一次结果', async () => {
   const { execute, deferred, call, fire, tool } = setup();
   expect(portableSchemaIssues(tool.parameters, tool.name)).toEqual([]);

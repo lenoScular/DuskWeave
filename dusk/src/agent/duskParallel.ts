@@ -1,10 +1,13 @@
 import type { AgentControlToolResponse, AgentSessionCustomEntry } from '@shared/types/agent';
 
+/** 写作没有互斥文件清单，不能用 []（通用只读工单，允许主控独立写入）代替。 */
+export type DuskParallelScope = readonly string[] | 'writing';
+
 interface Pending {
   runId: string;
   origin: string;
   controller: AbortController;
-  files: string[];
+  scope: DuskParallelScope;
   result: Promise<AgentControlToolResponse>;
   ready: boolean;
 }
@@ -27,8 +30,8 @@ export function accepted(response: AgentControlToolResponse) {
 export class DuskParallel {
   private pending?: Pending;
   failedOrigin?: string;
-  get files() {
-    return this.pending?.files;
+  get scope() {
+    return this.pending?.scope;
   }
   get ready() {
     return !!this.pending?.ready;
@@ -37,7 +40,7 @@ export class DuskParallel {
   start(
     runId: string,
     origin: string,
-    files: string[],
+    scope: DuskParallelScope,
     invoke: (signal: AbortSignal) => Promise<AgentControlToolResponse>
   ) {
     if (this.pending) throw Error('当前已有协作，先汇合现有结果。');
@@ -49,7 +52,7 @@ export class DuskParallel {
         error: '协作中断，不能当作已交付。',
       })
     );
-    const job: Pending = { runId, origin, files, controller, result, ready: false };
+    const job: Pending = { runId, origin, scope, controller, result, ready: false };
     this.pending = job;
     void result.then((value) => {
       if (this.pending !== job) return;
@@ -83,6 +86,9 @@ export class DuskParallel {
     const result = await job.result;
     if (this.pending !== job) return;
     this.pending = undefined;
+    // 分章的逐项否决可能在同批内经原作者局部返修、统稿复验后转为通过。
+    if (job.scope === 'writing' && this.failedOrigin === job.origin && accepted(result))
+      this.failedOrigin = undefined;
     return result;
   }
 

@@ -7,6 +7,34 @@ import { createDuskClusterTool } from './duskClusterTool';
 const clusterId = '80ed2689-a9b3-4a73-9000-d02010000004';
 
 describe('暮色集群工具', () => {
+  it('分章可请求后台执行，先归一化再校验；普通委托和混合协议仍不允许', () => {
+    const writing = { chapters: ['雨夜', '清晨'], review: '时间线' };
+    const tool = createDuskClusterTool(vi.fn());
+    const request = {
+      operation: 'dusk-cluster-delegate',
+      clusterId,
+      task: '分章',
+      background: true,
+    };
+    const raw = { ...request, background: 'true', writing: JSON.stringify(writing) };
+    expect(parseAgentControlToolRequest(tool.prepareArguments?.(raw))).toEqual({
+      ...request,
+      writing,
+    });
+    expect(parseAgentControlToolRequest(request)).toBeNull();
+    expect(parseAgentControlToolRequest({ ...request, writing: { chapters: [] } })).toBeNull();
+    expect(
+      parseAgentControlToolRequest({
+        ...request,
+        writing,
+        jobs: [{ memberId: clusterId, task: '其他' }],
+      })
+    ).toBeNull();
+    expect(
+      parseAgentControlToolRequest({ ...request, writing, background: false, runId: clusterId })
+    ).toBeNull();
+    expect(portableSchemaIssues(tool.parameters, tool.name)).toEqual([]);
+  });
   it('部分兼容模型把开关和嵌套数组字符串化，schema 前恢复，非法串和越权仍不接收', () => {
     const tool = createDuskClusterTool(vi.fn());
     const job = { memberId: clusterId, task: '只读核对' };

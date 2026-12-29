@@ -2,6 +2,7 @@ import { lstatSync } from 'node:fs';
 import path from 'node:path';
 import type { InlineExtension } from '@earendil-works/pi-coding-agent';
 import { isJobFiles } from '@shared/duskJobs';
+import type { DuskParallelScope } from './duskParallel';
 import { expandPiToolPath } from './protectedActions';
 import { extractWriteTargetPaths } from './writeScope';
 
@@ -15,13 +16,13 @@ function key(value: string) {
 export function permittedDuringJob(
   mode: 'member' | 'lead',
   cwd: string,
-  files: readonly string[],
+  files: DuskParallelScope,
   tool: string,
   input: unknown
 ) {
   if (safe.has(tool) || (mode === 'lead' && ['todo', 'ask_user', 'task_output'].includes(tool)))
     return true;
-  if (!writes.has(tool)) return false;
+  if (files === 'writing' || !writes.has(tool)) return false;
   try {
     const targets = extractWriteTargetPaths(tool, input);
     return (
