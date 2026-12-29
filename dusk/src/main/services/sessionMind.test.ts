@@ -2,12 +2,49 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
+import { DUSK_DESIGN_ID, resolveDuskRoster } from '@shared/duskRoster';
 import type { MindAction, MindWork } from '@shared/mind';
 import { afterEach, expect, it, vi } from 'vitest';
 import { loadMind } from '../../agent/mindFiles';
 import { SessionMind } from './sessionMind';
 
 const dirs: string[] = [];
+it('用户主动整理才调用当前模型，删除来源会话后不保留协作草稿及成员经验', async () => {
+  const { deps, complete, file } = setup();
+  const before = readFileSync(file);
+  const party = resolveDuskRoster({}).parties.find((p) => p.id === DUSK_DESIGN_ID)!;
+  const member = party.members.find((m) => m.id !== party.representativeId)!.id;
+  const service = new SessionMind({ ...deps, invited: () => [party] });
+  expect(service.team).toBeDefined();
+  const api = service.team;
+  const { scope } = await api.execute({ op: 'read', id: 'a' });
+  await api.execute({
+    op: 'save',
+    id: 'a',
+    scope,
+    cluster: party.id,
+    member,
+    text: '以后不得改标题',
+    kind: 'rule',
+  });
+  api.open('a', 'p', 'fake', party.id, '核实航线')!.record({
+    run: 'run',
+    summary: '已核对',
+    deliveries: [{ member, assignment: '查船号', review: '第七号' }],
+  });
+  expect(complete).not.toHaveBeenCalled();
+  const read = () => api.execute({ op: 'read', id: 'b' });
+  const snapshot = await read();
+  const key = snapshot.items.find((i) => i.draft && i.member === member)!.id;
+  complete.mockResolvedValueOnce('[{"index":0,"text":"船号为七号"}]');
+  await api.execute({ op: 'dream', id: 'b', scope: snapshot.scope, keys: [key] });
+  expect(complete).toHaveBeenCalledOnce();
+  expect(complete.mock.calls[0][2]).not.toMatch(/标题|核实航线|重复内容/);
+  expect((await read()).items.find((i) => i.suggestion)?.suggestion).toBe('船号为七号');
+  service.remove('a', 'p');
+  expect((await read()).items).toEqual([]);
+  expect(readFileSync(file)).toEqual(before);
+});
 it('召回按发起时同一摘要实例授权，撤销后换摘要或切换模型也不继承上次授权', async () => {
   const { run, sources, service, complete } = setup();
   const s = await run({ op: 'read' });

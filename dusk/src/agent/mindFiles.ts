@@ -5,7 +5,7 @@ import { type MindState, mindSchema } from '@shared/mind';
 import { Value } from 'typebox/value';
 
 // Main 单写，worker 只读已原子替换的会话文件。外部标识符不作为路径组件。
-export function mindFile(root: string, kind: 'project' | 'session', id: string) {
+export function mindFile(root: string, kind: 'project' | 'session' | 'team', id: string) {
   const key = createHash('sha256').update(id).digest('hex');
   return path.join(root, 'mind', `${kind}-${key}.json`);
 }

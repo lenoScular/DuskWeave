@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { DesignRecord } from '@shared/designReview';
+import type { DuskParty } from '@shared/duskRoster';
 import {
   emptyMind,
   librarySchema,
@@ -23,6 +24,7 @@ import { writeJsonAtomic } from './bots/files';
 import { briefMaterial, type DuskBrief } from './duskBrief';
 import { redactSecrets } from './memory/distill';
 import { scanMemoryInjection } from './memory/injectionScan';
+import { TeamMemory } from './teamMemory';
 
 export interface MindSource {
   id: string;
@@ -33,11 +35,18 @@ export interface MindSource {
   cwd?: string;
   temporary?: boolean;
 }
-interface Ports {
+export interface MindPorts {
   root: string;
   sources: () => MindSource[];
+  invited?: (id: string) => DuskParty[];
   busy: (id: string) => boolean;
-  complete: (id: string, system: string, input: string, signal: AbortSignal) => Promise<string>;
+  complete: (
+    id: string,
+    system: string,
+    input: string,
+    signal: AbortSignal,
+    validate?: () => void
+  ) => Promise<string>;
 }
 export class MindError extends Error {}
 function check(ok: unknown, message = '会话已变化，请刷新后重试。'): asserts ok {
@@ -117,7 +126,22 @@ async function gitSubjects(cwd?: string) {
 export class SessionMind {
   private readonly jobs = new Map<string, AbortController>();
   private bindings = new Map<string, string>();
-  constructor(private readonly deps: Ports) {}
+  readonly team: TeamMemory;
+  constructor(private readonly deps: MindPorts) {
+    this.team = new TeamMemory({
+      root: deps.root,
+      sources: deps.sources,
+      invited: deps.invited ?? (() => []),
+      dream: (s, input, validate) =>
+        this.job(
+          s,
+          s.id,
+          '只整理本次所选的协作短记。每条独立提炼可复用的约定、经验或未决事项，不合并不同来源、不添加新事实、不推测已完成。按输入顺序逐条返回 JSON 数组 [{"index":从0开始的原下标,"text":"不超过120字的记忆建议"}]。',
+          input,
+          validate
+        ),
+    });
+  }
   reconcile() {
     const next = new Map(this.deps.sources().map((s) => [s.id, s.project]));
     for (const [id, project] of this.bindings) {
@@ -277,6 +301,11 @@ export class SessionMind {
   }
   remove(id: string, project: string) {
     this.jobs.get(id)?.abort();
+    try {
+      this.team.remove(id, project);
+    } catch {
+      console.warn('[team-memory] 来源已失效，无法清理其本地记录。');
+    }
     rmSync(mindFile(this.deps.root, 'session', id), { force: true });
     const lib = this.library(project);
     if (!lib.versions.length && !lib.inbox.length && !lib.schedule) return;
@@ -294,13 +323,25 @@ export class SessionMind {
       }
     }
   }
-  private async job(s: MindSource, scope: string, system: string, input: string) {
+  private async job(
+    s: MindSource,
+    scope: string,
+    system: string,
+    input: string,
+    validate?: () => void
+  ) {
     check(!this.jobs.has(scope), '已有整理任务在进行。');
     check(s.model, '此会话没有可用模型。');
     const controller = new AbortController();
     this.jobs.set(scope, controller);
     try {
-      const raw = await this.deps.complete(s.id, basePrompt + system, input, controller.signal);
+      const raw = await this.deps.complete(
+        s.id,
+        basePrompt + system,
+        input,
+        controller.signal,
+        validate
+      );
       const current = this.source(s.id);
       check(
         !controller.signal.aborted &&

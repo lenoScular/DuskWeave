@@ -68,6 +68,45 @@ afterAll(async () => {
 });
 
 describe('settings广播策略', () => {
+  it('移除集群成员后仅在名册落盘成功时清理其个人记忆', async () => {
+    const { DUSK_DESIGN_ID, resolveDuskRoster } = await import('@shared/duskRoster');
+    const { TeamMemory } = await import('../services/teamMemory');
+    const settings = await import('./settings');
+    const party = resolveDuskRoster({}).parties.find((p) => p.id === DUSK_DESIGN_ID)!;
+    const member = party.members.find((m) => m.id !== party.representativeId)!.id;
+    const team = new TeamMemory({
+      root: path.join(userData, 'agent'),
+      sources: () => [
+        { id: 'a', project: 'p', model: { providerId: 'local', modelId: 'model' }, title: '' },
+      ],
+      invited: () => [party],
+      dream: vi.fn(),
+    });
+    const read = () => team.execute({ id: 'a', op: 'read' });
+    await team.execute({
+      op: 'save',
+      id: 'a',
+      kind: 'rule',
+      text: '成员专属',
+      scope: (await read()).scope,
+      cluster: party.id,
+      member,
+    });
+    try {
+      expect(
+        settings.patchSettingsState('duskRoster', {
+          portraitRevision: 1,
+          entries: [{ ...party, members: party.members.filter((m) => m.id !== member) }],
+        }).ok
+      ).toBe(true);
+      expect((await read()).items).toHaveLength(1);
+      expect(settings.flushSettings()).toBe(true);
+      expect((await read()).items).toEqual([]);
+    } finally {
+      settings.patchSettingsState('duskRoster', {});
+      settings.flushSettings();
+    }
+  });
   it('右键打开配置落盘但不跨设备同步，非法应用配置不能覆盖已保存值', async () => {
     const settings = await import('./settings');
     settings.patchSettingsState('contextMenuOpen', []);

@@ -48,6 +48,7 @@ import {
 import { sendToRemoteRenderers } from '../services/remoteRenderer/senders';
 import { broadcastToRenderers, isMainRenderer } from '../services/renderers';
 import { deleteSystemPrompt } from '../services/systemPromptStore';
+import { pruneTeamRoster } from '../services/teamMemory';
 import { localUi } from '../services/uiHost';
 import type { ConversationsMovePorts, ImportProjectSessionsPorts } from './conversationsMove';
 
@@ -62,6 +63,7 @@ let maxWaitTimer: NodeJS.Timeout | null = null;
 let isDirty = false;
 let providerModelRefresh: ReturnType<typeof createProviderModelRefresh> | undefined;
 const pendingSystemPromptDeletes = new Set<string>();
+let pendingTeamPrune = false;
 
 const DEBOUNCE_MS = 500;
 const MAX_WAIT_MS = 5000;
@@ -392,6 +394,17 @@ function atomicWriteSettings(data: Record<string, unknown>): boolean {
     writeFileSync(tempPath, JSON.stringify(data, null, 2), { encoding: 'utf-8', mode: 0o600 });
     renameSync(tempPath, settingsPath);
     tightenOwnerOnly(settingsPath);
+    if (pendingTeamPrune) {
+      try {
+        pruneTeamRoster(
+          join(app.getPath('userData'), 'agent'),
+          resolveDuskRoster(settingsStateOf(data).duskRoster).parties
+        );
+        pendingTeamPrune = false;
+      } catch {
+        console.warn('[team-memory] 已保存名册，协作记忆清理暂不可用。');
+      }
+    }
     // 正文只能在引用成功落盘后回收；失败/防抖窗口内必须保留旧磁盘配置的正文。
     if (pendingSystemPromptDeletes.size > 0) {
       const referenced = systemPromptIds(data);
@@ -519,6 +532,18 @@ function scheduleWrite(
       settingsStateOf(previous).presets !== settingsStateOf(data).presets ||
       settingsStateOf(previous).duskRoster !== settingsStateOf(data).duskRoster
     ) {
+      const before = settingsStateOf(previous).duskRoster;
+      const after = settingsStateOf(data).duskRoster;
+      if (!pendingTeamPrune && before !== after) {
+        const next = new Map(
+          resolveDuskRoster(after).parties.map((p) => [p.id, new Set(p.members.map((m) => m.id))])
+        );
+        pendingTeamPrune = resolveDuskRoster(before).parties.some(
+          (p) =>
+            p.kind === 'cluster' &&
+            (!next.has(p.id) || p.members.some((m) => !next.get(p.id)?.has(m.id)))
+        );
+      }
       const nextPromptIds = systemPromptIds(data);
       for (const id of systemPromptIds(previous)) {
         if (!nextPromptIds.has(id)) pendingSystemPromptDeletes.add(id);
