@@ -23,6 +23,14 @@ function stage(folder, prefix = '') {
     else if (f.isFile()) {
       const bytes = readFileSync(absolute);
       input.set(name, bytes);
+      // Component CSS is bundled by esbuild, not Tailwind. Mark referenced variables
+      // as used without passing project styles, imports or plugins to the compiler.
+      if (name.endsWith('.css')) {
+        for (const [, variable] of bytes.toString().matchAll(/var\(\s*(--[\w-]{1,128})\s*[,)]/g)) {
+          candidates.add(variable);
+          if (candidates.size > 100000) throw Error('Too many class names');
+        }
+      }
       if (/\.[jt]sx?$/.test(name))
         for (const word of bytes.toString().split(/[\s"'`<>={}]+/)) {
           if (word && word.length < 256) candidates.add(word);
