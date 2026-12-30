@@ -114,7 +114,16 @@ export async function saveRaster(vetdPath: string, frameId: string, dataUrl: str
  */
 export async function pruneRasters(vetdPath: string, keep: readonly string[]): Promise<void> {
 	const alive = new Set(keep.map((frameId) => keyOf(vetdPath, frameId)));
-	const prefix = `${vetdPath}::`;
+	// Dusk keys include a stable document id and the exact preview revision. Retire
+	// earlier versions of this document only, not other projects or other designs.
+	const document = /^dusk:[a-f0-9]{64}:/.exec(vetdPath)?.[0];
+	const prefix = document ?? `${vetdPath}::`;
+	if (document) {
+		const covers = await runStore<IDBValidKey[]>("readonly", (store) => store.getAllKeys(), COVER_STORE);
+		for (const key of covers ?? []) {
+			if (typeof key === "string" && key.startsWith(document) && key !== vetdPath) await deleteCover(key);
+		}
+	}
 	const keys = await runStore<IDBValidKey[]>("readonly", (store) => store.getAllKeys());
 	if (!keys) return;
 	await Promise.all(

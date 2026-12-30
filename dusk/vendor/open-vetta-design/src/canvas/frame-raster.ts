@@ -9,6 +9,7 @@ import {
 	releaseOffscreenRasterSession,
 } from "./offscreen-raster";
 import { loadRasters, pruneRasters, saveRaster } from "./raster-cache";
+import { prioritizeFrames } from "./frame-priority";
 
 /**
  * 空闲帧位图化 + 挂载节流。
@@ -68,6 +69,7 @@ interface FrameRasterOptions {
 	cacheKey: string;
 	/** 画布上的 frame id，按画布顺序——决定谁先挂载、先截图。 */
 	frameIds: readonly string[];
+	visibleIds?: readonly string[];
 	/**
 	 * 当前「在操作」的那个 frame，必须保持活体：检查态的，或单独选中的一个。
 	 * 多选时不算——那是在排版而不是在看内容，全转活体会把合成压力又拉回来。
@@ -229,6 +231,7 @@ export function useFrameRasters({
 	bridge,
 	cacheKey,
 	frameIds,
+	visibleIds = frameIds,
 	activeFrameId,
 	interacting,
 	offscreen,
@@ -304,16 +307,12 @@ export function useFrameRasters({
 	 * 「有缓存就不截了」，而是「先有画面，该截的一张不少」。正确性一分不让，省掉的是
 	 * 那段所有 frame 一起转圈的干等。
 	 *
-	 * 依赖只有 cacheKey：frameIds 随视口重排，进了依赖会让缓存反复重读。切设计文档时
-	 * 画布本来就整个卸载重建（CanvasTab 会先退回 preparing），所以 restoredKeyRef 主要
-	 * 是防御——真出现同一实例换 key 的情况，也能把上一份的位图整个换掉而不是串图。
+	 * 依赖只有 cacheKey：frameIds 随视口重排，进了依赖会让缓存反复重读。
+	 * StrictMode 取消第一次读取后必须允许第二次读取。
 	 *
 	 * 恢复不走 withBudget：帧数多到超预算时，第一张新位图落地就会把它收敛回去。
 	 */
-	const restoredKeyRef = useRef<string | null>(null);
 	useEffect(() => {
-		if (restoredKeyRef.current === cacheKey) return;
-		restoredKeyRef.current = cacheKey;
 		const ids = frameIdsRef.current;
 		let cancelled = false;
 		void loadRasters(cacheKey, ids).then((cached) => {
@@ -404,6 +403,8 @@ export function useFrameRasters({
 	 * 卸载会丢掉 HMR 连接，所以源码变更改由画布侧的文件监听感知（见 DesignCanvas），
 	 * 变更的 frame 会重新变脏 → 重新挂载 → 重新截图。
 	 */
+	const [deferred, setDeferred] = useState<readonly string[]>([]);
+	const candidates = useMemo(() => prioritizeFrames(visibleIds, deferred), [visibleIds, deferred]);
 	const mounted = useMemo(() => {
 		const allowed = new Set<string>();
 		if (activeFrameId) allowed.add(activeFrameId);
@@ -424,7 +425,7 @@ export function useFrameRasters({
 		if (!offscreenActive) for (const frameId of capturingRef.current.keys()) allowed.add(frameId);
 		for (const frameId of forced) allowed.add(frameId);
 		let budget = MOUNT_WINDOW;
-		for (const frameId of frameIds) {
+		for (const frameId of candidates) {
 			if (allowed.has(frameId)) continue;
 			// 离屏模式下截图不需要活体，iframe 只为「一张位图都没有」的 frame 兜底显示；
 			// 有位图的脏 frame 继续显示旧图，新图在后台截好后直接换上，不闪活体。
@@ -434,7 +435,19 @@ export function useFrameRasters({
 			budget -= 1;
 		}
 		return allowed;
-	}, [frameIds, rasters, dirty, activeFrameId, forced, offscreenActive]);
+	}, [candidates, rasters, dirty, activeFrameId, forced, offscreenActive]);
+
+	// A throttled/failed iframe may never send rendered. Let waiting frames through;
+	// never unmount an active selection, forced capture or an in-progress screenshot.
+	useEffect(() => {
+		if (offscreenActive || !visibleIds.some((id) => !mounted.has(id) && !rasters.has(id))) return;
+		const timer = window.setTimeout(() => {
+			const stalled = visibleIds.filter((id) => mounted.has(id) && !renderedRef.current.has(id)
+				&& id !== activeFrameId && !forced.has(id) && !capturingRef.current.has(id));
+			if (stalled.length) setDeferred((old) => [...old.filter((id) => !stalled.includes(id)), ...stalled]);
+		}, 4000);
+		return () => window.clearTimeout(timer);
+	}, [mounted, visibleIds, rasters, activeFrameId, forced, offscreenActive]);
 
 	const mountedRef = useRef(mounted);
 	mountedRef.current = mounted;

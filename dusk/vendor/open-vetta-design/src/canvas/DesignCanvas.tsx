@@ -58,6 +58,7 @@ import { BOTTOM_PANEL_LIFT, BottomPanel } from "./BottomPanel";
 import { CanvasCornerActions } from "./CanvasCornerActions";
 import type { MaterialAction, MaterialProgress } from "./ExportMenu";
 import { byCanvasOrder } from "./frame-order";
+import { visibleFrames } from "./frame-priority";
 import { type FrameMenuAnchor, FrameContextMenu } from "./FrameContextMenu";
 import { refreshCover } from "./cover-compose";
 import { useFrameRasters } from "./frame-raster";
@@ -103,6 +104,7 @@ export type CanvasSelection =
 export type FrameCapture = (frameId: string) => Promise<string>;
 
 interface DesignCanvasProps {
+	rasterKey?: string;
 	position?: { canvas?: VetdManifest['canvas']; selection?: string[] };
 	session: DesignSession;
 	/** 当前设计的备注（与 session 同生命周期，CanvasTab 创建）。 */
@@ -300,6 +302,7 @@ function readUndoState(session: DesignSession): {
 export function DesignCanvas({
 	position,
 	session,
+	rasterKey = session.vetdPath,
 	notes,
 	cwd,
 	port,
@@ -445,6 +448,8 @@ export function DesignCanvas({
 	const [cullRect, setCullRect] = useState<Rect | null>(null);
 	const cullRectRef = useRef<Rect | null>(null);
 	cullRectRef.current = cullRect;
+	const [visibleIds, setVisibleIds] = useState<readonly string[]>([]);
+	const lastVisible = useRef<readonly string[]>([]);
 
 	/**
 	 * 按当前视口更新裁剪矩形。够用就原地不动——这个函数在平移的每一帧、缩放的每个
@@ -460,6 +465,12 @@ export function DesignCanvas({
 		const worldWidth = width / vp.zoom;
 		const worldHeight = height / vp.zoom;
 		const visible: Rect = { x: -vp.x / vp.zoom, y: -vp.y / vp.zoom, width: worldWidth, height: worldHeight };
+		// 只在画板进出视口或可见优先级变化时重排，不让预留区的跨源 iframe 阻塞首屏。
+		const ids = visibleFrames(manifestRef.current.frames, visible);
+		if (ids.length !== lastVisible.current.length || ids.some((id, i) => lastVisible.current[i] !== id)) {
+			lastVisible.current = ids;
+			setVisibleIds(ids);
+		}
 		const next = inflate(visible, worldWidth * CULL_MARGIN_SCREENS, worldHeight * CULL_MARGIN_SCREENS);
 		const current = cullRectRef.current;
 		if (current) {
@@ -493,7 +504,7 @@ export function DesignCanvas({
 	// 缩放、平移落定：都要按新的可见范围核对一次裁剪范围（尺寸变化由 onPaint 覆盖）。
 	useEffect(() => {
 		syncCullRect(viewport, sizeRef.current);
-	}, [viewport, syncCullRect, sizeRef]);
+	}, [viewport, syncCullRect, sizeRef, storedManifest.frames]);
 
 	useEffect(() => {
 		const handle = session.on((change) => {
@@ -581,7 +592,8 @@ export function DesignCanvas({
 		reloadNonceOf,
 	} = useFrameRasters({
 		bridge,
-		cacheKey: session.vetdPath,
+		cacheKey: rasterKey,
+		visibleIds,
 		frameIds: orderedFrameIds,
 		activeFrameId: liveFrameId,
 		interacting: view.interacting,
@@ -675,10 +687,10 @@ export function DesignCanvas({
 	 */
 	useEffect(() => {
 		const timer = window.setTimeout(() => {
-			void refreshCover(session.vetdPath, manifest.frames);
+			void refreshCover(rasterKey, manifest.frames);
 		}, COVER_REFRESH_DEBOUNCE_MS);
 		return () => window.clearTimeout(timer);
-	}, [rasterOf, manifest.frames, session.vetdPath]);
+	}, [rasterOf, manifest.frames, rasterKey]);
 
 	/**
 	 * 备注锚定的元素查询：位图态的 frame 先经 runLive 拉回活体，再逐条问引擎 bridge。

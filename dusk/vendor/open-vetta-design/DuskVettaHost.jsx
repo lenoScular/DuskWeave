@@ -77,7 +77,7 @@ function scopedHost(lease, notify) {
   };
 }
 
-function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, onRefresh, memory,renderReview }) {
+function Runtime({ lease, rasterKey, session, notes, designs, current, onSelect, onReturn, onRefresh, memory,renderReview }) {
   const { t } = useTranslation();
   const [position] = useState(() => memory?.position?.id === current ? memory.position : {id: current});
   const [interacting, setInteracting] = useState(Boolean(position.interaction && session.manifest.frames.length));
@@ -112,7 +112,7 @@ function Runtime({ lease, session, notes, designs, current, onSelect, onReturn, 
     {renderReview?.({lease,notes})}
     <div className="relative min-h-0 flex-1">
       <div className="absolute inset-0" style={{ visibility: interacting ? 'hidden' : 'visible' }}>
-        <DesignCanvas position={position} session={session} notes={notes} cwd={null} port={lease} bridge={bridge}
+        <DesignCanvas position={position} session={session} rasterKey={rasterKey} notes={notes} cwd={null} port={lease} bridge={bridge}
           onEngineUnavailable={onRefresh} captureRef={captureRef} suspended={interacting} resolveNoteElementsRef={resolveNoteElementsRef}
           notesVisible={visibility.visible} showNotes={visibility.show} onToggleNotes={visibility.toggle} titleSlot={null} modeToggle={toggle} />
       </div>
@@ -143,8 +143,8 @@ export function DuskVettaHost({ sessionId, designs, current, onSelect, onReturn,
       setPluginCtx(host);
       session = new DesignSession(host, host.root);
       notes = new NotesStore(host.fs, session.dirPath);
-      await Promise.all([session.open(), notes.load(), designRequest({ action: 'build', lease })]);
-      if (active) setRuntime({ lease, session, notes });
+      const [, , preview] = await Promise.all([session.open(), notes.load(), designRequest({ action: 'build', lease })]);
+      if (active) setRuntime({ lease, session, notes, rasterKey: preview?.rasterKey });
     })().catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : '设计稿加载失败。'); });
     return () => {
       active = false;
