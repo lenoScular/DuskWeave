@@ -1,11 +1,16 @@
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { constants, lstatSync, mkdirSync, realpathSync, statSync } from 'node:fs';
+import { open } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, clipboard, type IpcInvokeEvent, ipcMain, shell } from '@platform';
 import { conversationCwd } from '@shared/conversationCwd';
-import { isExternalFileOpenBlocked } from '@shared/fileOpening';
+import {
+  canChooseDefaultApp,
+  fileOpenExtension,
+  isExternalFileOpenBlocked,
+} from '@shared/fileOpening';
 import { sniffImageMime } from '@shared/imageSniff';
 import { PREVIEW_IMAGE_MAX_BYTES, previewImageMime } from '@shared/markdownPreviewImage';
 import { resolveSshTarget } from '@shared/ssh';
@@ -50,7 +55,7 @@ import {
 } from '../services/filesWorkspace';
 import { writeFileToClipboard } from '../services/filesWorkspaceClipboard';
 import { fetchRemoteImageDataUrl, REMOTE_IMAGE_MAX_BYTES } from '../services/remoteImageFetch';
-import { isMainRenderer } from '../services/renderers';
+import { isMainRenderer, localMainContents } from '../services/renderers';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import {
   openLocalWorkspaceFile,
@@ -308,7 +313,7 @@ export function registerFilesWorkspaceHandlers(): void {
   });
   handle(
     IPC_CHANNELS.FILES_OPEN_CONTEXT,
-    async (_event, request: unknown): Promise<FilesMutateResult> => {
+    async (event, request: unknown): Promise<FilesMutateResult> => {
       const parsed = parseRequest(request);
       const itemId =
         request && typeof request === 'object' && 'itemId' in request ? request.itemId : null;
@@ -318,6 +323,17 @@ export function registerFilesWorkspaceHandlers(): void {
       if (sessionWorktreeBusy(parsed.conversationId)) return { ok: false, error: 'unavailable' };
       const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
+      if (itemId === 'dusk:default') {
+        if (localMainContents()?.id !== event.sender.id || !canChooseDefaultApp(parsed.rel))
+          return { ok: false, error: 'unsupported' };
+        const abs = resolveLocalUnderCwd(cwd, parsed.rel);
+        if (!abs || !lstatSync(abs).isFile() || !canChooseDefaultApp(realpathSync(abs)))
+          return { ok: false, error: 'invalid-path' };
+        const result = await openLocalWorkspaceFile(cwd, parsed.rel, [
+          { extension: fileOpenExtension(parsed.rel), target: 'system' },
+        ]);
+        return result.ok ? { ok: true } : result;
+      }
       const item = readContextMenuOpen().find(
         (candidate) => candidate.id === itemId && candidate.enabled
       );
@@ -851,8 +867,87 @@ export function registerFilesWorkspaceHandlers(): void {
         return { ok: false, error: 'unsupported' };
       const cwd = resolveLocalCwd(parsed.conversationId, parsed.projectId);
       if (!cwd) return { ok: false, error: 'unavailable' };
-      const target = resolveExternalRevealTarget((request as { path?: unknown }).path);
+      if (
+        localMainContents()?.id !== event.sender.id ||
+        !request ||
+        typeof request !== 'object' ||
+        !('path' in request) ||
+        sessionWorktreeBusy(parsed.conversationId)
+      )
+        return { ok: false, error: 'unavailable' };
+      const intent = 'intent' in request ? request.intent : undefined;
+      if (intent !== undefined && intent !== 'preview' && intent !== 'locate')
+        return { ok: false, error: 'invalid-path' };
+      const target = resolveExternalRevealTarget(request.path, intent === 'locate');
       if (!target.ok) return target;
+      const info = statSync(target.real);
+      const preview = intent === 'preview';
+      const directory = info.isDirectory();
+      const valid = () => {
+        if (
+          !parseRequest(request) ||
+          sessionWorktreeBusy(parsed.conversationId) ||
+          cwd !== resolveLocalCwd(parsed.conversationId, parsed.projectId)
+        )
+          return false;
+        const current = resolveExternalRevealTarget(request.path, directory);
+        if (!current.ok || current.real !== target.real) return false;
+        const now = statSync(current.real);
+        return (
+          now.dev === info.dev &&
+          now.ino === info.ino &&
+          directory === now.isDirectory() &&
+          (!preview || now.ctimeMs === info.ctimeMs)
+        );
+      };
+      if (preview || directory) {
+        const host = fileDesktop();
+        if (preview) {
+          if (
+            !host.previewExternal ||
+            typeof request.path !== 'string' ||
+            !(/\.html?$/i.test(request.path) && /\.html?$/i.test(target.real)) ||
+            info.nlink !== 1
+          )
+            return { ok: false, error: 'invalid-path' };
+          if (info.size > 8 * 1024 * 1024) return { ok: false, error: 'too-large' };
+        }
+        if (
+          !(await host.confirmRevealExternal(
+            event.sender.id,
+            target.real,
+            readLocale(),
+            preview ? 'preview' : 'directory'
+          ))
+        )
+          return { ok: false, error: 'cancelled' };
+        if (!valid()) return { ok: false, error: 'unavailable' };
+        if (directory) {
+          if (isExternalFileOpenBlocked(target.real.split(path.sep).join('/'))) {
+            shell.showItemInFolder(target.real);
+            return { ok: true };
+          }
+          const error = await shell.openPath(target.real);
+          return error ? { ok: false, error } : { ok: true };
+        }
+        if (!host.previewExternal) return { ok: false, error: 'unsupported' };
+        const file = await open(
+          target.real,
+          constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
+        );
+        try {
+          const stat = await file.stat();
+          if (!stat.isFile() || stat.ino !== info.ino || stat.dev !== info.dev || stat.nlink !== 1)
+            return { ok: false, error: 'invalid-path' };
+          const snapshot = Buffer.alloc(info.size + 1);
+          const { bytesRead } = await file.read(snapshot, 0, snapshot.length, 0);
+          if (bytesRead !== info.size || !valid()) return { ok: false, error: 'unavailable' };
+          await host.previewExternal(event.sender.id, target.real, snapshot.subarray(0, bytesRead));
+          return { ok: true };
+        } finally {
+          await file.close();
+        }
+      }
       let written = false;
       try {
         const sessionFile = getSourceAuthorityRegistry()?.conversation(
@@ -872,6 +967,7 @@ export function registerFilesWorkspaceHandlers(): void {
         )
           return { ok: false, error: 'cancelled' };
       }
+      if (!valid()) return { ok: false, error: 'unavailable' };
       shell.showItemInFolder(target.real);
       return { ok: true };
     }

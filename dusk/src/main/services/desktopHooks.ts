@@ -40,7 +40,13 @@ export interface FileDesktop {
   openPdf(file: string, title: string): void;
   openWorkspacePdf(file: string): Promise<void>;
   /** 工作区外文件定位前的原生确认框（显示完整真实路径）；无桌面宿主一律不确认 */
-  confirmRevealExternal(senderId: number, file: string, locale: 'zh' | 'en'): Promise<boolean>;
+  confirmRevealExternal(
+    senderId: number,
+    file: string,
+    locale: 'zh' | 'en',
+    action?: 'preview' | 'directory'
+  ): Promise<boolean>;
+  previewExternal?(senderId: number, file: string, snapshot: Uint8Array): Promise<void>;
 }
 
 export interface AppDesktop {

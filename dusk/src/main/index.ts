@@ -10,7 +10,7 @@ import {
 } from './desktop/localImageScheme';
 import { installDesktopLocalUi } from './desktop/localUi';
 import { openBotPdfWindow, openDesktopPdfWindow } from './desktop/pdfWindow';
-import { confirmRevealExternal } from './desktop/revealExternalConfirm';
+import { confirmRevealExternal, previewExternal } from './desktop/revealExternalConfirm';
 import { registerIpcHandlers } from './ipc';
 import { resumeRootFromRestartManifest } from './ipc/agent';
 import { androidEmulatorActive, shutdownAndroidEmulator } from './ipc/androidEmulator.desktop';
@@ -321,6 +321,7 @@ if (!gotTheLock) {
         openPdf: openBotPdfWindow,
         openWorkspacePdf: openDesktopPdfWindow,
         confirmRevealExternal,
+        previewExternal,
       },
       app: {
         updaterAvailable: () => true,

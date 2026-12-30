@@ -1155,11 +1155,12 @@ const electronAPI = {
       projectId: string;
       rel?: string;
     }): Promise<FilesMutateResult> => ipcRenderer.invoke(IPC_CHANNELS.FILES_REVEAL, request),
-    /** 工作区外文件只定位：Main 按真实路径与本会话写入记录校验，未写过的先弹确认 */
+    /** 沿用外部链接定位入口；目录与 HTML 预览必须经 Main 单独确认。 */
     revealExternal: (request: {
       conversationId: string;
       projectId: string;
       path: string;
+      intent?: 'locate' | 'preview';
     }): Promise<FilesMutateResult> =>
       ipcRenderer.invoke(IPC_CHANNELS.FILES_REVEAL_EXTERNAL, request),
     duskSessionArtifacts: (

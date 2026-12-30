@@ -174,6 +174,14 @@ export function isExternalFileOpenBlocked(rel: string): boolean {
   return ALWAYS_REVEAL_EXTENSIONS.has(extension) || SCRIPT_EXTENSIONS.has(extension);
 }
 
+/** 仅显式的菜单选择；Main 同时检查真实文件扩展名、类型与执行位。 */
+export function canChooseDefaultApp(rel: string): boolean {
+  return (
+    /\.(?:txt|md|markdown|pdf|csv|json|png|jpe?g|gif|webp|docx|xlsx|pptx)$/i.test(rel) &&
+    !isExternalFileOpenBlocked(rel)
+  );
+}
+
 /**
  * 返回已知格式的内部查看器类型；PDF 由 Main 独立只读预览窗口处理，不支持的格式返回 null。
  */

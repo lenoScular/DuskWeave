@@ -86,14 +86,19 @@ vi.mock('../services/sshConnectionStore', () => ({
   getSshConnectionStore: () => ({ getSecret: () => undefined, ready: async () => {} }),
 }));
 vi.mock('../../agent/ssh/executor', () => ({ createSshExecutor: () => ({ exec: mocks.exec }) }));
+const previewOutside = vi.hoisted(() => vi.fn(async () => {}));
 vi.mock('../services/desktopHooks', () => ({
   fileDesktop: () => ({
+    previewExternal: previewOutside,
     openPdf: () => {},
     openWorkspacePdf: async () => {},
     confirmRevealExternal: mocks.confirmReveal,
   }),
 }));
-vi.mock('../services/renderers', () => ({ isMainRenderer: () => true }));
+vi.mock('../services/renderers', () => ({
+  isMainRenderer: () => true,
+  localMainContents: () => ({ id: 7 }),
+}));
 vi.mock('../services/bots/sessionMessages', () => ({
   readBotSessionMessages: mocks.sessionMessages,
   readDuskSessionHistory: mocks.duskHistory,
@@ -485,6 +490,21 @@ it('本地文件链接定位并选中文件，不执行 exe', async () => {
   expect(mocks.showItemInFolder).toHaveBeenCalledWith(exe);
   expect(mocks.openPath).not.toHaveBeenCalled();
 });
+it('默认应用只允许显式选择的文档类型，拒绝软链接指向的可执行文件', async () => {
+  writeFileSync(path.join(root, 'report.txt'), 'hi');
+  writeFileSync(path.join(root, 'setup.exe'), 'mock');
+  symlinkSync('setup.exe', path.join(root, 'hidden.txt'));
+  const choose = (rel: string) =>
+    mocks.handlers.get(IPC_CHANNELS.FILES_OPEN_CONTEXT)?.(
+      { sender: { id: 7 } },
+      { conversationId: 'conversation', projectId: 'project', rel, itemId: 'dusk:default' }
+    );
+  expect(await choose('report.txt')).toMatchObject({ ok: true });
+  expect(mocks.openPath).toHaveBeenCalledWith(path.join(root, 'report.txt'));
+  await choose('setup.exe');
+  await choose('hidden.txt');
+  expect(mocks.openPath).toHaveBeenCalledTimes(1);
+});
 it('本地目录链接打开目录', async () => {
   const dir = path.join(root, '中文 空格');
   mkdirSync(dir);
@@ -793,6 +813,55 @@ describe('工作区外文件只定位（#157）', () => {
       { sender: { id: 7 } },
       { conversationId: 'conversation', projectId: 'project', path: file }
     );
+
+  const externalLink = (file: string, intent: string) =>
+    mocks.handlers.get(IPC_CHANNELS.FILES_REVEAL_EXTERNAL)?.(
+      { sender: { id: 7 } },
+      { conversationId: 'conversation', projectId: 'project', path: file, intent }
+    );
+  it('外部目录需确认，应用包和安装文件绝不执行', async () => {
+    expect(await externalLink(outsideDir, 'locate')).toMatchObject({
+      ok: false,
+      error: 'cancelled',
+    });
+    mocks.confirmReveal.mockResolvedValue(true);
+    mocks.openPath.mockResolvedValue('');
+    expect(await externalLink(outsideDir, 'locate')).toMatchObject({ ok: true });
+    expect(mocks.openPath).toHaveBeenCalledWith(outsideDir);
+    const app = path.join(outsideDir, 'test.app');
+    mkdirSync(app);
+    expect(await externalLink(app, 'locate')).toMatchObject({ ok: true });
+    expect(mocks.showItemInFolder).toHaveBeenCalledWith(app);
+    expect(mocks.openPath).toHaveBeenCalledTimes(1);
+  });
+  it('外部受限预览仅限确认过的普通 HTML，取消、替换、身份失效均拒绝', async () => {
+    const page = path.join(outsideDir, 'demo.html');
+    writeFileSync(page, 'example');
+    expect(await externalLink(page, 'preview')).toMatchObject({ ok: false, error: 'cancelled' });
+    expect(previewOutside).not.toHaveBeenCalled();
+    mocks.confirmReveal.mockResolvedValue(true);
+    expect(await externalLink(page, 'preview')).toMatchObject({ ok: true });
+    expect(previewOutside).toHaveBeenCalledTimes(1);
+    const exe = path.join(outsideDir, 'app.exe');
+    writeFileSync(exe, 'mock');
+    expect(await externalLink(exe, 'preview')).toMatchObject({ ok: false });
+    mocks.confirmReveal.mockImplementationOnce(async () => {
+      rmSync(page);
+      symlinkSync(exe, page);
+      return true;
+    });
+    expect(await externalLink(page, 'preview')).toMatchObject({ ok: false });
+    rmSync(page);
+    writeFileSync(page, 'x');
+    mocks.confirmReveal.mockImplementationOnce(async () => {
+      mocks.conversation.lifecycle = 'ended';
+      return true;
+    });
+    expect(await externalLink(page, 'preview')).toMatchObject({ ok: false });
+    expect(previewOutside).toHaveBeenCalledTimes(1);
+    expect(mocks.openPath).not.toHaveBeenCalled();
+    expect(mocks.showItemInFolder).not.toHaveBeenCalled();
+  });
 
   it('本会话写入工具写过的文件直接定位，不弹确认、不打开', async () => {
     const file = path.join(outsideDir, 'report.md');

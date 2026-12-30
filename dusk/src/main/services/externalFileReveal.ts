@@ -7,22 +7,31 @@ const PATH_MAX = 4096;
 const WRITE_TOOLS = new Set(['write', 'edit']);
 
 /**
- * 工作区外链接的定位目标：只收绝对路径，按真实目标判断，必须是普通文件（目录、不存在一律拒绝）。
+ * 默认仅允许普通文件。桌面端明确请求定位目录时才接收目录，且必须再确认。
  */
 export function resolveExternalRevealTarget(
-  input: unknown
+  input: unknown,
+  allowDirectory = false
 ): { ok: true; real: string } | { ok: false; error: 'invalid-path' } {
+  if (typeof input === 'string' && /^~[\\/]/.test(input))
+    input = path.join(os.homedir(), input.slice(2));
   if (
     typeof input !== 'string' ||
     input.length > PATH_MAX ||
-    input.includes('\0') ||
+    /[\p{Cc}]/u.test(input) ||
+    /^[/\\]{2}/.test(input) ||
+    (process.platform === 'win32' &&
+      (!/^[a-z]:[\\/]/i.test(input) || input.slice(2).includes(':'))) ||
     !path.isAbsolute(input)
   ) {
     return { ok: false, error: 'invalid-path' };
   }
   try {
     const real = realpathSync(input);
-    return statSync(real).isFile() ? { ok: true, real } : { ok: false, error: 'invalid-path' };
+    const info = statSync(real);
+    return info.isFile() || (allowDirectory && info.isDirectory())
+      ? { ok: true, real }
+      : { ok: false, error: 'invalid-path' };
   } catch {
     return { ok: false, error: 'invalid-path' };
   }
