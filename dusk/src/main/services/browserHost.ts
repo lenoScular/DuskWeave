@@ -64,9 +64,10 @@ import type {
   BrowserTabState,
 } from '@shared/types/browser';
 import type { BrowserWindow, Session, WebContents } from 'electron';
-import { app, session, WebContentsView } from 'electron';
+import { app, dialog, session, shell, WebContentsView } from 'electron';
 import { getWorkbenchView, raiseWindowCover } from '../windows/createAppWindow';
 import { pinnedWorkbenchBounds } from '../windows/win32Restore';
+import { registerBrowserDownloads } from './browserDownloads';
 import { assertBrowserUrl, resolveLocalCwdForBrowser } from './browserFileRoot';
 import { isBrowserPartition, partitionName } from './browserPartition';
 import {
@@ -275,6 +276,7 @@ export class BrowserHost {
   });
   private counter = 0;
   private guestSession?: Session;
+  private downloading?: (id: number, url: string) => Promise<boolean>;
   private hostWindow: () => BrowserWindow | null = () => null;
 
   /** 渲染层当前展示的 dock tab 与面板矩形 */
@@ -605,7 +607,9 @@ export class BrowserHost {
     if (!tab) return;
     tab.lastSnapshot = undefined;
     await Promise.race([
-      tab.view.webContents.loadURL(url.href),
+      tab.view.webContents.loadURL(url.href).catch(async (error: unknown) => {
+        if (!(await this.downloading?.(tab.view.webContents.id, url.href))) throw error;
+      }),
       sleep(NAVIGATE_TIMEOUT_MS).then(() => {
         throw new Error(`Navigation to ${url.href} timed out`);
       }),
@@ -1289,6 +1293,28 @@ export class BrowserHost {
     if (!this.guestSession) {
       const name = partitionName(app.isPackaged);
       this.guestSession = session.fromPartition(name);
+      this.downloading = registerBrowserDownloads(
+        this.guestSession,
+        (id) => [...this.tabs.values()].some((tab) => tab.view.webContents.id === id),
+        (file) => {
+          const parent = this.hostWindow();
+          if (!parent || parent.isDestroyed()) return;
+          void dialog
+            .showMessageBox(parent, {
+              type: 'info',
+              message: '下载完成',
+              detail: file,
+              buttons: ['在文件管理器中显示', '关闭'],
+              defaultId: 1,
+              cancelId: 1,
+              noLink: true,
+            })
+            .then(({ response }) => {
+              if (response === 0) shell.showItemInFolder(file);
+            })
+            .catch(() => {});
+        }
+      );
       void import('./proxyConfig').then(({ getProxyConfig }) =>
         getProxyConfig().attachSession(this.guestSession as Session)
       );

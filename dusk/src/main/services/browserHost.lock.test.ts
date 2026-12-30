@@ -1,7 +1,44 @@
+import { EventEmitter } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, expect, it, vi } from 'vitest';
+import { registerBrowserDownloads } from './browserDownloads';
+
+it('下载事件晚于导航失败时仍识别；同网址不同标签、同标签不同网址不能吞错', async () => {
+  const emitter = new EventEmitter();
+  const url = 'https://example.test/report.zip';
+  const check = registerBrowserDownloads(emitter, () => true, vi.fn());
+  const attempt = check(7, url);
+  const otherTab = check(8, url);
+  const otherUrl = check(7, `${url}?other`);
+  const item = Object.assign(new EventEmitter(), {
+    getURLChain: () => [url],
+    getSavePath: () => '/report.zip',
+  });
+  emitter.emit('will-download', {}, item, { id: 7 });
+  item.emit('done', {}, 'completed');
+  expect(await attempt).toBe(true);
+  expect(await otherTab).toBe(false);
+  expect(await otherUrl).toBe(false);
+});
+
+it('下载完成仅在用户选择定位后交给文件管理器，未完成与无主下载不显示成功', async () => {
+  const emitter = new EventEmitter();
+  const item = new EventEmitter();
+  const notify = vi.fn();
+  const abort = vi.fn();
+  registerBrowserDownloads(emitter, (owner) => owner === 3, notify);
+  const value = Object.assign(item, { getSavePath: () => '/tmp/demo.exe' });
+  emitter.emit('will-download', { preventDefault: abort }, value, { id: 4 });
+  expect(abort).toHaveBeenCalled();
+  emitter.emit('will-download', { preventDefault: abort }, value, { id: 3 });
+  value.emit('done', {}, 'cancelled');
+  expect(notify).not.toHaveBeenCalled();
+  emitter.emit('will-download', { preventDefault: abort }, value, { id: 3 });
+  value.emit('done', {}, 'completed');
+  expect(notify).toHaveBeenCalledWith('/tmp/demo.exe');
+});
 
 const mock = vi.hoisted(() => ({
   dir: '',
