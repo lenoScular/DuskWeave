@@ -184,6 +184,43 @@ async function mouse(target: EventTarget, type: string, clientX: number) {
 }
 
 describe('会话面板', () => {
+  it('外部目录失败不遮挡项目列表；重新选择、移除只传会话和来源标识', async () => {
+    const api = vi.mocked(window.electronAPI.vettaDesign);
+    const sourceId = 'd'.repeat(64);
+    let chosen = false;
+    api.mockImplementation(async (command) => {
+      if (command.action === 'pick') {
+        chosen = true;
+        return { ok: true };
+      }
+      if (command.action === 'forget') chosen = false;
+      const extra = {
+        ...design,
+        id: 'b'.repeat(64),
+        name: '画册',
+        relativePath: '外部目录 / 画册.vetd',
+        source: 'external',
+        sourceId,
+      };
+      return { ok: true, value: chosen ? [design, extra] : [design] };
+    });
+    await render('当前', false, 'p');
+    await act(async () => toggle()!.click());
+    await act(async () => activityTab('设计画布').click());
+    const pick = () =>
+      [...container.querySelectorAll('button')].find((b) => b.textContent?.includes('加载项目外'))!;
+    api.mockResolvedValueOnce({ ok: false, error: '没有可用设计稿' });
+    await act(async () => pick().click());
+    expect(container.textContent).toContain('没有可用设计稿');
+    expect(designItem().textContent).toContain(design.name);
+    await act(async () => pick().click());
+    expect(container.textContent).toContain('画册');
+    const remove = container.querySelector<HTMLButtonElement>('button[aria-label^="移除外部"]')!;
+    await act(async () => remove.click());
+    expect(api).toHaveBeenCalledWith({ action: 'forget', sourceId, sessionId: '当前' });
+    expect(container.textContent).not.toContain('画册');
+    expect(designItem().textContent).toContain(design.name);
+  });
   it('顶部切出后恢复文件、阅读位置和字号，不把正文存在面板里；关闭后返回仍收起', async () => {
     const saved: PanelMemory = {};
     memory = saved;

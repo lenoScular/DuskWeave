@@ -2,19 +2,14 @@ import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, opendir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-
-export interface VettaDesignEntry {
-  id: string;
-  name: string;
-  relativePath: string;
-}
+import type { VettaDesignEntry } from '@shared/vettaDesign';
 
 const SKIP = new Set(['node_modules', 'dist', 'out', 'build', 'coverage', 'tmp', 'temp']);
 const MAX_MANIFEST_BYTES = 512 * 1024;
 const MAX_DEPTH = 12;
 const MAX_ENTRIES = 80_000;
 
-function inside(root: string, candidate: string): boolean {
+export function inside(root: string, candidate: string): boolean {
   const relative = path.relative(root, candidate);
   return (
     relative === '' ||
@@ -23,16 +18,17 @@ function inside(root: string, candidate: string): boolean {
 }
 
 /** ADR-0066: Vetta 工作态是 .vetd 目录，design.json 是其清单；扫描不迁移也不执行源码。 */
-async function isVettaBundle(directory: string): Promise<boolean> {
+export async function isVettaBundle(directory: string): Promise<boolean> {
   const filename = path.join(directory, 'design.json');
   try {
+    if (!directory.endsWith('.vetd') || (await realpath(filename)) !== filename) return false;
     const handle = await open(
       filename,
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
     );
     try {
       const stat = await handle.stat();
-      if (!stat.isFile() || stat.size > MAX_MANIFEST_BYTES) return false;
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > MAX_MANIFEST_BYTES) return false;
       const buffer = Buffer.alloc(stat.size + 1);
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
       if (bytesRead !== stat.size) return false;
@@ -73,6 +69,7 @@ export async function scanVettaDesigns(projectRoot: string): Promise<VettaDesign
           id: createHash('sha256').update(relativePath).digest('hex'),
           name: path.basename(directory, '.vetd'),
           relativePath,
+          source: 'project',
         });
         return;
       }

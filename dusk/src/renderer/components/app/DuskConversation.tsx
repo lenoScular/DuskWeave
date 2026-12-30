@@ -714,7 +714,12 @@ export function DuskConversation({
             <div hidden={activeTab !== 'design' || canvasOpen}>
               <DuskVettaDesignTab
                 designs={catalog.designs}
-                error={catalog.error || requestError}
+                error={catalog.error || catalog.notice || requestError}
+                busy={catalog.busy}
+                onChangeSource={(sourceId) => {
+                  setRequestError('');
+                  void catalog.changeSource(sourceId);
+                }}
                 onRefresh={() => {
                   setRequestError('');
                   catalog.refresh();
@@ -756,15 +761,23 @@ export function DuskConversation({
                   }
                 >
                   <VettaCanvas
-                    renderReview={(scope) => (
-                      <DesignReview
-                        key={scope.lease}
-                        {...scope}
-                        entries={actions.entries ?? []}
-                        working={working}
-                        onTask={openProgress}
-                      />
-                    )}
+                    renderReview={(scope) =>
+                      catalog.designs?.some(
+                        (d) => d.id === selectedDesign && d.source === 'external'
+                      ) ? (
+                        <p className="border-b px-3 py-1 text-xs text-muted-foreground">
+                          外部设计稿 · 支持本地编辑和批注，不关联项目工单
+                        </p>
+                      ) : (
+                        <DesignReview
+                          key={scope.lease}
+                          {...scope}
+                          entries={actions.entries ?? []}
+                          working={working}
+                          onTask={openProgress}
+                        />
+                      )
+                    }
                     memory={memory}
                     sessionId={sessionId}
                     designs={catalog.designs ?? []}

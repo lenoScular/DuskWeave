@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import {
   lstat,
@@ -24,7 +24,7 @@ import {
   VETTA_DESIGN_SCHEME,
   type VettaDesignResult,
 } from '@shared/vettaDesign';
-import { app, BrowserWindow, dialog, ipcMain, protocol } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, protocol } from 'electron';
 import {
   buildVettaPreview,
   previewSites,
@@ -32,8 +32,9 @@ import {
   vendorRoot,
 } from '../desktop/vettaPreview';
 import { designRevision, reviewNote } from '../services/designReview';
-import { isMainRenderer } from '../services/renderers';
+import { localMainContents } from '../services/renderers';
 import { scanVettaDesigns } from '../services/vettaDesignCatalog';
+import { VettaDesignSources, vettaProjectDir } from '../services/vettaDesignSources';
 import { getSourceAuthorityRegistry, handleDesignReview, pluginProjectRoot } from './agent';
 
 interface Lease {
@@ -44,11 +45,26 @@ interface Lease {
   sessionId: string;
   owner: number;
   work?: string;
+  projectId: string;
+  projectRoot: string;
+  external?: VettaDesignSources;
+  sourceId?: string;
   building?: boolean;
 }
 const leases = new Map<string, Lease>();
 const watchedOwners = new Set<number>();
 const maxBytes = 16 * 1024 * 1024;
+const externalSources = new Map<string, VettaDesignSources>();
+function getExternalSources(projectId: string, root: string) {
+  const key = createHash('sha256').update(root).digest('hex');
+  const file = path.join(vettaProjectDir(app.getPath('userData'), projectId), `${key}.json`);
+  let store = externalSources.get(file);
+  if (!store) {
+    store = new VettaDesignSources(file, root);
+    externalSources.set(file, store);
+  }
+  return store;
+}
 class DesignError extends Error {}
 const fail = (error: string): VettaDesignResult => ({ ok: false, error });
 const ok = (value?: unknown): VettaDesignResult => ({ ok: true, value });
@@ -63,8 +79,7 @@ function scope(sessionId: unknown): string {
     project?.state === 'active' &&
     row.lifecycle !== 'ended' &&
     !row.bot &&
-    project.kind !== 'ssh' &&
-    project.kind !== 'secretary' &&
+    (project.kind === undefined || project.kind === 'local') &&
     pluginProjectRoot(sessionId);
   if (!root) throw new DesignError('当前会话没有可访问的本地目录。');
   return root;
@@ -73,7 +88,10 @@ function scope(sessionId: unknown): string {
 async function inspect(root: string, key: string) {
   const resolved = path.join(root, key);
   const info = await lstat(resolved);
-  if ((await realpath(resolved)) !== resolved || (!info.isFile() && !info.isDirectory()))
+  if (
+    (await realpath(resolved)) !== resolved ||
+    (!info.isDirectory() && (!info.isFile() || info.nlink !== 1))
+  )
     throw new DesignError('设计稿不允许链接到其他位置。');
   return { resolved, info };
 }
@@ -212,7 +230,7 @@ export function registerVettaDesignHandlers(): void {
     if (
       !event.senderFrame ||
       event.senderFrame !== event.sender.mainFrame ||
-      !isMainRenderer(event.sender.id) ||
+      localMainContents()?.id !== event.sender.id ||
       !raw ||
       typeof raw !== 'object' ||
       Array.isArray(raw)
@@ -220,17 +238,70 @@ export function registerVettaDesignHandlers(): void {
       return fail('画布请求不可用。');
     const row = Object.fromEntries(Object.entries(raw));
     try {
-      if (row.action === 'list' || row.action === 'open') {
-        const root = await realpath(scope(row.sessionId));
-        const catalog = await scanVettaDesigns(root);
-        if (row.action === 'list') return ok(catalog);
-        if (!canvasId(row.sessionId) || !isVettaDesignId(row.designId))
+      if (['pick', 'list', 'open', 'forget'].includes(row.action)) {
+        const sessionId = row.sessionId;
+        const allowed = ['action', 'sessionId'];
+        if (row.action === 'open') allowed.push('designId');
+        if (row.action === 'forget') allowed.push('sourceId');
+        if (!canvasId(sessionId) || Object.keys(row).some((k) => !allowed.includes(k)))
+          return fail('无效的画布请求。');
+        const sourceRoot = scope(sessionId);
+        const projectId = getSourceAuthorityRegistry()?.conversation(sessionId)?.projectId;
+        if (!projectId) return fail('项目不可用。');
+        const root = await realpath(sourceRoot);
+        const store = getExternalSources(projectId, root);
+        const active = () =>
+          !event.sender.isDestroyed() &&
+          event.senderFrame === event.sender.mainFrame &&
+          localMainContents()?.id === event.sender.id &&
+          getSourceAuthorityRegistry()?.conversation(sessionId)?.projectId === projectId &&
+          scope(sessionId) === sourceRoot;
+        if (!active()) return fail('项目已切换。');
+        if (row.action === 'forget') {
+          if (!isVettaDesignId(row.sourceId) || !(await store.forget(row.sourceId, active)))
+            return fail('来源不存在或已被移除。');
+          for (const lease of leases.values())
+            if (lease.external === store && lease.sourceId === row.sourceId) dispose(lease);
+          return ok();
+        }
+        if (row.action === 'pick') {
+          const owner = BrowserWindow.fromWebContents(event.sender);
+          const options: OpenDialogOptions = {
+            title: '选择外部 Vetta 设计目录',
+            properties: ['openDirectory'],
+          };
+          const picked = owner
+            ? await dialog.showOpenDialog(owner, options)
+            : await dialog.showOpenDialog(options);
+          if (picked.canceled || !picked.filePaths[0]) return ok({ cancelled: true });
+          if (!active() || (await realpath(sourceRoot)) !== root) return fail('项目已切换。');
+          const items = await store.register([picked.filePaths[0]], active);
+          return items.length
+            ? ok()
+            : fail('未发现可新增的外部 .vetd。请检查目录、重复稿件或 64 份上限。');
+        }
+        if (row.action === 'open' && !isVettaDesignId(row.designId))
           return fail('请从当前项目选择设计稿。');
+        const [local, external] = await Promise.all([
+          scanVettaDesigns(root),
+          store.entries().catch(() => []),
+        ]);
+        if (!active()) return fail('项目已切换。');
+        const catalog = [...local, ...external];
+        if (row.action === 'list') return ok(catalog);
         const design = catalog.find((item) => item.id === row.designId);
         if (!design) return fail('这份设计不在当前项目中。');
-        const { resolved } = await inspect(root, design.relativePath);
+        const designRoot =
+          design.source === 'external'
+            ? await store.resolve(design.id)
+            : path.join(root, design.relativePath);
+        if (!designRoot) return fail('外部设计目录已移动或删除，请重新选择。');
+        const { resolved } = await inspect(
+          design.source === 'external' ? designRoot : root,
+          design.source === 'external' ? '' : design.relativePath
+        );
         const owner = event.sender.id;
-        if (event.sender.isDestroyed()) return fail('会话已关闭。');
+        if (!active()) return fail('会话已关闭。');
         if ([...leases.values()].filter((lease) => lease.owner === owner).length >= 4)
           return fail('同时打开的设计稿过多。');
         const token = randomBytes(16).toString('hex');
@@ -238,8 +309,12 @@ export function registerVettaDesignHandlers(): void {
           token,
           owner,
           root: resolved,
-          sessionId: row.sessionId,
+          sessionId,
+          projectId,
+          projectRoot: root,
           designId: design.id,
+          external: design.source === 'external' ? store : undefined,
+          sourceId: design.sourceId,
         };
         leases.set(token, lease);
         if (!watchedOwners.has(owner)) {
@@ -260,7 +335,15 @@ export function registerVettaDesignHandlers(): void {
       }
       const scoped = await realpath(scope(lease.sessionId));
       const relative = path.relative(scoped, lease.root).split(path.sep).join('/');
-      if (!relative || !isVettaEntryKey(relative) || (await realpath(lease.root)) !== lease.root)
+      if (
+        scoped !== lease.projectRoot ||
+        getSourceAuthorityRegistry()?.conversation(lease.sessionId)?.projectId !==
+          lease.projectId ||
+        (lease.external && (await lease.external.resolve(lease.designId)) !== lease.root) ||
+        (!lease.external && (!relative || !isVettaEntryKey(relative))) ||
+        (await realpath(lease.root)) !== lease.root ||
+        leases.get(lease.token) !== lease
+      )
         return fail('设计稿已离开当前项目。');
       if (row.action === 'build') {
         if (lease.building) return fail('画板正在构建。');
@@ -290,6 +373,7 @@ export function registerVettaDesignHandlers(): void {
         }
       }
       if (row.action === 'review') {
+        if (lease.external) return fail('外部稿件只在本地画布中使用，不关联项目工单。');
         if (
           !lease.work ||
           lease.building ||

@@ -1,4 +1,5 @@
 import { mkdirSync, statSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import path from 'node:path';
 import { app, ipcMain, shell } from '@platform';
 import { conversationCwd } from '@shared/conversationCwd';
@@ -18,6 +19,7 @@ import { unfollowTargetEverywhere } from '../services/secretary/following';
 import { removeConversationSessionFiles } from '../services/sessionFileCleanup';
 import { getSshConnectionStore } from '../services/sshConnectionStore';
 import { sshProbeDirectory } from '../services/sshProbe';
+import { vettaProjectDir } from '../services/vettaDesignSources';
 import { getSourceAuthorityRegistry } from './agent';
 import { sessionWorktree } from './worktree';
 
@@ -218,6 +220,11 @@ export function registerProjectHandlers(): void {
       .conversations.filter((conversation) => conversation.projectId === parsed.projectId);
     const result = registry.removeProject(parsed);
     if (result.accepted) {
+      // Only remove Main's registrations, never the user's external designs.
+      void rm(vettaProjectDir(app.getPath('userData'), parsed.projectId), {
+        recursive: true,
+        force: true,
+      }).catch(() => undefined);
       const sessionDir = path.join(app.getPath('userData'), 'agent', 'sessions');
       for (const conversation of conversations) {
         removeConversationSessionFiles({

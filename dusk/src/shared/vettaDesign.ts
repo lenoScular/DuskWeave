@@ -5,11 +5,16 @@ export interface VettaDesignEntry {
   id: string;
   name: string;
   relativePath: string;
+  source: 'project' | 'external';
+  sourceId?: string;
+  sourceName?: string;
 }
 
 export type VettaDesignCommand =
   | { action: 'review'; lease: string; request?: import('./designReview').ReviewInstruction }
   | { action: 'list'; sessionId: string }
+  | { action: 'pick'; sessionId: string }
+  | { action: 'forget'; sessionId: string; sourceId: string }
   | { action: 'open'; sessionId: string; designId: string }
   | { action: 'close' | 'build'; lease: string }
   | {
