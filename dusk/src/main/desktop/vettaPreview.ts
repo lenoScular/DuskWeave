@@ -1,35 +1,16 @@
 import { execFile } from 'node:child_process';
 import { constants } from 'node:fs';
-import {
-  copyFile,
-  lstat,
-  mkdir,
-  open,
-  readdir,
-  readFile,
-  realpath,
-  symlink,
-} from 'node:fs/promises';
+import { copyFile, mkdir, open, realpath, symlink, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { isVettaEntryKey, VETTA_DESIGN_SCHEME } from '@shared/vettaDesign';
 import { app } from 'electron';
+import { VettaPreviewCache } from './vettaPreviewCache';
 
 const execute = promisify(execFile);
 export const previewSites = new Map<string, string>();
-const sourceFile =
-  /\.(?:tsx?|jsx?|css|json|woff2?|ttf|otf|png|avif|gif|webp|jpe?g|svg|ico|mp4|webm|mp3|wav)$/i;
-const ignored = new Set([
-  'node_modules',
-  'dist',
-  'out',
-  'build',
-  'package.json',
-  'package-lock.json',
-  'tsconfig.json',
-  'jsconfig.json',
-]);
+let previewCache: VettaPreviewCache | undefined;
 const buildLimit = 100 * 1024 * 1024;
 
 export function vendorRoot() {
@@ -38,45 +19,29 @@ export function vendorRoot() {
     : path.join(app.getAppPath(), 'vendor', 'open-vetta-design');
 }
 
-export async function buildVettaPreview(source: string, work: string): Promise<string> {
+function getPreviewCache(): VettaPreviewCache {
+  if (!previewCache) {
+    previewCache = new VettaPreviewCache(
+      path.join(app.getPath('userData'), 'vetta-preview-cache'),
+      `${app.getVersion()}:${process.platform}:${process.arch}`
+    );
+  }
+  return previewCache;
+}
+
+export async function buildVettaPreviewCached(source: string) {
+  return getPreviewCache().getOrBuild(source, buildVettaPreview);
+}
+
+export function releaseVettaPreview(key: string): void {
+  getPreviewCache().release(key);
+}
+
+async function buildVettaPreview(work: string): Promise<string> {
   const staged = path.join(work, 'source');
   const runtime = path.join(await realpath(vendorRoot()), 'engine');
-  let size = 0;
-  let files = 0;
-  async function stage(from: string, to: string) {
-    if ((await realpath(from)) !== from) throw new Error('设计稿包含不受支持的目录链接。');
-    await mkdir(to, { recursive: true });
-    for (const item of await readdir(from, { withFileTypes: true })) {
-      if (item.name.startsWith('.') || ignored.has(item.name.toLowerCase())) continue;
-      if (!isVettaEntryKey(item.name)) throw new Error('设计条目名称不可用。');
-      const file = path.join(from, item.name);
-      const destination = path.join(to, item.name);
-      if (item.isDirectory()) await stage(file, destination);
-      else if (item.isFile() && sourceFile.test(item.name)) {
-        const info = await lstat(file);
-        if (!info.isFile() || (await realpath(file)) !== file)
-          throw new Error('设计包含有不受支持的文件链接。');
-        size += info.size;
-        if (++files > 4096 || size > buildLimit) throw new Error('设计稿超过预览大小限制。');
-        if (path.extname(file).toLowerCase() === '.css') {
-          const css = await readFile(file, 'utf8');
-          // Plugins/config are Node programs, unlike themes and @fontsource styles.
-          const atRules = css
-            .replace(/\/\*[\s\S]*?\*\//g, '')
-            .replace(/\\([a-f0-9]{1,6})\s?/gi, (_all, hex: string) =>
-              String.fromCodePoint(Math.min(0x10ffff, Number.parseInt(hex, 16)))
-            )
-            .replace(/\\([^\n\r])/g, '$1');
-          if (/@\s*(?:plugin|config)\b/i.test(atRules))
-            throw new Error('设计稿不能加载自定义编译插件。');
-        }
-        await copyFile(file, destination, constants.COPYFILE_EXCL);
-      }
-    }
-  }
   if (process.platform !== 'darwin' && process.platform !== 'win32')
     throw new Error('此平台暂无可用的设计预览隔离器。');
-  await stage(source, staged);
   if (process.platform === 'win32') {
     // 不执行稿件代码，不加载 Vite 配置或平台原生插件。WASM 仅收到虚拟文件表。
     const site = path.join(work, 'site');
@@ -146,6 +111,8 @@ export async function buildVettaPreview(source: string, work: string): Promise<s
     ],
     { cwd: work, env, timeout: 60_000, maxBuffer: 1024 * 1024 }
   );
+  await unlink(path.join(staged, 'node_modules'));
+  await unlink(path.join(staged, 'tsconfig.json'));
   return path.join(work, 'site');
 }
 

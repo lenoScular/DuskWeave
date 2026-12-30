@@ -1,17 +1,7 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  readdir,
-  realpath,
-  rename,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { parseReview } from '@shared/designReview';
@@ -26,8 +16,9 @@ import {
 } from '@shared/vettaDesign';
 import { app, BrowserWindow, dialog, ipcMain, type OpenDialogOptions, protocol } from 'electron';
 import {
-  buildVettaPreview,
+  buildVettaPreviewCached,
   previewSites,
+  releaseVettaPreview,
   serveVettaPreview,
   vendorRoot,
 } from '../desktop/vettaPreview';
@@ -45,6 +36,7 @@ interface Lease {
   sessionId: string;
   owner: number;
   work?: string;
+  cacheKey?: string;
   projectId: string;
   projectRoot: string;
   external?: VettaDesignSources;
@@ -217,8 +209,7 @@ async function runHistory(lease: Lease, raw: unknown) {
 function dispose(lease: Lease) {
   leases.delete(lease.token);
   previewSites.delete(lease.token);
-  if (lease.work && !lease.building)
-    void rm(lease.work, { recursive: true, force: true }).catch(() => undefined);
+  if (lease.cacheKey) releaseVettaPreview(lease.cacheKey);
 }
 
 export function registerVettaDesignHandlers(): void {
@@ -347,29 +338,38 @@ export function registerVettaDesignHandlers(): void {
         return fail('设计稿已离开当前项目。');
       if (row.action === 'build') {
         if (lease.building) return fail('画板正在构建。');
-        const root = path.join(app.getPath('userData'), 'vetta-preview');
-        await mkdir(root, { recursive: true, mode: 0o700 });
         lease.building = true;
-        let work: string | undefined;
         try {
-          work = await realpath(await mkdtemp(path.join(root, 'build-')));
-          const site = await buildVettaPreview(lease.root, work);
-          if (leases.get(lease.token) !== lease) return fail('设计稿已关闭。');
-          if (lease.work)
-            void rm(lease.work, { recursive: true, force: true }).catch(() => undefined);
-          lease.work = work;
+          const built = await buildVettaPreviewCached(lease.root);
+          const stillAllowed = await Promise.resolve()
+            .then(() => realpath(scope(lease.sessionId)))
+            .then(
+              (dir) => dir === lease.projectRoot,
+              () => false
+            );
+          if (
+            !stillAllowed ||
+            getSourceAuthorityRegistry()?.conversation(lease.sessionId)?.projectId !==
+              lease.projectId ||
+            leases.get(lease.token) !== lease
+          ) {
+            releaseVettaPreview(built.key);
+            return fail('设计稿已关闭。');
+          }
+          if (lease.cacheKey) releaseVettaPreview(lease.cacheKey);
+          lease.work = built.work;
+          lease.cacheKey = built.key;
           lease.version = undefined;
-          work = undefined;
-          previewSites.set(lease.token, site);
-          return ok();
+          previewSites.set(lease.token, built.site);
+          const document = createHash('sha256')
+            .update(`${lease.projectId}\0${scoped}\0${lease.designId}`)
+            .digest('hex');
+          return ok({ cacheHit: built.cacheHit, rasterKey: `dusk:${document}:${built.key}` });
         } catch (error) {
           console.warn('[设计画布] 编译失败', error instanceof Error ? error.message : error);
           return fail('无法编译这份 .vetd，请检查设计源码及随包引擎。');
         } finally {
           lease.building = false;
-          if (work) await rm(work, { recursive: true, force: true });
-          if (!leases.has(lease.token) && lease.work)
-            await rm(lease.work, { recursive: true, force: true });
         }
       }
       if (row.action === 'review') {
