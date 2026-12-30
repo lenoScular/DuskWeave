@@ -3,8 +3,13 @@ import { parseHTML } from 'linkedom';
 import { act, type ReactElement, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
-import { ConversationFilePanelContext } from '@/components/app/conversationFilePanel';
-import { resetFileLinkCache } from './fileLinkResolver';
+import {
+  ConversationFilePanelContext,
+  DuskBrowserContext,
+} from '@/components/app/conversationFilePanel';
+import { DuskMarkdownPreview } from '../app/DuskMarkdownPreview';
+import { DuskMemberArtifacts } from './DuskMemberArtifacts';
+import { refreshMissingFileLinks, resetFileLinkCache } from './fileLinkResolver';
 import { LocalFileTrigger, Markdown, MarkdownLinkContext } from './Markdown';
 
 const harness = vi.hoisted(() => ({
@@ -17,6 +22,8 @@ const harness = vi.hoisted(() => ({
   missing: new Set<string>(),
   openSidePanelFile: vi.fn(),
   openSidePanelBrowserUrl: vi.fn(),
+  navigate: vi.fn(),
+  absPath: vi.fn(),
   toast: vi.fn(),
   contextMenuOpen: [] as ContextMenuOpen,
   projects: [] as { id: string; kind: string; disabledBuiltinTools?: string[] }[],
@@ -30,6 +37,7 @@ vi.mock('@/lib/sidePanelDock', () => ({
 }));
 vi.mock('@/components/ui/toast', () => ({ addToast: harness.toast }));
 vi.mock('./CodeBlock', () => ({ CodeBlock: () => null }));
+vi.mock('./GeneratedImageReference', () => ({ GeneratedImageReference: () => null }));
 vi.mock('./MermaidRenderer', () => ({ MermaidRenderer: () => null }));
 vi.mock('@/stores/settings', () => ({
   useSettingsStore: (
@@ -81,6 +89,7 @@ vi.mock('@/components/ui/dialog', () => {
     Dialog: ({ open, children }: { open: boolean; children: ReactNode }) =>
       open ? <span role="dialog">{children}</span> : null,
     DialogContent: Wrap,
+    DialogPopup: Wrap,
     DialogHeader: Wrap,
     DialogTitle: Wrap,
     DialogDescription: Wrap,
@@ -135,6 +144,7 @@ beforeEach(() => {
   Object.assign(dom.window, {
     electronAPI: {
       workspaceFiles: {
+        absPath: harness.absPath,
         open: harness.open,
         openContext: harness.openContext,
         reveal: harness.reveal,
@@ -167,12 +177,308 @@ beforeEach(() => {
   harness.disabledBuiltinTools = [];
   harness.openLinksInBuiltinBrowser = true;
   harness.openSidePanelBrowserUrl.mockResolvedValue({ ok: true });
+  harness.navigate.mockResolvedValue({ ok: true });
+  harness.absPath.mockImplementation(async ({ rel }: { rel: string }) => ({
+    ok: true,
+    local: true,
+    fileUrl: `file:///C:/workspace/${encodeURI(rel)}`,
+  }));
   harness.readImage.mockResolvedValue({ ok: true, dataUrl: 'data:image/png;base64,AAAA' });
 });
 
 afterEach(async () => {
   await act(async () => root.unmount());
   vi.unstubAllGlobals();
+});
+
+describe('暮色助手回复链接', () => {
+  it('成员交付的 HTML 卡片和文档中的相对链接打开同一预览', async () => {
+    await act(async () =>
+      root.render(
+        <DuskBrowserContext.Provider value={harness.navigate}>
+          <MarkdownLinkContext.Provider value={context}>
+            <DuskMemberArtifacts files={['docs/out.htm']} />
+            <MarkdownLinkContext.Provider value={{ ...context, document: 'docs/guide/readme.md' }}>
+              <DuskMarkdownPreview
+                name="readme.md"
+                path="docs/guide/readme.md"
+                source={
+                  '[预览](../out.htm)\n\n`../out.htm`\n\n[地址](file:///C:/workspace/docs/out.htm)'
+                }
+              />
+            </MarkdownLinkContext.Provider>
+          </MarkdownLinkContext.Provider>
+        </DuskBrowserContext.Provider>
+      )
+    );
+    await settle();
+    await click('[aria-label="成员交付物"] a, [aria-label="成员交付物"] button');
+    expect(harness.navigate).toHaveBeenCalledWith('child', 'file:///C:/workspace/docs/out.htm');
+    const links = container.querySelectorAll('.dusk-markdown-preview a');
+    expect(links).toHaveLength(3);
+    for (const link of links)
+      await act(async () => {
+        link.dispatchEvent(new window.Event('click', { bubbles: true, cancelable: true }));
+      });
+    expect(harness.navigate.mock.calls.map((args) => args[1])).toEqual(
+      Array(4).fill('file:///C:/workspace/docs/out.htm')
+    );
+  });
+  it('右键提供重新检查和复制，安装包不能选用默认应用', async () => {
+    await reply('[预览](page.html)');
+    await click('a', 'contextmenu');
+    expect(container.textContent).toContain('重新检查');
+    expect(container.textContent).toContain('复制链接');
+    await reply('[安装](x.exe)');
+    await click('a', 'contextmenu');
+    expect(container.textContent).not.toContain('默认应用');
+  });
+  it('外部 HTML 仅向宿主申请受限预览，外部目录走确认', async () => {
+    await reply('[网页](file:///C:/else/a.html)');
+    await click('a');
+    expect(harness.revealExternal).toHaveBeenCalledWith({
+      ...{ conversationId: 'child', projectId: 'project' },
+      path: 'C:/else/a.html',
+      intent: 'preview',
+    });
+    await reply('[目录](D:/reports/)');
+    await click('a');
+    expect(harness.revealExternal).toHaveBeenLastCalledWith(
+      expect.objectContaining({ intent: 'locate' })
+    );
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
+  const panel = vi.fn();
+  async function reply(text: string, member = false) {
+    await act(async () =>
+      root.render(
+        <DuskBrowserContext.Provider value={harness.navigate}>
+          <ConversationFilePanelContext.Provider value={panel}>
+            <MarkdownLinkContext.Provider value={context}>
+              <Markdown
+                text={text}
+                leaf={member ? undefined : { messageIndex: 1, sessionId: 'child' }}
+              />
+            </MarkdownLinkContext.Provider>
+          </ConversationFilePanelContext.Provider>
+        </DuskBrowserContext.Provider>
+      )
+    );
+    await settle();
+  }
+  it.each([
+    ['localhost:5173', 'http://localhost:5173/'],
+    ['`127.0.0.1:3000/demo`', 'http://127.0.0.1:3000/demo'],
+    ['[演示](localhost:8080/test)', 'http://localhost:8080/test'],
+    ['example.org/qa', 'https://example.org/qa'],
+    ['[下载](//example.org/file.zip)', 'https://example.org/file.zip'],
+    ['预览：https://example.org/qa。', 'https://example.org/qa'],
+    ['https://example.org/qa，已完成', 'https://example.org/qa'],
+  ])('成员回执和开发地址：%s', async (text, url) => {
+    await reply(text, true);
+    await click('a');
+    expect(harness.navigate).toHaveBeenCalledWith('child', url);
+    if (text.endsWith('已完成')) expect(container.textContent).toBe(text);
+  });
+  it.each([
+    ['预览：docs/a.html。', 'docs/a.html'],
+    ['`docs/预览（终版）.html`', 'docs/预览（终版）.html'],
+    ['`docs/价目+图,二版.html`', 'docs/价目+图,二版.html'],
+    ['`docs/图#1.html`', 'docs/图#1.html'],
+    ['[预览](docs/示例 1.html)', 'docs/示例 1.html'],
+    ['file:///C:/workspace/docs/示例 1.html', 'docs/示例 1.html'],
+    ['file:///C:/workspace/docs/预览（终版）.html', 'docs/预览（终版）.html'],
+  ])('成员和主控都预览 HTML：%s', async (text, rel) => {
+    await reply(text, true);
+    await click('a');
+    expect(harness.absPath).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel,
+    });
+    expect(harness.navigate).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ['`中文/`', '中文'],
+    ['`有空 格/`', '有空 格'],
+    ['`C:\\workspace\\docs\\`', 'docs'],
+    ['[目录](C:\\workspace\\docs\\)', 'docs'],
+    ['[项目](./)', ''],
+    ['[项目](C:/workspace/)', ''],
+    ['[位置](src/main.ts:120:15)', 'src/main.ts'],
+    ['`src/main.ts:120:15`', 'src/main.ts'],
+    ['文件 C:\\workspace\\docs\\main.pdf', 'docs/main.pdf'],
+    ['`LICENSE`', 'LICENSE'],
+    ['`.env`', '.env'],
+    ['`out`', 'out'],
+  ])('扩展本地路径：%s', async (text, rel) => {
+    await reply(text);
+    await click('a');
+    expect(harness.reveal).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel,
+    });
+    expect(harness.open).not.toHaveBeenCalled();
+  });
+  it('首次缺失点击给出反馈，写入完成后自动复查和点击复查都生效', async () => {
+    harness.missing.add('late.html');
+    await reply('[看报告](late.html)');
+    await click('a');
+    expect(harness.toast).toHaveBeenCalled();
+    expect(harness.navigate).not.toHaveBeenCalled();
+    harness.missing.clear();
+    await act(async () => refreshMissingFileLinks('child'));
+    await settle();
+    expect(harness.resolveLinks).toHaveBeenCalledTimes(3);
+    await click('a');
+    expect(harness.navigate).toHaveBeenCalledTimes(1);
+  });
+  it('点击沙箱地址给出不可用提示，不把它当网址或本地路径', async () => {
+    await reply('[下载](sandbox:/mnt/data/a.pdf)');
+    await click('a');
+    expect(harness.toast).toHaveBeenCalled();
+    expect(harness.navigate).not.toHaveBeenCalled();
+    expect(harness.reveal).not.toHaveBeenCalled();
+  });
+  it('沙箱与本场同名的产物仅在用户选择后按产物 ID 定位，不能把沙箱地址交给系统', async () => {
+    const id = 'e'.repeat(64);
+    const api = vi.fn(async (_args: unknown) => ({
+      ok: true,
+      kind: 'list',
+      items: [{ id, name: '测试.pdf', kind: 'file' }],
+    }));
+    Object.assign(window.electronAPI.workspaceFiles, { duskSessionArtifacts: api });
+    await reply('[下载](sandbox:/mnt/data/测试.pdf)');
+    await click('a');
+    expect(api).toHaveBeenCalledExactlyOnceWith({
+      conversationId: 'child',
+      projectId: 'project',
+      operation: 'list',
+    });
+    const prompt = harness.toast.mock.calls.at(-1)?.[0];
+    expect(prompt.title).toContain('同名');
+    await prompt.actionProps.onClick();
+    expect(api).toHaveBeenLastCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      operation: 'reveal',
+      id,
+    });
+    expect(harness.revealExternal).not.toHaveBeenCalled();
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
+  it('缩写的主目录交给 Main 确认，不按项目内部路径处理', async () => {
+    await reply('`~/Desktop/预览.html`');
+    await click('a');
+    expect(harness.revealExternal).toHaveBeenCalledWith(
+      expect.objectContaining({ path: '~/Desktop/预览.html', intent: 'preview' })
+    );
+    expect(harness.absPath).not.toHaveBeenCalled();
+  });
+  it('右键可预览图片，保留直接定位，既不导航也不执行', async () => {
+    await reply('[图片](docs/sample.png)');
+    await click('a', 'contextmenu');
+    const button = [...container.querySelectorAll('button')].find(
+      (b) => b.textContent === '预览图片'
+    );
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+    expect(harness.readImage).toHaveBeenCalledWith(
+      expect.objectContaining({ rel: 'docs/sample.png' })
+    );
+    expect(harness.open).not.toHaveBeenCalled();
+  });
+  it('命令、代码块和危险协议不生成可执行目标', async () => {
+    await reply('`pnpm build` [x](javascript:alert(1))\n\n```text\nhttp://localhost:5173\n```');
+    expect(container.querySelector('a[href],a[role=link]')).toBeNull();
+    expect(harness.resolveLinks).not.toHaveBeenCalled();
+  });
+  it.each([
+    '[网页](https://example.test/a?v=1#doc)',
+    'https://example.test/a?v=1#doc',
+    '`https://example.test/a?v=1#doc`',
+  ])('网页在实际会话右栏打开，不排入旧 dock：%s', async (text) => {
+    await reply(text);
+    expect(await click('a')).toBe(true);
+    expect(harness.navigate).toHaveBeenCalledWith('child', 'https://example.test/a?v=1#doc');
+    expect(harness.openSidePanelBrowserUrl).not.toHaveBeenCalled();
+    expect(await click('a', 'click', { metaKey: true, ctrlKey: true })).toBe(false);
+    expect(harness.navigate).toHaveBeenCalledTimes(1);
+  });
+  it.each([
+    ['[预览](./页面/效果%20图.HTML?view=1#intro)', '页面/效果 图.HTML', '?view=1#intro'],
+    ['[预览](file:///C:/workspace/report.htm#detail)', 'report.htm', '#detail'],
+    ['`index.html`', 'index.html', ''],
+    ['`C:\\workspace\\页面\\预览.html`', '页面/预览.html', ''],
+    ['file:///C:/workspace/report.htm', 'report.htm', ''],
+  ])('HTML 按 Main 校验后的地址打开且保留参数和锚点：%s', async (text, rel, suffix) => {
+    await reply(text);
+    await click('a,button:not([aria-label])');
+    expect(harness.absPath).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel,
+    });
+    expect(harness.navigate).toHaveBeenCalledWith(
+      'child',
+      `file:///C:/workspace/${encodeURI(rel)}${suffix}`
+    );
+    expect(panel).not.toHaveBeenCalled();
+    expect(harness.reveal).not.toHaveBeenCalled();
+  });
+  it.each([
+    ['[成稿](docs/第1章.md)', 'docs/第1章.md'],
+    ['[定位](src/a.ts:12)', 'src/a.ts'],
+    ['[安装包](/C:/workspace/out/app.exe)', 'out/app.exe'],
+    ['[目录](reports/)', 'reports'],
+    ['`docs/结果 1.pdf`', 'docs/结果 1.pdf'],
+    ['`README.md`', 'README.md'],
+    ['`src/a.ts`', 'src/a.ts'],
+    ['[文件](file:///C:/workspace/output.zip)', 'output.zip'],
+  ])('普通文件、目录交给系统定位，不预览或启动文件：%s', async (text, rel) => {
+    await reply(text);
+    await click('a,button:not([aria-label])');
+    expect(harness.reveal).toHaveBeenCalledWith({
+      conversationId: 'child',
+      projectId: 'project',
+      rel,
+    });
+    expect(harness.navigate).not.toHaveBeenCalled();
+    expect(harness.open).not.toHaveBeenCalled();
+    expect(panel).not.toHaveBeenCalled();
+    expect(harness.openSidePanelFile).not.toHaveBeenCalled();
+  });
+  it('HTML 定位按钮、项目外链接、删除和浏览器禁用不触发导航', async () => {
+    await reply('[网页](index.html)');
+    await click('button[aria-label]');
+    expect(harness.reveal).toHaveBeenCalledTimes(1);
+    harness.missing.add('index.html');
+    await click('a');
+    expect(harness.toast).toHaveBeenCalled();
+    await reply('[外部](file:///C:/elsewhere/main.html)');
+    await click('a');
+    expect(harness.revealExternal).toHaveBeenCalledTimes(1);
+    harness.disabledBuiltinTools = ['browser'];
+    await reply('[网页](page.html)');
+    await click('a');
+    expect(harness.reveal).toHaveBeenCalledTimes(2);
+    expect(harness.absPath).not.toHaveBeenCalled();
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
+  it('HTML 拒绝非本机解析，或目标实际为目录时不交给浏览器', async () => {
+    harness.absPath.mockResolvedValueOnce({ ok: true, local: false, abs: '/x.html' });
+    await reply('[网页](x.html)');
+    await click('a');
+    expect(harness.toast).toHaveBeenCalled();
+    harness.resolveLinks.mockResolvedValueOnce({
+      ok: true,
+      items: [{ kind: 'dir', rel: 'x.html' }],
+    });
+    await click('a');
+    expect(harness.reveal).toHaveBeenCalledTimes(1);
+    expect(harness.navigate).not.toHaveBeenCalled();
+  });
 });
 
 describe('聊天文件链接的打开方式', () => {

@@ -6,9 +6,9 @@ import {
   type DuskFileTarget,
   duskFileName,
 } from '@/components/app/DuskFilePreview';
-import { useConversationFilePanel } from '../app/conversationFilePanel';
+import { DuskBrowserContext, useConversationFilePanel } from '../app/conversationFilePanel';
 import { GeneratedImageReference } from './GeneratedImageReference';
-import { MarkdownLinkContext } from './Markdown';
+import { DuskPathLink, MarkdownLinkContext } from './Markdown';
 
 export function DuskMemberArtifacts({
   images = [],
@@ -18,6 +18,7 @@ export function DuskMemberArtifacts({
   files?: readonly string[];
 }) {
   const scope = useContext(MarkdownLinkContext);
+  const browser = useContext(DuskBrowserContext);
   const openFile = useConversationFilePanel();
   const [preview, setPreview] = useState<DuskFileTarget>();
   if (!images.length && !files.length) return null;
@@ -30,28 +31,48 @@ export function DuskMemberArtifacts({
         </div>
       ))}
       {scope &&
-        files.map((rel) => (
-          <button
-            type="button"
-            key={rel}
-            title={rel}
-            className="inline-flex max-w-full items-center gap-1.5 self-start rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-foreground hover:bg-accent"
-            aria-label={`预览文件：${rel}`}
-            onClick={() =>
-              openFile && /\.(?:txt|md|markdown)$/iu.test(rel)
-                ? openFile(rel)
-                : setPreview({
-                    kind: 'workspace',
-                    conversationId: scope.conversationId,
-                    projectId: scope.projectId,
-                    rel,
-                  })
-            }
-          >
-            <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{duskFileName(rel)}</span>
-          </button>
-        ))}
+        files.map((rel) =>
+          browser ? (
+            <span
+              key={rel}
+              className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted/60 px-2 py-1.5 text-xs"
+              title={rel}
+            >
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+              <DuskPathLink path={rel}>{duskFileName(rel)}</DuskPathLink>
+              {openFile && /\.(?:txt|md|markdown)$/i.test(rel) && (
+                <button
+                  type="button"
+                  className="shrink-0 text-muted-foreground hover:text-foreground"
+                  onClick={() => openFile(rel)}
+                >
+                  阅读
+                </button>
+              )}
+            </span>
+          ) : (
+            <button
+              type="button"
+              key={rel}
+              title={rel}
+              className="inline-flex max-w-full items-center gap-1.5 self-start rounded-md bg-muted/60 px-2.5 py-1.5 text-xs text-foreground hover:bg-accent"
+              aria-label={`预览文件：${rel}`}
+              onClick={() =>
+                openFile && /\.(?:txt|md|markdown)$/iu.test(rel)
+                  ? openFile(rel)
+                  : setPreview({
+                      kind: 'workspace',
+                      conversationId: scope.conversationId,
+                      projectId: scope.projectId,
+                      rel,
+                    })
+              }
+            >
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{duskFileName(rel)}</span>
+            </button>
+          )
+        )}
       {preview && <DuskFilePreview target={preview} onClose={() => setPreview(undefined)} />}
     </section>
   );

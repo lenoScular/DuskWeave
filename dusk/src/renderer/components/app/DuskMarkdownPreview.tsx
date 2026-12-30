@@ -8,19 +8,32 @@ import {
   useRef,
   useState,
 } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import rehypeRaw from 'rehype-raw';
-import rehypeSanitize from 'rehype-sanitize';
+import rehypeSanitize, { defaultSchema } from 'rehype-sanitize';
 import remarkGfm from 'remark-gfm';
 import { markdownComponents } from '@/components/chat/Markdown';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { classifyMarkdownLink } from '../chat/markdownLinks';
+import { remarkReplyLinks } from '../chat/replyLinks';
 import type { PanelMemory } from './duskRecent';
 import { markdownPages } from './markdownPages';
 import { findMarkdownMatches } from './markdownPreview';
 
-const REMARK_PLUGINS = [remarkGfm];
-const REHYPE_PLUGINS = [rehypeRaw, rehypeSanitize];
+const REMARK_PLUGINS = [remarkGfm, remarkReplyLinks];
+// 只允许锚点由 MarkdownAnchor 接管本地地址，图片、脚本和其他属性仍走默认清洗。
+const linkSchema = {
+  ...defaultSchema,
+  protocols: {
+    ...defaultSchema.protocols,
+    href: [...(defaultSchema.protocols?.href ?? []), 'file'],
+  },
+};
+const REHYPE_PLUGINS: NonNullable<Parameters<typeof ReactMarkdown>[0]['rehypePlugins']> = [
+  rehypeRaw,
+  [rehypeSanitize, linkSchema],
+];
 const Table = markdownComponents.table;
 const previewComponents: Components = {
   ...markdownComponents,
@@ -54,6 +67,11 @@ const MarkdownPage = memo(function MarkdownPage({ text, paged }: { text: string;
     <ReactMarkdown
       remarkPlugins={REMARK_PLUGINS}
       rehypePlugins={REHYPE_PLUGINS}
+      urlTransform={(url, key, node) =>
+        key === 'href' && node.tagName === 'a' && classifyMarkdownLink(url).kind === 'local'
+          ? url
+          : defaultUrlTransform(url)
+      }
       components={paged ? previewComponents : markdownComponents}
     >
       {text}
@@ -324,6 +342,7 @@ export function DuskMarkdownPreview({
       )}
       <div
         ref={body}
+        data-markdown-document=""
         aria-busy={!complete}
         style={{ fontSize: `${size}px` }}
         onScroll={(event) => {

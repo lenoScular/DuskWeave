@@ -6,6 +6,7 @@ import {
   duskActor,
   resolveDuskTeam,
 } from '@shared/duskRoster';
+import { fileOpenViewer } from '@shared/fileOpening';
 import {
   ArrowUpRight,
   ChevronRight,
@@ -29,9 +30,11 @@ import {
   type CSSProperties,
   type ReactNode,
   Suspense,
+  useCallback,
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -39,10 +42,19 @@ import forest from '@/assets/dusk/dusk-forest.svg';
 import { ResizeHandle } from '@/components/chat/ResizeHandle';
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from '@/components/ui/menu';
 import { Tabs, TabsList, TabsPanel, TabsTab } from '@/components/ui/tabs';
+import { addToast } from '@/components/ui/toast';
+import { refreshMissingFileLinks } from '../chat/fileLinkResolver';
 import { DuskWorkPanel } from '../mind/DuskWorkPanel';
 import { ManuscriptReader, type ReadingActions } from '../mind/ManuscriptReader';
 import { fileChapter, readingList, type TaskPosition } from '../mind/manuscript';
-import { ConversationFilePanelContext, DuskProgressContext } from './conversationFilePanel';
+import {
+  ConversationFilePanelContext,
+  DuskBrowserContext,
+  DuskDesignLinkContext,
+  DuskProgressContext,
+  MarkdownLinkContext,
+  openDuskTarget,
+} from './conversationFilePanel';
 import { DesignReview } from './DesignReview';
 import { DuskAndroidEmulator } from './DuskAndroidEmulator';
 import { DuskBrowserPanel } from './DuskBrowserPanel';
@@ -77,6 +89,8 @@ export interface DuskConversationActions {
 
 export function DuskConversation({
   sessionId,
+  cwd,
+  linkBrowser = true,
   projectId,
   scratch = false,
   scope,
@@ -97,6 +111,8 @@ export function DuskConversation({
   openDesignRequest,
 }: {
   sessionId: string;
+  cwd?: string;
+  linkBrowser?: boolean;
   projectId?: string;
   scratch?: boolean;
   scope?: string;
@@ -117,6 +133,9 @@ export function DuskConversation({
   openDesignRequest?: { target: string; sequence: number };
 }) {
   const rename = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (!working) refreshMissingFileLinks(sessionId);
+  }, [working, sessionId]);
   const conversation = useRef<HTMLDivElement>(null);
   const activity = useRef<HTMLElement>(null);
   const dragWidth = useRef(0);
@@ -132,7 +151,7 @@ export function DuskConversation({
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState('');
   const [configuring, setConfiguring] = useState<string>();
-  const [browserTab, setBrowserTab] = useState<string>();
+  const [browserTab, setBrowserTab] = useState<{ conversationId: string; tabId: string }>();
   const emptyBrowserTab = `dusk-browser:${sessionId}`;
   const [view, setView] = useState<ActivityTab | null>(memory.view ?? null);
   const [progressRequest, showProgress] = useState(0);
@@ -179,6 +198,25 @@ export function DuskConversation({
     designVisited || activeTab === 'design' || openDesignRequest !== undefined
   );
   const handledOpen = useRef<number>(undefined);
+  const [linkedDesign, requestLinkedDesign] = useState<string>();
+  const showDesign = useCallback((rel: string) => {
+    read(undefined);
+    setDesignView('list');
+    setView('design');
+    setRequestError('');
+    requestLinkedDesign(rel);
+  }, []);
+  useEffect(() => {
+    if (!linkedDesign || (!catalog.designs && !catalog.error)) return;
+    const item = catalog.designs?.find(
+      (row) => row.source === 'project' && row.relativePath === linkedDesign
+    );
+    if (item && !catalog.error) {
+      setSelectedDesign(item.id);
+      setDesignView('vetta');
+    } else setRequestError('没有在当前项目找到这份 .vetd，请刷新设计列表或添加外部目录。');
+    requestLinkedDesign(undefined);
+  }, [linkedDesign, catalog.designs, catalog.error]);
   useLayoutEffect(() => {
     Object.assign(memory, {
       view,
@@ -188,8 +226,8 @@ export function DuskConversation({
       designView,
       design: selectedDesign,
     });
-    if (browserTab) memory.browserTab = browserTab;
-  }, [memory, view, activityWidth, preview, designView, selectedDesign, browserTab]);
+    if (browserTab?.conversationId === sessionId) memory.browserTab = browserTab.tabId;
+  }, [memory, view, activityWidth, preview, designView, selectedDesign, browserTab, sessionId]);
   const validDesign = selectedDesign && catalog.designs?.some((item) => item.id === selectedDesign);
   useEffect(() => {
     if (selectedDesign && (catalog.error || (catalog.designs && !validDesign))) {
@@ -243,17 +281,38 @@ export function DuskConversation({
     };
   }, [preview, projectId, sessionId, activeTab]);
 
+  // 用户点击的链接复用本会话自己的标签，不覆盖工具正在操作的页面。
+  const openBrowserLink = useCallback((conversationId: string, url: string) => {
+    read(undefined);
+    const tabId = `dusk-links:${conversationId}`;
+    setBrowserTab({ conversationId, tabId });
+    setView('browser');
+    return window.electronAPI.browser.navigate(tabId, conversationId, url);
+  }, []);
+
+  const linkScope = useMemo(
+    () => (projectId ? { conversationId: sessionId, projectId, cwd } : null),
+    [projectId, sessionId, cwd]
+  );
+  const documentScope = useMemo(
+    () => (linkScope ? { ...linkScope, document: preview?.rel } : null),
+    [linkScope, preview?.rel]
+  );
+
   useEffect(() => {
     const api = window.electronAPI.browser;
     if (!api) return;
     const stopReveal = api.onReveal(({ conversationId, tabId }) => {
       if (conversationId !== sessionId) return;
-      setBrowserTab(tabId);
+      setBrowserTab({ conversationId, tabId });
       setView('browser');
     });
     const stopClosed = api.onTabClosed(({ conversationId, tabId }) => {
-      if (conversationId === sessionId)
-        setBrowserTab((prior) => (prior === tabId ? emptyBrowserTab : prior));
+      setBrowserTab((prior) =>
+        prior?.conversationId === conversationId && prior.tabId === tabId
+          ? { conversationId: sessionId, tabId: emptyBrowserTab }
+          : prior
+      );
     });
     return () => {
       stopReveal();
@@ -265,7 +324,8 @@ export function DuskConversation({
     if (activeTab !== 'browser' || browserTab) return;
     let active = true;
     const setInitial = (initial: string) => {
-      if (active) setBrowserTab((current) => current ?? initial);
+      if (active)
+        setBrowserTab((current) => current ?? { conversationId: sessionId, tabId: initial });
     };
     void window.electronAPI.browser.listSearchableTabs().then(
       (tabs) => {
@@ -352,7 +412,7 @@ export function DuskConversation({
     }
   }
 
-  return (
+  const content = (
     <div
       ref={conversation}
       className="dusk-conversation"
@@ -800,61 +860,76 @@ export function DuskConversation({
                 title={scope}
                 scratch={scratch}
                 working={working}
-                onOpenMarkdown={(target) =>
+                onOpenMarkdown={(target) => {
+                  const { rel } = target;
+                  const viewer = fileOpenViewer(rel);
+                  if (
+                    linkScope &&
+                    (/\.html?$/i.test(rel) || (viewer !== 'markdown' && viewer !== 'text'))
+                  ) {
+                    void openDuskTarget(
+                      linkScope,
+                      rel,
+                      'file',
+                      linkBrowser ? openBrowserLink : null,
+                      showDesign
+                    ).catch(() => addToast({ type: 'error', title: '文件不可用，请刷新后重试' }));
+                    return;
+                  }
                   setPreview({
                     rel: target.rel,
                     name: target.name,
                     mode: isMarkdownPath(target.rel) ? 'markdown' : 'text',
-                  })
-                }
+                  });
+                }}
               />
             </div>
             {preview && (
-              <DuskMarkdownPreview
-                review={
-                  related && (
-                    <div
-                      className="dm dm-row flex-wrap border-b px-3 py-2 text-xs"
-                      aria-live="polite"
-                    >
-                      <span>
-                        {related.job.name} ·{' '}
-                        {related.exact
-                          ? related.status
-                          : `交付快照：${related.status} · 当前文件未核对`}
-                      </span>
-                      <button
-                        type="button"
-                        className="dm-pill"
-                        onClick={() => openProgress(related.run, related.member)}
+              <MarkdownLinkContext.Provider value={documentScope}>
+                <DuskMarkdownPreview
+                  review={
+                    related && (
+                      <div
+                        className="dm dm-row flex-wrap border-b px-3 py-2 text-xs"
+                        aria-live="polite"
                       >
-                        核对任务
-                      </button>
-                      <button
-                        type="button"
-                        className="dm-pill"
-                        onClick={() => read({ run: related.run, member: related.member })}
-                      >
-                        读交付稿
-                      </button>
-                    </div>
-                  )
-                }
-                memory={memory}
-                key={preview.rel}
-                name={preview.name}
-                path={preview.rel}
-                mode={preview.mode}
-                source={markdownBody?.target === preview ? markdownBody.content : undefined}
-                readError={markdownBody?.target === preview ? markdownBody.error : undefined}
-                onClose={() => setPreview(undefined)}
-              />
+                        <span>
+                          {related.job.name} ·{' '}
+                          {related.exact
+                            ? related.status
+                            : `交付快照：${related.status} · 当前文件未核对`}
+                        </span>
+                        <button
+                          type="button"
+                          className="dm-pill"
+                          onClick={() => openProgress(related.run, related.member)}
+                        >
+                          核对任务
+                        </button>
+                        <button
+                          type="button"
+                          className="dm-pill"
+                          onClick={() => read({ run: related.run, member: related.member })}
+                        >
+                          读交付稿
+                        </button>
+                      </div>
+                    )
+                  }
+                  memory={memory}
+                  key={preview.rel}
+                  name={preview.name}
+                  path={preview.rel}
+                  mode={preview.mode}
+                  source={markdownBody?.target === preview ? markdownBody.content : undefined}
+                  readError={markdownBody?.target === preview ? markdownBody.error : undefined}
+                  onClose={() => setPreview(undefined)}
+                />
+              </MarkdownLinkContext.Provider>
             )}
           </TabsPanel>
           <TabsPanel value="browser" className="dusk-activity-body dusk-activity-browser">
-            {activeTab === 'browser' && browserTab && (
-              <DuskBrowserPanel conversationId={sessionId} tabId={browserTab} />
-            )}
+            {activeTab === 'browser' && browserTab && <DuskBrowserPanel {...browserTab} />}
           </TabsPanel>
           <TabsPanel value="android" className="dusk-activity-body dusk-activity-android">
             {activeTab === 'android' && (
@@ -958,6 +1033,13 @@ export function DuskConversation({
         </form>
       </dialog>
     </div>
+  );
+  return (
+    <DuskDesignLinkContext.Provider value={showDesign}>
+      <MarkdownLinkContext.Provider value={linkScope}>
+        <DuskBrowserContext.Provider value={openBrowserLink}>{content}</DuskBrowserContext.Provider>
+      </MarkdownLinkContext.Provider>
+    </DuskDesignLinkContext.Provider>
   );
 }
 

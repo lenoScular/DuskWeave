@@ -90,13 +90,16 @@ export function DuskSessionArtifacts({
                   <span className="truncate">{name}</span>
                 </button>
               ) : (
-                <span
-                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-xs"
+                <button
+                  type="button"
+                  onClick={() => void reveal(id)}
+                  aria-label={`定位本场文件：${name}`}
+                  className="flex min-w-0 flex-1 items-center gap-1.5 px-1.5 text-xs rounded-md py-1 hover:bg-accent/50"
                   title={name}
                 >
                   <FileText className="size-3.5 shrink-0" aria-hidden="true" />
                   <span className="truncate">{name}</span>
-                </span>
+                </button>
               )}
               <Button
                 variant="ghost"

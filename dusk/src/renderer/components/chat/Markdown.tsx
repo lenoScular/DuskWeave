@@ -1,3 +1,4 @@
+import { canChooseDefaultApp } from '@shared/fileOpening';
 import { previewImageMime } from '@shared/markdownPreviewImage';
 import { isBuiltinToolEnabledForProject } from '@shared/types/builtinTools';
 import type { Element, ElementContent } from 'hast';
@@ -19,7 +20,14 @@ import {
 import ReactMarkdown, { type Components, defaultUrlTransform } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { visit } from 'unist-util-visit';
-import { useConversationFilePanel } from '@/components/app/conversationFilePanel';
+import {
+  DuskBrowserContext,
+  DuskDesignLinkContext,
+  MarkdownLinkContext,
+  type MarkdownLinkContextValue,
+  openDuskTarget,
+  useConversationFilePanel,
+} from '@/components/app/conversationFilePanel';
 import { revealLabel } from '@/components/sidepanel/fileTreeMenu';
 import { WorkspaceImagePreview } from '@/components/sidepanel/WorkspaceImagePreview';
 import {
@@ -53,6 +61,7 @@ import {
   toWorkspaceRelativePath,
 } from './markdownLinks';
 import { inferNumericColumns, nextSort, sortedOrder, type TableSort } from './markdownTable';
+import { remarkReplyLinks } from './replyLinks';
 import { classifyFence, parseJsonLoose } from './richFence';
 import { TerminalBlock } from './TerminalBlock';
 
@@ -124,9 +133,12 @@ const CODE_CLASS =
 
 const REMARK_PLUGINS = [remarkGfm, remarkGithubAlerts];
 
+const REPLY_PLUGINS = [...REMARK_PLUGINS, remarkReplyLinks];
+
 /** 导出给 Files 面板 Markdown 预览复用（`filePreviewMarkdown.tsx`），聊天渲染路径不受影响 */
 export const MarkdownCtx = createContext<{
   text: string;
+  replyLinks?: boolean;
   streaming: boolean;
   searchQuery: string;
   activeNth: number;
@@ -138,19 +150,7 @@ export const MarkdownCtx = createContext<{
   } | null;
 }>({ text: '', streaming: false, searchQuery: '', activeNth: -1 });
 
-export interface MarkdownLinkContextValue {
-  conversationId: string;
-  projectId: string;
-  /**
-   * 当前会话实际 worktree；缺失时仍由 Main 校验相对路径。
-   */
-  cwd?: string;
-}
-
-/**
- * 本地聊天链接的权限上下文；Files 预览不提供它，保持原有外链行为。
- */
-export const MarkdownLinkContext = createContext<MarkdownLinkContextValue | null>(null);
+export { MarkdownLinkContext, type MarkdownLinkContextValue };
 
 /** 本条消息是否可以发起文件链接判定：接近视口且不在流式输出中 */
 const FileLinkGateContext = createContext(true);
@@ -264,7 +264,7 @@ async function openFileLinkContext(
   t: (key: string) => string
 ): Promise<void> {
   try {
-    const rel = toWorkspaceRelativePath(file, context.cwd);
+    const rel = toWorkspaceRelativePath(file, context.cwd, context.document);
     if (rel === null) throw new Error('invalid-path');
     const result = await window.electronAPI.workspaceFiles.openContext({
       conversationId: context.conversationId,
@@ -370,24 +370,59 @@ function useLocalFileOpen(path: string | null, line?: number) {
   const external =
     linkContext && path !== null ? toExternalAbsolutePath(path, linkContext.cwd) : null;
 
-  /** 工作区外只定位不打开；用户在 Main 确认框里取消不提示 */
-  const revealExternal = async (file: string) => {
+  /** 普通文件只定位；目录和 HTML 由 Main 确认，取消不提示 */
+  const revealExternal = async (file: string, intent?: 'preview' | 'locate') => {
     if (!linkContext) return;
     try {
       const result = await window.electronAPI.workspaceFiles.revealExternal({
         conversationId: linkContext.conversationId,
         projectId: linkContext.projectId,
         path: file,
+        ...(intent ? { intent } : {}),
       });
-      if (!result.ok && result.error !== 'cancelled') fail(result.error);
+      if (!result.ok && result.error !== 'cancelled') {
+        if (intent === 'preview' && result.error === 'too-large')
+          addToast({ type: 'error', title: '外部 HTML 超过 8 MiB 预览上限，请使用定位按钮。' });
+        else fail(result.error);
+      }
     } catch (error: unknown) {
       fail(error instanceof Error ? error.message : String(error));
     }
   };
 
+  const showImage = async (rel: string) => {
+    if (!linkContext) return;
+    try {
+      const mime = previewImageMime(rel);
+      if (!mime) {
+        fail('unsupported-viewer');
+        return;
+      }
+      const image = await window.electronAPI.workspaceFiles.readImage({
+        conversationId: linkContext.conversationId,
+        projectId: linkContext.projectId,
+        rel,
+      });
+      if (!image.ok) {
+        fail(image.error);
+        return;
+      }
+      const prefix = `data:${mime};base64,`;
+      if (
+        !image.dataUrl.startsWith(prefix) ||
+        !/^[A-Za-z0-9+/=]+$/.test(image.dataUrl.slice(prefix.length))
+      ) {
+        fail('unsupported-viewer');
+        return;
+      }
+      setImagePreview({ rel, dataUrl: image.dataUrl });
+    } catch {
+      fail('unavailable');
+    }
+  };
   const openLocal = async (reveal: boolean) => {
     if (!linkContext || path === null) return;
-    const rel = toWorkspaceRelativePath(path, linkContext.cwd);
+    const rel = toWorkspaceRelativePath(path, linkContext.cwd, linkContext.document);
     if (rel == null) {
       if (external) await revealExternal(external);
       else fail('invalid-path');
@@ -420,28 +455,7 @@ function useLocalFileOpen(path: string | null, line?: number) {
       }
       if (result.target === 'handled') return;
       if (result.viewer === 'image') {
-        const mime = previewImageMime(result.rel);
-        if (!mime) {
-          fail('unsupported-viewer');
-          return;
-        }
-        const image = await window.electronAPI.workspaceFiles.readImage({
-          ...req,
-          rel: result.rel,
-        });
-        if (!image.ok) {
-          fail(image.error);
-          return;
-        }
-        const prefix = `data:${mime};base64,`;
-        if (
-          !image.dataUrl.startsWith(prefix) ||
-          !/^[A-Za-z0-9+/=]+$/.test(image.dataUrl.slice(prefix.length))
-        ) {
-          fail('unsupported-viewer');
-          return;
-        }
-        setImagePreview({ rel: result.rel, dataUrl: image.dataUrl });
+        await showImage(result.rel);
       } else if (result.viewer === 'markdown') {
         openSidePanelFile(linkContext.conversationId, result.rel, undefined, 'markdown');
       } else {
@@ -455,7 +469,7 @@ function useLocalFileOpen(path: string | null, line?: number) {
   const preview = (
     <WorkspaceImagePreview image={imagePreview} onClose={() => setImagePreview(null)} />
   );
-  return { linkContext, external, openLocal, preview };
+  return { linkContext, external, openLocal, preview, revealExternal, showImage };
 }
 
 /**
@@ -463,6 +477,7 @@ function useLocalFileOpen(path: string | null, line?: number) {
  * 工作区外不做越界授权，右键只提供复制路径（纯文本，不触达 Main）。
  */
 export function LocalFileTrigger({ path, children }: { path: string; children: ReactElement }) {
+  const browser = useContext(DuskBrowserContext);
   const { t } = useI18n();
   const revealConfigured = useSettingsStore((state) =>
     state.contextMenuOpen.some((item) => item.enabled && item.target === 'reveal')
@@ -500,6 +515,8 @@ export function LocalFileTrigger({ path, children }: { path: string; children: R
       </ContextMenuItem>
     </>
   );
+  if (browser && !ssh && !isRemoteClient() && linkContext && (inWorkspace || external))
+    return <DuskPathLink path={path}>{children}</DuskPathLink>;
   if (!inWorkspace) {
     return (
       <FileLinkContextMenu context={null} file={file ?? path} extra={extra}>
@@ -530,6 +547,53 @@ export function LocalFileTrigger({ path, children }: { path: string; children: R
   );
 }
 
+export function DuskPathLink({ path, children }: { path: string; children: ReactNode }) {
+  const href = path
+    .replaceAll('\\', '/')
+    .split('/')
+    .map((part) => (/^[A-Za-z]:$/.test(part) ? part : encodeURIComponent(part)))
+    .join('/');
+  return <MarkdownAnchor href={href}>{children}</MarkdownAnchor>;
+}
+
+/** 沙箱路径不是本机路径。只提示经 Main 核验的同名产物，用户再次选择才定位。 */
+async function findSandboxArtifact(scope: MarkdownLinkContextValue, url: string) {
+  const { conversationId, projectId } = scope;
+  try {
+    const name = decodeURIComponent(url.split(/[?#]/, 1)[0].split('/').at(-1) ?? '');
+    const api = window.electronAPI.workspaceFiles;
+    const list = await api.duskSessionArtifacts({ conversationId, projectId, operation: 'list' });
+    const found = list.ok && list.kind === 'list' ? list.items.filter((i) => i.name === name) : [];
+    if (found.length === 1) {
+      addToast({
+        type: 'warning',
+        title: '本场有同名产物',
+        description: `沙箱地址不能直接打开。可定位本场保存的「${name}」，不保证是同一版本。`,
+        actionProps: {
+          children: '定位本场产物',
+          onClick: async () => {
+            const result = await api
+              .duskSessionArtifacts({
+                conversationId,
+                projectId,
+                operation: 'reveal',
+                id: found[0].id,
+              })
+              .catch(() => null);
+            if (!result?.ok) addToast({ type: 'error', title: '本场产物已不可用' });
+          },
+        },
+      });
+      return;
+    }
+  } catch {}
+  addToast({
+    type: 'error',
+    title: '无法直接打开沙箱文件',
+    description: '没有可唯一定位的本场产物。请让助手把文件保存到当前工作区。',
+  });
+}
+
 function MarkdownAnchor({
   children,
   href,
@@ -540,8 +604,11 @@ function MarkdownAnchor({
   node?: unknown;
 }) {
   const { t } = useI18n();
+  const browser = useContext(DuskBrowserContext);
+  const replyLinks = !!browser && !isRemoteClient();
   const { classification, line } = classifyFileReference(href ?? '');
-  const { linkContext, external, openLocal, preview } = useLocalFileOpen(
+  const design = useContext(DuskDesignLinkContext);
+  const { linkContext, external, openLocal, preview, revealExternal, showImage } = useLocalFileOpen(
     classification.kind === 'local' ? classification.path : null,
     line
   );
@@ -551,7 +618,8 @@ function MarkdownAnchor({
   // 工作区内的本地链接先判定能否打开；工作区外的绝对路径沿用只定位（#157）
   const rel =
     local && !external && classification.kind === 'local'
-      ? toWorkspaceRelativePath(classification.path, linkContext?.cwd) || null
+      ? (toWorkspaceRelativePath(classification.path, linkContext?.cwd, linkContext?.document) ??
+        null)
       : null;
   const link = useFileLink(rel ? linkContext : null, rel, gate);
   const builtinBrowser = useSettingsStore(
@@ -567,25 +635,77 @@ function MarkdownAnchor({
   const webUrl =
     builtinBrowser && linkContext && classification.kind === 'external' ? parseWebUrl(href) : null;
 
+  const navigate = (conversationId: string, url: string) => {
+    const opening = browser
+      ? browser(conversationId, url)
+      : openSidePanelBrowserUrl(conversationId, url);
+    if (!opening) return false;
+    void opening
+      .then((result) => {
+        if (!result.ok)
+          addToast({ type: 'error', title: t('Navigation failed'), description: result.error });
+      })
+      .catch(() => addToast({ type: 'error', title: t('Navigation failed') }));
+    return true;
+  };
+
   const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (
+      replyLinks &&
+      (!href ||
+        classification.kind === 'blocked' ||
+        (classification.kind === 'external' && !parseWebUrl(href)))
+    ) {
+      event.preventDefault();
+      if (href && linkContext && /^sandbox:\/mnt\/data\//i.test(href)) {
+        void findSandboxArtifact(linkContext, href);
+        return;
+      }
+      if (href?.startsWith('#')) {
+        let anchor = href.slice(1);
+        try {
+          anchor = decodeURIComponent(anchor);
+        } catch {}
+        const region =
+          event.currentTarget.closest('[data-markdown-document]') ??
+          event.currentTarget.closest('[data-chat-markdown]');
+        const target = Array.from(region?.querySelectorAll('[id],h1,h2,h3,h4,h5,h6') ?? []).find(
+          (el) =>
+            el.id === `user-content-${anchor}` ||
+            el.id === anchor ||
+            (/^H[1-6]$/.test(el.tagName) &&
+              el.textContent?.trim().toLowerCase().replace(/\s+/g, '-') === anchor.toLowerCase())
+        );
+        if (target) {
+          target.scrollIntoView({ block: 'start' });
+          return;
+        }
+      }
+      addToast({
+        type: 'error',
+        title: '无法打开此链接',
+        description: '请检查地址。沙箱文件需要先保存为本地文件，不支持的协议不会执行。',
+      });
+      return;
+    }
     if (classification.kind === 'external') {
       // Cmd/Ctrl+点击或打不开内置浏览器时走默认 target=_blank → 系统浏览器
       if (!webUrl || !linkContext || (IS_MAC ? event.metaKey : event.ctrlKey)) return;
-      const opening = openSidePanelBrowserUrl(linkContext.conversationId, webUrl.href);
-      if (!opening) return;
-      event.preventDefault();
-      void opening.then((result) => {
-        if (!result.ok) {
-          addToast({ type: 'error', title: t('Navigation failed'), description: result.error });
-        }
-      });
+      if (navigate(linkContext.conversationId, webUrl.href)) event.preventDefault();
       return;
     }
     event.preventDefault();
     if (local) void confirmThenOpen();
+    else if (replyLinks) addToast({ type: 'error', title: '请在可用的本地会话中打开文件' });
   };
 
   const confirmThenOpen = async () => {
+    if (replyLinks && external)
+      return revealExternal(
+        external,
+        builtinBrowser && /\.html?$/i.test(external) ? 'preview' : 'locate'
+      );
+    if (replyLinks && rel === '') return openLocal(true);
     if (rel && linkContext) {
       const state = await confirmFileLink(linkContext, rel);
       if (state.status !== 'ok') {
@@ -594,6 +714,29 @@ function MarkdownAnchor({
           title: t('Could not open local file link'),
           description: revealErrorDescription('unavailable', t),
         });
+        return;
+      }
+      if (replyLinks) {
+        try {
+          const suffix = href?.match(/[?#].*$/)?.[0] ?? '';
+          await openDuskTarget(
+            linkContext,
+            state.rel,
+            state.kind,
+            builtinBrowser ? browser : null,
+            design,
+            suffix
+          );
+        } catch (error) {
+          addToast({
+            type: 'error',
+            title: t('Could not open local file link'),
+            description: revealErrorDescription(
+              error instanceof Error ? error.message : 'unavailable',
+              t
+            ),
+          });
+        }
         return;
       }
     }
@@ -626,8 +769,39 @@ function MarkdownAnchor({
       {codeText ?? children}
     </a>
   );
+  const copy = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      addToast({ type: 'success', title: t('Copied') });
+    } catch {
+      addToast({ type: 'error', title: t('Copy failed') });
+    }
+  };
+  if (replyLinks && webUrl && linkContext)
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger render={anchorElement} onContextMenu={(e) => e.stopPropagation()} />
+        <ContextMenuPopup>
+          <ContextMenuItem
+            closeOnClick
+            onClick={() => navigate(linkContext.conversationId, webUrl.href)}
+          >
+            在内置浏览器打开
+          </ContextMenuItem>
+          <ContextMenuItem
+            closeOnClick
+            onClick={() => window.open(webUrl.href, '_blank', 'noopener,noreferrer')}
+          >
+            在系统浏览器打开
+          </ContextMenuItem>
+          <ContextMenuItem closeOnClick onClick={() => void copy(webUrl.href)}>
+            复制链接
+          </ContextMenuItem>
+        </ContextMenuPopup>
+      </ContextMenu>
+    );
   if (!local || classification.kind !== 'local' || !linkContext) return anchorElement;
-  if (!external && link?.status !== 'ok') {
+  if (!external && link?.status !== 'ok' && !(replyLinks && rel !== null)) {
     // 判定中：中性样式；打不开（含越界）：普通文本，inline code 链接可点击复制
     if (codeText === null) return <span>{children}</span>;
     return rel && !link ? (
@@ -636,21 +810,85 @@ function MarkdownAnchor({
       <CopyableCode text={codeText} />
     );
   }
-  // 工作区外：菜单不提供按设置打开的应用，只保留定位
+  const locate = () =>
+    external && replyLinks ? revealExternal(external, 'locate') : openLocal(true);
+  const menu = replyLinks ? (
+    <>
+      {rel && previewImageMime(rel) && (
+        <ContextMenuItem closeOnClick onClick={() => void showImage(rel)}>
+          预览图片
+        </ContextMenuItem>
+      )}
+      {builtinBrowser && /\.html?$/i.test(classification.path) && (
+        <ContextMenuItem closeOnClick onClick={() => void confirmThenOpen()}>
+          {external ? '申请受限预览' : '在内置浏览器打开'}
+        </ContextMenuItem>
+      )}
+      {!external &&
+        link?.status === 'ok' &&
+        link.kind === 'file' &&
+        canChooseDefaultApp(link.rel) && (
+          <ContextMenuItem
+            closeOnClick
+            onClick={() =>
+              void openFileLinkContext(linkContext, classification.path, 'dusk:default', t)
+            }
+          >
+            使用默认应用打开
+          </ContextMenuItem>
+        )}
+      <ContextMenuItem
+        closeOnClick
+        onClick={() =>
+          void copy(
+            external ??
+              (linkContext.cwd && rel !== null
+                ? `${linkContext.cwd.replace(/[\\/]$/, '')}/${rel}`
+                : classification.path)
+          )
+        }
+      >
+        复制文件路径
+      </ContextMenuItem>
+      <ContextMenuItem closeOnClick onClick={() => void copy(href ?? classification.path)}>
+        复制链接
+      </ContextMenuItem>
+      {rel && (
+        <ContextMenuItem
+          closeOnClick
+          onClick={() =>
+            void confirmFileLink(linkContext, rel).then((state) =>
+              addToast(
+                state.status === 'ok'
+                  ? { type: 'success', title: '文件或目录可用' }
+                  : { type: 'error', title: '文件或目录不可用，请确认已保存' }
+              )
+            )
+          }
+        >
+          重新检查
+        </ContextMenuItem>
+      )}
+    </>
+  ) : null;
+  // 工作区外不允许选择应用执行文件。
   const anchor = external ? (
     <FileLinkContextMenu
       context={null}
       file={classification.path}
       extra={
-        <ContextMenuItem closeOnClick onClick={() => void openLocal(true)}>
-          {t(revealLabel())}
-        </ContextMenuItem>
+        <>
+          {menu}
+          <ContextMenuItem closeOnClick onClick={() => void locate()}>
+            {t(revealLabel())}
+          </ContextMenuItem>
+        </>
       }
     >
       {anchorElement}
     </FileLinkContextMenu>
   ) : (
-    <FileLinkContextMenu context={linkContext} file={classification.path}>
+    <FileLinkContextMenu context={linkContext} file={classification.path} extra={menu}>
       {anchorElement}
     </FileLinkContextMenu>
   );
@@ -664,7 +902,7 @@ function MarkdownAnchor({
           className="inline-flex shrink-0 rounded-[3px] p-0.5 text-muted-foreground hover:bg-background hover:text-foreground"
           aria-label={t(revealLabel())}
           title={t(revealLabel())}
-          onClick={() => void openLocal(true)}
+          onClick={() => void locate()}
         >
           <FolderOpen className="h-3 w-3" />
         </button>
@@ -681,7 +919,7 @@ function MarkdownAnchor({
         className="ml-1 inline-flex rounded p-0.5 align-middle text-muted-foreground hover:bg-muted hover:text-foreground"
         aria-label={t(revealLabel())}
         title={t(revealLabel())}
-        onClick={() => void openLocal(true)}
+        onClick={() => void locate()}
       >
         <FolderOpen className="h-3.5 w-3.5" />
       </button>
@@ -694,6 +932,8 @@ function MarkdownAnchor({
  * 在保留 react-markdown 默认安全协议过滤的基础上，仅放行待点击的本地链接。
  */
 export function markdownUrlTransform(value: string, key?: string, allowLocal = true): string {
+  // 仅供 MarkdownAnchor 查本场产物，不输出为原生 href。
+  if (allowLocal && key === 'href' && /^sandbox:\/mnt\/data\//i.test(value)) return value;
   const transformed = defaultUrlTransform(value);
   if (transformed || key !== 'href') return transformed;
   return allowLocal && classifyFileReference(value).classification.kind === 'local' ? value : '';
@@ -1220,13 +1460,22 @@ function MarkdownView({
   } | null;
 }) {
   const linkContext = useContext(MarkdownLinkContext);
+  const browser = useContext(DuskBrowserContext);
+  const replyLinks = !!browser && !!linkContext && !isRemoteClient();
   const allowLocalMarkdownLinks = linkContext !== null;
   const [viewportRef, near] = useNearViewport(allowLocalMarkdownLinks);
   const settled = useSettled(text, streaming);
   const gate = near && settled;
   const ctx = useMemo(
-    () => ({ text, streaming, searchQuery, activeNth, ...(leafSlot ? { leafSlot } : {}) }),
-    [text, streaming, searchQuery, activeNth, leafSlot]
+    () => ({
+      text,
+      streaming,
+      searchQuery,
+      activeNth,
+      replyLinks,
+      ...(leafSlot ? { leafSlot } : {}),
+    }),
+    [text, streaming, searchQuery, activeNth, leafSlot, replyLinks]
   );
   const urlTransform = useMemo(
     () => (value: string, key: string) => markdownUrlTransform(value, key, allowLocalMarkdownLinks),
@@ -1237,10 +1486,11 @@ function MarkdownView({
       <FileLinkGateContext.Provider value={gate}>
         <div
           ref={viewportRef}
+          data-chat-markdown=""
           className={cn('[font-weight:var(--chat-body-weight)]', streaming && 't-stream-live')}
         >
           <ReactMarkdown
-            remarkPlugins={REMARK_PLUGINS}
+            remarkPlugins={replyLinks ? REPLY_PLUGINS : REMARK_PLUGINS}
             components={leafSlot ? leafMarkdownComponents : markdownComponents}
             urlTransform={urlTransform}
           >

@@ -1,9 +1,10 @@
 import { type DuskTeam, resolveDuskRoster } from '@shared/duskRoster';
 import { DUSK_BUZHI_ID, DUSK_DESIGN_ID, DUSK_YUNSHEN_ID } from '@shared/duskRosterCatalog';
 import { parseHTML } from 'linkedom';
-import { act } from 'react';
+import { act, useContext } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DuskBrowserContext } from './conversationFilePanel';
 import { DuskConversation } from './DuskConversation';
 import type { PanelMemory } from './duskRecent';
 
@@ -70,6 +71,7 @@ beforeEach(() => {
     electronAPI: {
       duskCanvas: vi.fn(async () => ({ ok: true, document: { versions: [], notes: [] } })),
       browser: {
+        navigate: vi.fn(async () => ({ ok: true })),
         onReveal: (fn: NonNullable<typeof revealBrowser>) => {
           revealBrowser = fn;
           return () => {
@@ -125,6 +127,19 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+function ReplyLink() {
+  const open = useContext(DuskBrowserContext);
+  return (
+    <button
+      type="button"
+      data-reply-link=""
+      onClick={() => void open?.('子会话', 'https://example.test/demo')}
+    >
+      回复链接
+    </button>
+  );
+}
+
 async function render(
   id: string,
   showCover: boolean,
@@ -161,6 +176,7 @@ async function render(
         onRename={vi.fn()}
       >
         <textarea aria-label="聊天输入" defaultValue="还没发送的文字" />
+        {id === '母会话' && <ReplyLink />}
       </DuskConversation>
     )
   );
@@ -184,6 +200,66 @@ async function mouse(target: EventTarget, type: string, clientX: number) {
 }
 
 describe('会话面板', () => {
+  it('从文件树打开 HTML 走同会话浏览器，安装包仅定位，.vetd 进设计画布', async () => {
+    const api = window.electronAPI.workspaceFiles;
+    vi.mocked(api.listDir).mockResolvedValue({
+      ok: true,
+      entries: [
+        { kind: 'file', name: 'preview.html' },
+        { kind: 'file', name: 'update.dmg' },
+        { kind: 'dir', name: '双主题稿.vetd' },
+      ],
+    });
+    Object.assign(api, {
+      absPath: vi.fn(async () => ({ ok: true, local: true, fileUrl: 'file:///demo/preview.html' })),
+    });
+    await render('会话', false, 'p');
+    await act(async () => toggle()!.click());
+    await act(async () => activityTab('文件').click());
+    const open = async (name: string) =>
+      act(async () =>
+        container.querySelector<HTMLButtonElement>(`button[title="${name}"]`)!.click()
+      );
+    await open('update.dmg');
+    expect(api.reveal).toHaveBeenCalledWith({
+      conversationId: '会话',
+      projectId: 'p',
+      rel: 'update.dmg',
+    });
+    await open('preview.html');
+    expect(window.electronAPI.browser.navigate).toHaveBeenCalledWith(
+      'dusk-links:会话',
+      '会话',
+      'file:///demo/preview.html'
+    );
+    expect(api.read).not.toHaveBeenCalled();
+    await act(async () => activityTab('文件').click());
+    await open('双主题稿.vetd');
+    expect(container.querySelector('[data-design]')?.getAttribute('data-design')).toBe(design.id);
+  });
+  it('回复打开实际浏览器标签，子会话导航与显示使用同一所有者，不影响聊天输入', async () => {
+    await render('母会话', false, 'p');
+    const link = container.querySelector<HTMLButtonElement>('[data-reply-link]')!;
+    const draft = container.querySelector('textarea');
+    await act(async () => link.click());
+    const browser = container.querySelector('[data-browser-tab]');
+    expect(browser?.getAttribute('data-conversation')).toBe('子会话');
+    expect(window.electronAPI.browser.navigate).toHaveBeenCalledWith(
+      browser?.getAttribute('data-browser-tab'),
+      '子会话',
+      'https://example.test/demo'
+    );
+    expect(container.querySelector('textarea')).toBe(draft);
+    await act(async () =>
+      closeBrowserTab?.({
+        conversationId: '子会话',
+        tabId: browser!.getAttribute('data-browser-tab')!,
+      })
+    );
+    expect(container.querySelector('[data-browser-tab]')?.getAttribute('data-conversation')).toBe(
+      '母会话'
+    );
+  });
   it('外部目录失败不遮挡项目列表；重新选择、移除只传会话和来源标识', async () => {
     const api = vi.mocked(window.electronAPI.vettaDesign);
     const sourceId = 'd'.repeat(64);

@@ -1,5 +1,7 @@
 // File panel layout and row treatment adapted from Open Vetta FilesPanelView / FileTreeNodeView,
 // 8c8c39a55c709fd43ab72c367ce070fdc5d35634 (Apache-2.0; see the vendored Open Vetta license).
+
+import { previewImageMime } from '@shared/markdownPreviewImage';
 import type { FilesListResult } from '@shared/types/filesWorkspace';
 import {
   ChevronDown,
@@ -10,9 +12,10 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
+import { DuskDesignLinkContext } from './conversationFilePanel';
 import { DuskFilePreview, type DuskFileTarget } from './DuskFilePreview';
 import { DuskSessionArtifacts } from './DuskSessionArtifacts';
 import type { PanelMemory } from './duskRecent';
@@ -37,6 +40,7 @@ export function DuskFilesPanel({
   onOpenMarkdown?: (target: { rel: string; name: string }) => void;
 }) {
   const [revision, setRevision] = useState(0);
+  const openDesign = useContext(DuskDesignLinkContext);
   const [selected, setSelected] = useState<string>();
   const [preview, setPreview] = useState<DuskFileTarget>();
   const [error, setError] = useState('');
@@ -108,7 +112,8 @@ export function DuskFilesPanel({
             onOpen={(rel) => {
               setSelected(rel);
               const name = rel.split(/[/\\]/u).at(-1) ?? rel;
-              if (onOpenMarkdown) onOpenMarkdown({ rel, name });
+              if (openDesign && /\.vetd$/i.test(rel)) openDesign(rel);
+              else if (onOpenMarkdown && !previewImageMime(rel)) onOpenMarkdown({ rel, name });
               else setPreview({ kind: 'workspace', conversationId, projectId, rel });
             }}
           />
@@ -180,7 +185,7 @@ function Directory({ scope, rel, depth, revision, selected, onOpen, memory }: Di
         const child = rel ? `${rel}/${name}` : name;
         return (
           <li key={`${kind}:${child}`}>
-            {kind === 'dir' ? (
+            {kind === 'dir' && !/\.vetd$/i.test(name) ? (
               <Directory
                 memory={memory}
                 scope={scope}

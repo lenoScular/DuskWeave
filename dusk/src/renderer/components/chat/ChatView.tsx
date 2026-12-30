@@ -1,4 +1,5 @@
 import { agentTypeDisplayName } from '@shared/builtinAgents';
+import { conversationCwd } from '@shared/conversationCwd';
 import { conversationDotTone } from '@shared/conversationDotTone';
 import { scopedDefaultModels } from '@shared/defaultModel';
 import { forDuskMode } from '@shared/duskFlow';
@@ -319,6 +320,16 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
               );
 
   const project = projects.find((p) => p.id === chrome?.projectId);
+  const linkBrowser = useSettingsStore(
+    (state) =>
+      state.openLinksInBuiltinBrowser &&
+      isBuiltinToolEnabledForProject(
+        state.disabledBuiltinTools,
+        state.projects,
+        project?.id,
+        'browser'
+      )
+  );
   const pickerId = chrome?.id;
   const [localBranch, setLocalBranch] = useState<{ id: string; branch: string }>();
   const handleBranchChange = useCallback(
@@ -403,7 +414,15 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     ['planning', 'awaiting_review'].includes(planPhase(chrome?.planState));
   const running = chrome?.status === 'running';
   const busy = chrome?.busy === true;
-  const toolCwd = chrome?.parentWorktreePath ?? project?.path;
+  const toolCwd =
+    chrome && project
+      ? (conversationCwd({
+          kind: project.kind,
+          canonicalPath: project.path,
+          conversationId: chrome.id,
+          worktreePath: chrome.parentWorktreePath,
+        }) ?? undefined)
+      : undefined;
 
   const activateParent = useCallback(() => {
     if (
@@ -1017,6 +1036,8 @@ export function ChatView({ dusk }: { dusk?: DuskConversationActions } = {}) {
     const id = chrome.parentId;
     return (
       <DuskConversation
+        linkBrowser={linkBrowser}
+        cwd={toolCwd}
         key={JSON.stringify([id, project?.id])}
         sessionId={id}
         openDesignRequest={designRequest?.id === id ? designRequest : undefined}
