@@ -39,6 +39,55 @@ export interface RecentTab {
 }
 export type CloseKind = 'one' | 'others' | 'right';
 
+const HIDDEN_TASK_LABELS_KEY = 'dusk-hidden-task-labels-v1';
+const MAX_HIDDEN_TASKS_PER_SESSION = 128;
+const MAX_HIDDEN_TASK_SESSIONS = 256;
+
+type HiddenTaskLabels = Record<string, string[]>;
+
+function readHiddenTaskStore(): HiddenTaskLabels {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const parsed: unknown = JSON.parse(localStorage.getItem(HIDDEN_TASK_LABELS_KEY) ?? '{}');
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed)
+        .filter(([, value]) => Array.isArray(value))
+        .map(([id, value]) => [
+          id,
+          (value as unknown[]).filter(
+            (item: unknown): item is string => typeof item === 'string' && item.length <= 320
+          ),
+        ])
+    );
+  } catch {
+    return {};
+  }
+}
+
+export function readHiddenTaskLabels(sessionId: string): Set<string> {
+  if (!sessionId || sessionId.length > 320) return new Set();
+  return new Set(readHiddenTaskStore()[sessionId] ?? []);
+}
+
+/** 任务标签是展示偏好：跨重启保留，但不改会话 JSONL、任务验收或成员记录。 */
+export function hideTaskLabel(sessionId: string, taskKey: string): void {
+  if (!sessionId || sessionId.length > 320 || !taskKey || taskKey.length > 320) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const store = readHiddenTaskStore();
+    const next = [...new Set([...(store[sessionId] ?? []), taskKey])].slice(
+      -MAX_HIDDEN_TASKS_PER_SESSION
+    );
+    const sessions = Object.entries({ ...store, [sessionId]: next }).slice(
+      -MAX_HIDDEN_TASK_SESSIONS
+    );
+    localStorage.setItem(HIDDEN_TASK_LABELS_KEY, JSON.stringify(Object.fromEntries(sessions)));
+  } catch {
+    // 隐私模式或配额不足时只保留当前窗口的隐藏状态。
+  }
+}
+
 export function reconcileTabs(
   tabs: RecentTab[],
   active: string | undefined,

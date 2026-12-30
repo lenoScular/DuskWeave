@@ -144,3 +144,14 @@ it('失败和完成后保留真实子会话供查看；独立的非集群子任�
     closable: false,
   });
 });
+
+it('收起旧批次后不遮住同一成员的新批次', () => {
+  const old = note('old', 'review', 'accepted', [{ ...job, status: 'ready_for_review' }]);
+  const next = note('next', 'plan', 'working', [job]);
+  const rows = taskRows('root', [old, next], [], new Set(['old/writer']));
+  expect(rows.some((row) => row.run === 'old')).toBe(false);
+  expect(rows.find((row) => row.run === 'next' && row.member === member)).toMatchObject({
+    name: '主笔',
+    live: true,
+  });
+});

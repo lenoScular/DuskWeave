@@ -11,6 +11,7 @@ import {
 import { useCallback, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import type { PanelMemory } from '@/components/app/duskRecent';
+import { hideTaskLabel, readHiddenTaskLabels } from '@/components/app/duskRecent';
 import { SessionHistoryDialog } from '@/components/bots/SessionHistoryDialog';
 import { useSessionsStore } from '@/stores/sessions';
 import { type TaskRow, taskRows } from './duskTaskRows';
@@ -36,7 +37,11 @@ export function DuskTaskStrip({
       })
     )
   );
-  const [hidden, hide] = useState(() => memory.hiddenTasks ?? new Set<string>());
+  const [hidden, hide] = useState(() => {
+    const next = new Set([...readHiddenTaskLabels(parent), ...(memory.hiddenTasks ?? [])]);
+    memory.hiddenTasks = next;
+    return next;
+  });
   const rows = useMemo(
     () => taskRows(parent, entries ?? [], children, hidden),
     [parent, entries, children, hidden]
@@ -59,6 +64,7 @@ export function DuskTaskStrip({
     if (row.child === id) select(parent);
     const next = new Set(hidden).add(row.key);
     memory.hiddenTasks = next;
+    hideTaskLabel(parent, row.key);
     hide(next);
   }
   return (
