@@ -59,6 +59,15 @@ describe('classifyMarkdownLink', () => {
 });
 
 describe('toWorkspaceRelativePath', () => {
+  it('macOS 临时目录别名只对已知工作区配对生效；阅读区相对文档目录解析，拒绝越界', () => {
+    expect(toWorkspaceRelativePath('/tmp/work/预览.html', '/private/tmp/work')).toBe('预览.html');
+    expect(toWorkspaceRelativePath('/tmp/work2/file', '/private/tmp/work')).toBeNull();
+    expect(toWorkspaceRelativePath('../docs/a.html', '/work', 'guide/start.md')).toBe(
+      'docs/a.html'
+    );
+    expect(toWorkspaceRelativePath('../../a.html', '/work', 'guide/start.md')).toBeNull();
+    expect(toWorkspaceRelativePath('~/Desktop/a.html', '/work')).toBeNull();
+  });
   it('按 Windows 工作区根转换正反斜杠绝对路径', () => {
     expect(
       toWorkspaceRelativePath(

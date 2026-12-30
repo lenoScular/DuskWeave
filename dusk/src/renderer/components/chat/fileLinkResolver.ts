@@ -38,7 +38,8 @@ let epoch = 0;
 /** 实测用：累计 IPC 批次、路径数与往返耗时 */
 export const fileLinkStats = { batches: 0, paths: 0, ms: 0 };
 
-const workspaceOf = (scope: FileLinkScope) => scope.cwd ?? `conversation:${scope.conversationId}`;
+const workspaceOf = (scope: FileLinkScope) =>
+  `${scope.projectId}\0${scope.conversationId}\0${scope.cwd ?? ''}`;
 const keyOf = (scope: FileLinkScope, rel: string) => `${workspaceOf(scope)}\0${rel}`;
 
 function fresh(entry: Entry | undefined): boolean {
@@ -116,6 +117,20 @@ export function markFileLinksStale(): void {
   epoch += 1;
 }
 
+const activeChecks = new Set<{ scope: FileLinkScope; rel: string }>();
+/** 工具写入结束时仅重查可见且缺失的引用，沿用批量合并，不轮询整段历史。 */
+export function refreshMissingFileLinks(conversationId: string) {
+  for (const { scope, rel } of activeChecks) {
+    if (scope.conversationId !== conversationId) continue;
+    const key = keyOf(scope, rel);
+    const entry = cache.get(key);
+    if (entry?.state.status === 'missing') {
+      entry.at = 0;
+      request(scope, rel);
+    }
+  }
+}
+
 /** 点击前实时确认一次，结果同步回缓存 */
 export async function confirmFileLink(scope: FileLinkScope, rel: string): Promise<FileLinkState> {
   const [state] = await resolveBatch(scope, [rel]);
@@ -158,7 +173,13 @@ export function useFileLink(
   const state = useSyncExternalStore(subscribe, () => (key ? cache.get(key)?.state : undefined));
   // biome-ignore lint/correctness/useExhaustiveDependencies: key 已涵盖 scope 与 rel
   useEffect(() => {
-    if (enabled && scope && rel) request(scope, rel);
+    if (!enabled || !scope || !rel) return;
+    const check = { scope, rel };
+    activeChecks.add(check);
+    request(scope, rel);
+    return () => {
+      activeChecks.delete(check);
+    };
   }, [enabled, key]);
   return state;
 }

@@ -22,7 +22,7 @@ export function parseWebUrl(raw: string | undefined): URL | null {
 
 /** 拆开 `path:line` / `path:start-end` 形式的文件引用，行号取起始行 */
 export function splitFileLineRef(value: string): { path: string; line?: number } {
-  const match = /^(.*?):(\d+)(?:-\d+)?$/.exec(value);
+  const match = /^(.*?):(\d+)(?:[-:]\d+)?$/.exec(value);
   if (!match) return { path: value };
   const line = Number(match[2]);
   return line > 0 ? { path: match[1], line } : { path: match[1] };
@@ -137,7 +137,15 @@ export function isAbsoluteLocalPath(raw: string): boolean {
 /**
  * 把链接路径转换成可交给 Main 的工作区相对标识；越界或根不匹配返回 null。
  */
-export function toWorkspaceRelativePath(raw: string, cwd?: string): string | null {
+export function toWorkspaceRelativePath(
+  raw: string,
+  cwd?: string,
+  document?: string
+): string | null {
+  if (/^~(?:[\\/]|$)/.test(raw)) return null;
+  if (document && !canonicalAbsolutePath(raw)) {
+    raw = document.slice(0, document.lastIndexOf('/') + 1) + raw;
+  }
   if (!cwd) {
     return canonicalAbsolutePath(raw) ? null : normalizeRelativePath(raw);
   }
@@ -145,6 +153,9 @@ export function toWorkspaceRelativePath(raw: string, cwd?: string): string | nul
   if (!root) return null;
 
   // Windows 链接可能带 URL 风格的前导斜杠；仅按 Windows 工作区解释，保留 Unix 路径语义。
+  // macOS 的系统别名只与已知的规范根配对，仍交给 Main 校验真实目标。
+  if (/^\/private\/(?:tmp|var)(?:\/|$)/.test(root.value) && /^\/(?:tmp|var)(?:\/|$)/.test(raw))
+    raw = `/private${raw}`;
   const targetPath = root.windows && /^\/[a-z]:[\\/]/i.test(raw) ? raw.slice(1) : raw;
   const target = canonicalAbsolutePath(targetPath);
   if (!target) return targetPath === raw ? normalizeRelativePath(raw) : null;
@@ -164,6 +175,7 @@ export function toWorkspaceRelativePath(raw: string, cwd?: string): string | nul
 export function toExternalAbsolutePath(raw: string, cwd?: string): string | null {
   const root = cwd ? canonicalAbsolutePath(cwd) : null;
   if (!root || toWorkspaceRelativePath(raw, cwd) !== null) return null;
+  if (/^~[\\/]/.test(raw)) return raw;
   const targetPath = root.windows && /^\/[a-z]:[\\/]/i.test(raw) ? raw.slice(1) : raw;
   return canonicalAbsolutePath(targetPath) ? targetPath : null;
 }
