@@ -187,7 +187,8 @@ export class VettaPreviewCache {
         stage: path.join(temp, 'source'),
         ignoreRoot: root,
       });
-      const key = sha().update(`v2:${this.engineSignature}:${digest}`).digest('hex');
+      // v2 站点内嵌会吞掉缺图错误的旧 bridge。换键同时使该稿件的旧位图和封面失效。
+      const key = sha().update(`v3:${this.engineSignature}:${digest}`).digest('hex');
       const work = path.join(root, key),
         site = path.join(work, 'site');
       const previous = this.retained.get(key) ?? 0;

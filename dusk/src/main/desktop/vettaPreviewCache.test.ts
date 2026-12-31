@@ -29,6 +29,19 @@ describe('Vetta 预览构建缓存', () => {
     return site;
   }
 
+  it('不复用旧截图引擎的站点和位图键，同一稿件重新打开仍可命中', async () => {
+    const src = await sourceRoot();
+    const dir = path.join(src, 'cache');
+    // v2 对 sourceRoot() 的实测构建键，同时是 IndexedDB 画板与封面的版本。
+    const legacy = 'f5cfcec13deee7c95810401641f3917d65b3ba0e02fca3470affe5c32260b0ad';
+    const cache = new VettaPreviewCache(dir, 'v1');
+    const first = await cache.getOrBuild(src, compile);
+    expect(first.key).not.toBe(legacy);
+    cache.release(first.key);
+    const reopened = await new VettaPreviewCache(dir, 'v1').getOrBuild(src, compile);
+    expect(reopened).toMatchObject({ key: first.key, cacheHit: true });
+  });
+
   it('重启和视口、时间、批注变化命中，画板定义、样式、资源变化重建', async () => {
     const src = await sourceRoot();
     const dir = path.join(src, 'cache');

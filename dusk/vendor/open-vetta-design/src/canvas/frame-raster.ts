@@ -47,8 +47,10 @@ const RASTER_JPEG_QUALITY = 0.92;
  * 被淘汰的 frame 会重新进入挂载窗口重截——真到那一步，反复重截就是它的代价。
  */
 const RASTER_BUDGET_BYTES = 64 * 1024 * 1024;
-/** 同时允许活体渲染的 frame 数上限。 */
+/** 常规挂载队列并发数。 */
 const MOUNT_WINDOW = 2;
+/** 仅可见的失败帧使用额外兜底名额，不能阻塞正常队列，也不让整份坏稿常驻。 */
+const LIVE_FALLBACKS = 2;
 /**
  * 离屏路径的并发截图数。
  *
@@ -200,12 +202,13 @@ function withBudget(
  * 截图完成的那一刻 live 会翻成 false、iframe 收起、img 挂上——但一张还没解码的
  * img 是完全透明的，露出的是容器白底，也就是「切回位图时闪一下白」。这里提前把
  * 解码做掉（浏览器按 src 缓存解码结果），img 挂上就能直接画出来。
- * 解码失败不算错：交给 img 自己再试一次，大不了退回原来的行为。
+ * 解码失败也算截图失败：不能先卸 iframe 再寄望 img 重试，更不能把坏图写入缓存。
  */
-function decodeRaster(dataUrl: string): Promise<void> {
+async function decodeRaster(dataUrl: string): Promise<void> {
+	if (!/^data:image\/(jpeg|png);base64,/.test(dataUrl)) throw new Error("无效的画板快照");
 	const image = new Image();
 	image.src = dataUrl;
-	return image.decode().catch(() => undefined);
+	await image.decode();
 }
 
 /**
@@ -425,8 +428,16 @@ export function useFrameRasters({
 		if (!offscreenActive) for (const frameId of capturingRef.current.keys()) allowed.add(frameId);
 		for (const frameId of forced) allowed.add(frameId);
 		let budget = MOUNT_WINDOW;
+		let fallbacks = LIVE_FALLBACKS;
 		for (const frameId of candidates) {
 			if (allowed.has(frameId)) continue;
+			if (failures.has(frameId)) {
+				if (fallbacks > 0) {
+					allowed.add(frameId);
+					fallbacks -= 1;
+				}
+				continue;
+			}
 			// 离屏模式下截图不需要活体，iframe 只为「一张位图都没有」的 frame 兜底显示；
 			// 有位图的脏 frame 继续显示旧图，新图在后台截好后直接换上，不闪活体。
 			if (offscreenActive ? rasters.has(frameId) : !dirty.has(frameId) && rasters.has(frameId)) continue;
@@ -435,7 +446,7 @@ export function useFrameRasters({
 			budget -= 1;
 		}
 		return allowed;
-	}, [candidates, rasters, dirty, activeFrameId, forced, offscreenActive]);
+	}, [candidates, rasters, dirty, activeFrameId, forced, offscreenActive, failures]);
 
 	// A throttled/failed iframe may never send rendered. Let waiting frames through;
 	// never unmount an active selection, forced capture or an in-progress screenshot.
@@ -505,6 +516,7 @@ export function useFrameRasters({
 			// 此后到截图落地之间任何一次失效（invalidate / notifyRendered / refreshAll）都
 			// 意味着这张图可能按旧内容截的，落地后必须重截。
 			const seqAtStart = invalidationSeqRef.current.get(frameId) ?? 0;
+			const stale = () => (invalidationSeqRef.current.get(frameId) ?? 0) !== seqAtStart;
 			let capturedSize: string | null = null;
 			const runCapture = (): Promise<string> => {
 				if (offscreenActive) {
@@ -545,13 +557,21 @@ export function useFrameRasters({
 							// 解码在前、写状态在后：dirty 的清除在 finally，会等这个 await，
 							// 所以位图进入 rasters 时一定是「挂上就能画」的。
 							await decodeRaster(dataUrl);
+							if (stale()) return;
 							if (capturedSize === null) rasterSizesRef.current.delete(frameId);
 							else rasterSizesRef.current.set(frameId, capturedSize);
+							setFailures((current) => {
+								if (!current.has(frameId)) return current;
+								const next = new Map(current);
+								next.delete(frameId);
+								return next;
+							});
 							setRasters((current) => withBudget(current, frameId, dataUrl, mounted));
 							// 落盘失败不影响这一轮（内存里已经有图），代价只是下次进画布得重截。
 							void saveRaster(cacheKey, frameId, dataUrl);
 						})
 						.catch((error: unknown) => {
+							if (stale()) return;
 							const context = offscreenRef.current;
 							let shouldLog = true;
 							if (context && isOffscreenServerUnavailable(error)) {
@@ -561,8 +581,13 @@ export function useFrameRasters({
 									context.onUnavailable?.(error);
 								}
 							}
-							// 截不到就让它继续活着——比显示一张坏图安全。但不能静默：一张都截
-							// 不成时整块优化等于没生效，而表面上看不出任何区别。
+							// 失败后即使刚从缓存恢复过，也不能在下次缩放时用旧图盖住活体。
+							setRasters((current) => {
+								if (!current.has(frameId)) return current;
+								const next = new Map(current);
+								next.delete(frameId);
+								return next;
+							});
 							setFailures((current) =>
 								new Map(current).set(frameId, error instanceof Error ? error.message : String(error)),
 							);
@@ -570,12 +595,12 @@ export function useFrameRasters({
 						})
 						.finally(() => {
 							capturingRef.current.delete(frameId);
-							const stale = (invalidationSeqRef.current.get(frameId) ?? 0) !== seqAtStart;
+							const invalidated = stale();
 							setDirty((current) => {
 								if (!current.has(frameId)) return current;
 								// 截图期间内容又变了：保留脏标记重新排队。换引用是必须的——只有
 								// state 变化能让本 effect 重跑、把空出来的槽位填上。
-								if (stale) return new Set(current);
+								if (invalidated) return new Set(current);
 								const remaining = new Set(current);
 								remaining.delete(frameId);
 								return remaining;

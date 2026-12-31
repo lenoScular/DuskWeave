@@ -103,6 +103,9 @@ function resolve(args) {
   if (id === 'virtual:vetd-frames' && args.namespace === 'engine')
     return { namespace: 'table', path: 'frames' };
   if (id === '@vetta/ios') return { namespace: 'engine', path: 'src/ios/StatusBar.tsx' };
+  // The fixed capture adapter uses only these html-to-image stages, not its fetch-based image loader.
+  if (args.namespace === 'engine' && /^html-to-image\/es\/(clone-node|embed-webfonts|util)\.js$/.test(id))
+    return { namespace: 'engine', path: `node_modules/${id}` };
   if (deps.has(id)) return { namespace: 'engine', path: deps.get(id) };
   const local = id.startsWith('@design/') || args.namespace === 'design';
   const rel = id.startsWith('@design/')

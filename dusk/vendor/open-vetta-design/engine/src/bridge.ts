@@ -12,7 +12,7 @@
  *                    | frame-error | context-menu | navigated | wheel | space | element-resolved
  *                    | storage | status-bar-kind
  */
-import { toJpeg, toPng } from "html-to-image";
+import { captureDocument, MAX_CAPTURE_PIXELS, waitForPictures } from "./capture";
 import { pathOfFrame } from "./routes";
 import { isRoundFrame } from "./round-frame";
 import { watchCustomStatusBar } from "./status-bar-probe";
@@ -293,16 +293,6 @@ function describeCaptureError(error: unknown): string {
 	}
 	return String(error);
 }
-
-/**
- * 一张截图的像素上限。超过就压 pixelRatio。
- *
- * html-to-image 的成本随「面积 × pixelRatio²」走：整棵 DOM 序列化进 foreignObject、
- * 内联全部样式与素材、再解码编码一次。落地页按默认尺寸就是 1440x2000+，2 倍下已经
- * 上千万像素，单独跑都能逼近截图超时。而 agent 要看的是版式不是像素，
- * 12M（约 3464²）之上再涨清晰度没有意义。
- */
-const MAX_CAPTURE_PIXELS = 12_000_000;
 
 /**
  * 交给克隆体复制的 CSS 属性名单。
@@ -597,46 +587,22 @@ export function installBridge(host: BridgeHost): void {
 				const keepHighlight = data.keepHighlight === true && selected !== null;
 				// Mockup export asks for a higher ratio so the composed image stays
 				// crisp when scaled up; 2 keeps the historical behaviour.
-				const pixelRatio = safePixelRatio(
-					typeof data.pixelRatio === "number" && data.pixelRatio > 0 ? Math.min(data.pixelRatio, 4) : 2,
-				);
+				const ratio = typeof data.pixelRatio === "number" && data.pixelRatio > 0 ? Math.min(data.pixelRatio, 4) : 2;
 				moveOverlay(hoverOverlay, null);
 				if (!keepHighlight) moveOverlay(selectedOverlay, null);
-				// Capture documentElement: the overlay divs live on it, so a kept
-				// highlight is included; body alone would drop them.
-				// 这里没有 cacheBust：它给每张素材 URL 加随机查询串强制重下，图多的 frame
-				// 能从百来毫秒拖到两秒以上，却兜不住任何东西——html-to-image 按去掉 query 的
-				// URL 缓存内联结果，随机串进不了 key，缓存在它生效前就短路了。详见
-				// DesignCanvas 里 captureFaithfully 的注释。
-				// html-to-image 会把每张 <img> 重新 fetch 成 dataURL 再塞回去；fetch 不到
-				// （跨域缺 CORS 头、404、离线）时它把 src 换成空串，于是图片报 error，整次
-				// 截图连同这个 error Event 一起 reject。而图在页面上显示正常——渲染只要
-				// <img> 加载得到，不需要 fetch 得到——所以这个失败看着毫无规律。
-				// 一张图挂掉不该毁掉整张截图：跳过它，其余照截。
-				const onImageErrorHandler = (): void => {};
-				// 画布位图化要 jpeg：同样的像素数，dataUrl 字符串小一个量级，
-				// postMessage 传输与常驻内存跟着降下来——这正是能把 pixelRatio 提到
-				// 设备像素比、让位图不再糊的前提。jpeg 没有透明通道，必须显式铺白底，
-				// 否则透明处会变黑。交付物（导出渲染图 / 发给 agent）继续走 png。
-				const includeStyleProperties = captureStyleProperties();
-				const encode = (): Promise<string> =>
-					data.format === "jpeg"
-						? toJpeg(document.documentElement, {
-								pixelRatio,
-								onImageErrorHandler,
-								includeStyleProperties,
-								quality: typeof data.quality === "number" ? data.quality : 0.92,
-								backgroundColor: "#ffffff",
-							})
-						: toPng(document.documentElement, { pixelRatio, onImageErrorHandler, includeStyleProperties });
+				// 位图用白底 JPEG；导出仍用透明 PNG。缺图时必须返回错误，不能交付或缓存残图。
+				const quality = data.format === "jpeg" ? (typeof data.quality === "number" ? data.quality : 0.92) : undefined;
 				// 字体没就绪就截，量到的是后备字体的断行；页面随后换上真字体重排，位图
 				// 与活动态就对不上了——每行最后一个字被挤到下一行正是这么来的。rendered
 				// 信号那边已经等过一次（见 main.tsx 的 FramePainted），这里再挡一道：
 				// 交付物那条路（vetd_screenshot / 导出 / 复制）不经过那个信号。
-				document.fonts.ready
+				waitForPictures()
+					.then(() => document.fonts.ready)
 					.then(() => {
+						const pixelRatio = safePixelRatio(ratio);
+						const styles = captureStyleProperties();
 						const restore = pinSingleLineText();
-						return encode().finally(restore);
+						return captureDocument(pixelRatio, styles, quality).finally(restore);
 					})
 					.then((dataUrl) => post({ type: "captured", requestId, dataUrl }))
 					.catch((error: unknown) => post({ type: "captured", requestId, error: describeCaptureError(error) }))
